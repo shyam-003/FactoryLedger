@@ -1,0 +1,171 @@
+import { BrowserRouter as Router, Routes, Route, Link, useLocation, Navigate } from 'react-router-dom';
+import { LayoutDashboard, Users, FileText, BarChart3, Settings, LogOut, ShieldAlert } from 'lucide-react';
+import Dashboard from './pages/Dashboard';
+import ClientList from './pages/Clients/ClientList';
+import ClientDetail from './pages/Clients/ClientDetail';
+import SalesList from './pages/Sales/SalesList';
+import VendorList from './pages/Vendors/VendorList';
+import VendorDetail from './pages/Vendors/VendorDetail';
+import PurchaseList from './pages/Purchases/PurchaseList';
+import Reports from './pages/Reports';
+import EmployeeList from './pages/Employees/EmployeeList';
+import EmployeeDetail from './pages/Employees/EmployeeDetail';
+import Attendance from './pages/Attendance/Attendance';
+import Expenses from './pages/Expenses/Expenses';
+import Login from './pages/Auth/Login';
+import Register from './pages/Auth/Register';
+
+function PrivateRoute({ children, requiredRole }) {
+  const token = localStorage.getItem('token');
+  const role = localStorage.getItem('role');
+
+  if (!token) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (requiredRole && role !== requiredRole) {
+    return <Navigate to="/" replace />;
+  }
+
+  return children;
+}
+
+function Sidebar() {
+  const location = useLocation();
+  const role = localStorage.getItem('role');
+  const userName = localStorage.getItem('userName') || 'User';
+  const companyName = localStorage.getItem('companyName') || 'FactoryLedger';
+  const companyCode = localStorage.getItem('companyCode');
+  
+  const navItems = [
+    { name: 'Dashboard', path: '/', icon: <LayoutDashboard size={20} /> },
+    { name: 'Clients', path: '/clients', icon: <Users size={20} /> },
+    { name: 'Sales', path: '/sales', icon: <FileText size={20} /> },
+    { name: 'Vendors', path: '/vendors', icon: <Users size={20} /> },
+    { name: 'Purchases', path: '/purchases', icon: <FileText size={20} /> },
+  ];
+
+  // Only Owners can see Employees and Attendance
+  if (role === 'OWNER') {
+    navItems.push(
+      { name: 'Employees', path: '/employees', icon: <Users size={20} /> },
+      { name: 'Attendance', path: '/attendance', icon: <FileText size={20} /> }
+    );
+  }
+
+  navItems.push({ name: 'Expenses', path: '/expenses', icon: <FileText size={20} /> });
+
+  const handleLogout = () => {
+    localStorage.clear();
+    window.location.href = '/login';
+  };
+
+  return (
+    <div className="w-64 bg-card border-r border-border h-screen flex flex-col justify-between">
+      <div className="flex flex-col flex-1 overflow-y-auto">
+        <div className="p-6 border-b border-border">
+          <h1 className="text-xl font-bold text-primary tracking-tight truncate">{companyName}</h1>
+          <p className="text-xs text-muted-foreground mt-1">Role: <span className="font-semibold text-primary">{role}</span></p>
+          {role === 'OWNER' && companyCode && (
+            <p className="text-[10px] text-muted-foreground/80 mt-1 font-mono truncate">Code: {companyCode}</p>
+          )}
+        </div>
+        
+        <nav className="flex-1 px-4 space-y-2 mt-6">
+          {navItems.map((item) => {
+            const active = location.pathname === item.path || (item.path !== '/' && location.pathname.startsWith(item.path));
+            return (
+              <Link
+                key={item.name}
+                to={item.path}
+                className={`flex items-center space-x-3 px-4 py-2.5 rounded-lg transition-colors ${
+                  active 
+                    ? 'bg-primary text-primary-foreground font-medium shadow-sm' 
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                }`}
+              >
+                {item.icon}
+                <span>{item.name}</span>
+              </Link>
+            );
+          })}
+        </nav>
+      </div>
+
+      <div className="p-4 border-t border-border space-y-2">
+        <div className="px-4 py-2 text-xs text-muted-foreground">
+          Logged in as <span className="font-medium text-foreground block truncate">{userName}</span>
+        </div>
+        <button 
+          onClick={handleLogout}
+          className="flex items-center space-x-3 px-4 py-2.5 text-red-500 hover:text-red-400 w-full rounded-lg transition-colors hover:bg-red-500/10 font-medium"
+        >
+          <LogOut size={20} />
+          <span>Logout</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function MainLayout() {
+  return (
+    <div className="flex h-screen overflow-hidden bg-background">
+      <Sidebar />
+      <main className="flex-1 overflow-y-auto overflow-x-hidden">
+        <div className="p-8 max-w-7xl mx-auto">
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/clients" element={<ClientList />} />
+            <Route path="/clients/:id" element={<ClientDetail />} />
+            <Route path="/sales" element={<SalesList />} />
+            <Route path="/vendors" element={<VendorList />} />
+            <Route path="/vendors/:id" element={<VendorDetail />} />
+            <Route path="/purchases" element={<PurchaseList />} />
+            <Route path="/reports" element={<Reports />} />
+            
+            {/* Restricted to OWNER */}
+            <Route path="/employees" element={
+              <PrivateRoute requiredRole="OWNER">
+                <EmployeeList />
+              </PrivateRoute>
+            } />
+            <Route path="/employees/:id" element={
+              <PrivateRoute requiredRole="OWNER">
+                <EmployeeDetail />
+              </PrivateRoute>
+            } />
+            <Route path="/attendance" element={
+              <PrivateRoute requiredRole="OWNER">
+                <Attendance />
+              </PrivateRoute>
+            } />
+            
+            <Route path="/expenses" element={<Expenses />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function App() {
+  const token = localStorage.getItem('token');
+
+  return (
+    <Router>
+      <Routes>
+        <Route path="/login" element={!token ? <Login /> : <Navigate to="/" replace />} />
+        <Route path="/register" element={!token ? <Register /> : <Navigate to="/" replace />} />
+        <Route path="/*" element={
+          <PrivateRoute>
+            <MainLayout />
+          </PrivateRoute>
+        } />
+      </Routes>
+    </Router>
+  );
+}
+
+export default App;

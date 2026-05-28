@@ -1,0 +1,270 @@
+import React, { useEffect, useState } from 'react';
+import { Card, CardContent, CardHeader } from '../../components/ui/Card';
+import { Button } from '../../components/ui/Button';
+import { Input, Label } from '../../components/ui/Input';
+import { Modal } from '../../components/ui/Modal';
+import { Plus, Search, CheckCircle2 } from 'lucide-react';
+import { format } from 'date-fns';
+import api from '../../lib/api';
+
+export default function SalesList() {
+  const [sales, setSales] = useState([]);
+  const [clients, setClients] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  
+  // Modals state
+  const [isSaleModalOpen, setIsSaleModalOpen] = useState(false);
+  const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+  const [selectedSale, setSelectedSale] = useState(null);
+  
+  const [saleForm, setSaleForm] = useState({
+    client_id: '',
+    work_description: '',
+    total_amount: '',
+    received_amount: '0',
+    payment_method: 'CASH',
+    date: new Date().toISOString().split('T')[0],
+    notes: ''
+  });
+
+  const [paymentForm, setPaymentForm] = useState({
+    amount: '',
+    payment_method: 'CASH',
+    payment_date: new Date().toISOString().split('T')[0],
+    notes: ''
+  });
+
+  const fetchData = async () => {
+    try {
+      const [salesRes, clientsRes] = await Promise.all([
+        api.get('/sales'),
+        api.get('/clients')
+      ]);
+      setSales(salesRes.data);
+      setClients(clientsRes.data);
+    } catch (error) {
+      console.error('Failed to fetch data', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchData();
+  }, []);
+
+  const handleAddSale = async (e) => {
+    e.preventDefault();
+    try {
+      await api.post('/sales', saleForm);
+      setIsSaleModalOpen(false);
+      setSaleForm({ ...saleForm, work_description: '', total_amount: '', received_amount: '0', notes: '' });
+      fetchData();
+    } catch (error) {
+      console.error('Failed to add sale', error);
+    }
+  };
+
+  const handleAddPayment = async (e) => {
+    e.preventDefault();
+    if (!selectedSale) return;
+    try {
+      await api.post(`/sales/${selectedSale.id}/payments`, paymentForm);
+      setIsPaymentModalOpen(false);
+      setPaymentForm({ ...paymentForm, amount: '', notes: '' });
+      fetchData();
+    } catch (error) {
+      console.error('Failed to add payment', error);
+    }
+  };
+
+  const openPaymentModal = (sale) => {
+    setSelectedSale(sale);
+    setPaymentForm({ ...paymentForm, amount: sale.pending_amount.toString() });
+    setIsPaymentModalOpen(true);
+  };
+
+  const filteredSales = sales.filter(s => 
+    s.client?.name.toLowerCase().includes(search.toLowerCase()) || 
+    s.work_description.toLowerCase().includes(search.toLowerCase())
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <h1 className="text-3xl font-bold tracking-tight">Sales & Work Entries</h1>
+        <Button onClick={() => setIsSaleModalOpen(true)}>
+          <Plus size={16} className="mr-2" /> New Entry
+        </Button>
+      </div>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="relative w-full max-w-sm">
+            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Input 
+              type="search" 
+              placeholder="Search by client or description..." 
+              className="pl-9"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+        </CardHeader>
+        <CardContent>
+          <div className="rounded-md border border-border overflow-hidden">
+            <table className="w-full text-sm text-left">
+              <thead className="text-xs text-muted-foreground bg-muted/50 uppercase border-b border-border">
+                <tr>
+                  <th className="px-6 py-3 font-medium">Date</th>
+                  <th className="px-6 py-3 font-medium">Client</th>
+                  <th className="px-6 py-3 font-medium">Description</th>
+                  <th className="px-6 py-3 font-medium text-right">Total</th>
+                  <th className="px-6 py-3 font-medium text-right">Received</th>
+                  <th className="px-6 py-3 font-medium text-right">Pending</th>
+                  <th className="px-6 py-3 font-medium text-center">Status</th>
+                  <th className="px-6 py-3 font-medium text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {loading ? (
+                  <tr><td colSpan="8" className="px-6 py-8 text-center text-muted-foreground">Loading...</td></tr>
+                ) : filteredSales.length === 0 ? (
+                  <tr><td colSpan="8" className="px-6 py-8 text-center text-muted-foreground">No entries found</td></tr>
+                ) : (
+                  filteredSales.map(sale => (
+                    <tr key={sale.id} className="bg-card hover:bg-muted/50 transition-colors">
+                      <td className="px-6 py-4 whitespace-nowrap text-muted-foreground">
+                        {format(new Date(sale.date), 'dd MMM yyyy')}
+                      </td>
+                      <td className="px-6 py-4 font-medium">{sale.client?.name}</td>
+                      <td className="px-6 py-4 max-w-xs truncate">{sale.work_description}</td>
+                      <td className="px-6 py-4 text-right">₹{sale.total_amount.toLocaleString('en-IN')}</td>
+                      <td className="px-6 py-4 text-right text-emerald-600">₹{sale.received_amount.toLocaleString('en-IN')}</td>
+                      <td className="px-6 py-4 text-right text-orange-600">₹{sale.pending_amount.toLocaleString('en-IN')}</td>
+                      <td className="px-6 py-4 text-center">
+                        <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium
+                          ${sale.status === 'PAID' ? 'bg-emerald-500/10 text-emerald-600' : 
+                            sale.status === 'PARTIAL' ? 'bg-blue-500/10 text-blue-600' : 
+                            'bg-orange-500/10 text-orange-600'}`}>
+                          {sale.status}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 text-right">
+                        {sale.pending_amount > 0 ? (
+                          <Button variant="outline" size="sm" onClick={() => openPaymentModal(sale)}>
+                            Receive ₹
+                          </Button>
+                        ) : (
+                          <span className="inline-flex items-center text-emerald-600 text-sm font-medium">
+                            <CheckCircle2 size={16} className="mr-1"/> Paid
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* New Sale Modal */}
+      <Modal isOpen={isSaleModalOpen} onClose={() => setIsSaleModalOpen(false)} title="New Work Entry">
+        <form onSubmit={handleAddSale} className="space-y-4 pt-2">
+          <div className="space-y-2">
+            <Label htmlFor="client_id">Select Client *</Label>
+            <select 
+              id="client_id"
+              required
+              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+              value={saleForm.client_id}
+              onChange={e => setSaleForm({...saleForm, client_id: e.target.value})}
+            >
+              <option value="" disabled>Select a client...</option>
+              {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="work_description">Work Description *</Label>
+            <Input id="work_description" required value={saleForm.work_description} onChange={e => setSaleForm({...saleForm, work_description: e.target.value})} />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="total_amount">Total Amount (₹) *</Label>
+              <Input id="total_amount" type="number" min="0" required value={saleForm.total_amount} onChange={e => setSaleForm({...saleForm, total_amount: e.target.value})} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="received_amount">Advance Received (₹)</Label>
+              <Input id="received_amount" type="number" min="0" value={saleForm.received_amount} onChange={e => setSaleForm({...saleForm, received_amount: e.target.value})} />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="payment_method">Payment Method</Label>
+              <select 
+                id="payment_method"
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                value={saleForm.payment_method}
+                onChange={e => setSaleForm({...saleForm, payment_method: e.target.value})}
+              >
+                <option value="CASH">Cash</option>
+                <option value="BANK">Bank Transfer</option>
+                <option value="UPI">UPI</option>
+                <option value="CHEQUE">Cheque</option>
+              </select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="date">Date</Label>
+              <Input id="date" type="date" required value={saleForm.date} onChange={e => setSaleForm({...saleForm, date: e.target.value})} />
+            </div>
+          </div>
+          <div className="flex justify-end pt-4 space-x-2">
+            <Button type="button" variant="outline" onClick={() => setIsSaleModalOpen(false)}>Cancel</Button>
+            <Button type="submit">Save Entry</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Receive Payment Modal */}
+      <Modal isOpen={isPaymentModalOpen} onClose={() => setIsPaymentModalOpen(false)} title="Receive Payment">
+        <form onSubmit={handleAddPayment} className="space-y-4 pt-2">
+          {selectedSale && (
+            <div className="bg-muted p-3 rounded-md mb-4 text-sm">
+              <p><strong>Client:</strong> {selectedSale.client?.name}</p>
+              <p><strong>Pending Amount:</strong> ₹{selectedSale.pending_amount.toLocaleString('en-IN')}</p>
+            </div>
+          )}
+          <div className="space-y-2">
+            <Label htmlFor="pay_amount">Amount Received (₹) *</Label>
+            <Input id="pay_amount" type="number" min="1" max={selectedSale?.pending_amount} required value={paymentForm.amount} onChange={e => setPaymentForm({...paymentForm, amount: e.target.value})} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="pay_method">Payment Method</Label>
+            <select 
+              id="pay_method"
+              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+              value={paymentForm.payment_method}
+              onChange={e => setPaymentForm({...paymentForm, payment_method: e.target.value})}
+            >
+              <option value="CASH">Cash</option>
+              <option value="BANK">Bank Transfer</option>
+              <option value="UPI">UPI</option>
+              <option value="CHEQUE">Cheque</option>
+            </select>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="pay_date">Payment Date</Label>
+            <Input id="pay_date" type="date" required value={paymentForm.payment_date} onChange={e => setPaymentForm({...paymentForm, payment_date: e.target.value})} />
+          </div>
+          <div className="flex justify-end pt-4 space-x-2">
+            <Button type="button" variant="outline" onClick={() => setIsPaymentModalOpen(false)}>Cancel</Button>
+            <Button type="submit">Record Payment</Button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

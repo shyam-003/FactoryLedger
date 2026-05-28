@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Local SQLite databases and journals
+backend/prisma/dev.db
+backend/prisma/dev.db-journal
+
+# Environment and secrets
+backend/.env
+.env
+.env.local
+.env.production
+.env.development
+
+# Production builds
+frontend/dist/
+dist/
+
+# OS and Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
