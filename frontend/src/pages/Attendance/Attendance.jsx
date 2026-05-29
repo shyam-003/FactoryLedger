@@ -278,18 +278,18 @@ export default function Attendance() {
                     const isBeforeJoining = joinedDate && selectedDate < new Date(joinedDate.setHours(0,0,0,0));
 
                     return (
-                      <div key={emp.id} className="py-4 flex items-center justify-between">
+                      <div key={emp.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border last:border-0">
                         <div>
-                          <p className="font-semibold">{emp.name}</p>
+                          <p className="font-semibold text-foreground">{emp.name}</p>
                           <p className="text-xs text-muted-foreground">{emp.role || 'Employee'}</p>
                         </div>
 
                         {isBeforeJoining ? (
-                          <div className="text-sm text-muted-foreground italic bg-slate-100 px-3 py-1 rounded-full border border-slate-200">
+                          <div className="text-sm text-muted-foreground italic bg-slate-100 px-3 py-1 rounded-full border border-slate-200 w-fit">
                             Joined on {format(new Date(emp.joining_date), 'dd MMM yyyy')}
                           </div>
                         ) : (
-                          <div className="flex space-x-2">
+                          <div className="flex flex-wrap gap-2">
                             <button
                               onClick={() => markAttendance(emp.id, 'PRESENT')}
                               className={`px-3 py-1 text-xs font-semibold rounded-full border transition-colors ${status === 'PRESENT' ? 'text-white' : 'bg-transparent text-muted-foreground border-border hover:bg-muted'}`}
@@ -333,27 +333,27 @@ export default function Attendance() {
               <CardTitle>Monthly summary — {format(currentMonth, 'MMMM')}</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="rounded-md border overflow-hidden">
-                <table className="w-full text-sm text-left">
-                  <thead className="bg-muted/50 border-b">
+              <div className="overflow-x-auto rounded-md border border-border w-full">
+                <table className="w-full text-sm text-left min-w-[500px] sm:min-w-0">
+                  <thead className="bg-muted/50 text-xs uppercase border-b border-border">
                     <tr>
-                      <th className="px-4 py-3">Name</th>
-                      <th className="px-4 py-3">Present</th>
-                      <th className="px-4 py-3">Absent</th>
-                      <th className="px-4 py-3">Half</th>
-                      <th className="px-4 py-3">Leave</th>
+                      <th className="px-4 py-3 font-medium">Name</th>
+                      <th className="px-4 py-3 font-medium">Present</th>
+                      <th className="px-4 py-3 font-medium">Absent</th>
+                      <th className="px-4 py-3 font-medium">Half</th>
+                      <th className="px-4 py-3 font-medium">Leave</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y">
+                  <tbody className="divide-y divide-border">
                     {employees.map(emp => {
                       const stats = monthlyStats[emp.id] || { present: 0, absent: 0, half: 0, leave: 0 };
                       return (
-                        <tr key={emp.id} className="hover:bg-muted/50">
+                        <tr key={emp.id} className="hover:bg-muted/50 transition-colors">
                           <td className="px-4 py-3 font-medium">{emp.name}</td>
-                          <td className="px-4 py-3 text-emerald-600">{stats.present}</td>
-                          <td className="px-4 py-3 text-red-600">{stats.absent}</td>
-                          <td className="px-4 py-3 text-orange-600">{stats.half}</td>
-                          <td className="px-4 py-3 text-blue-600">{stats.leave}</td>
+                          <td className="px-4 py-3 text-emerald-600 font-medium">{stats.present}</td>
+                          <td className="px-4 py-3 text-red-600 font-medium">{stats.absent}</td>
+                          <td className="px-4 py-3 text-orange-600 font-medium">{stats.half}</td>
+                          <td className="px-4 py-3 text-blue-600 font-medium">{stats.leave}</td>
                         </tr>
                       );
                     })}

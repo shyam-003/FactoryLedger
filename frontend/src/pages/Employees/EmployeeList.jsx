@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input, Label } from '../../components/ui/Input';
@@ -63,19 +64,19 @@ export default function EmployeeList() {
           </div>
         </CardHeader>
         <CardContent>
-          <div className="rounded-md border overflow-hidden">
-            <table className="w-full text-sm text-left">
-              <thead className="bg-muted/50 text-xs uppercase border-b">
+          <div className="overflow-x-auto rounded-md border border-border w-full">
+            <table className="w-full text-sm text-left min-w-[700px] sm:min-w-0">
+              <thead className="bg-muted/50 text-xs uppercase border-b border-border">
                 <tr>
-                  <th className="px-6 py-3">Name</th>
-                  <th className="px-6 py-3">Role</th>
-                  <th className="px-6 py-3">Salary Type</th>
-                  <th className="px-6 py-3 text-right">Base Salary</th>
-                  <th className="px-6 py-3 text-right">Pending</th>
-                  <th className="px-6 py-3"></th>
+                  <th className="px-6 py-3 font-medium">Name</th>
+                  <th className="px-6 py-3 font-medium">Role</th>
+                  <th className="px-6 py-3 font-medium">Salary Type</th>
+                  <th className="px-6 py-3 font-medium text-right">Base Salary</th>
+                  <th className="px-6 py-3 font-medium text-right">Pending</th>
+                  <th className="px-6 py-3 font-medium"></th>
                 </tr>
               </thead>
-              <tbody className="divide-y">
+              <tbody className="divide-y divide-border">
                 {loading ? (
                   <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">Loading…</td></tr>
                 ) : filtered.length===0 ? (
@@ -89,7 +90,11 @@ export default function EmployeeList() {
                       <td className="px-6 py-4 text-right">₹{emp.base_salary?.toLocaleString('en-IN')||0}</td>
                       <td className="px-6 py-4 text-right text-orange-600">₹{emp.pending_salary?.toLocaleString('en-IN')||0}</td>
                       <td className="px-6 py-4 text-right">
-                        <a href={`/employees/${emp.id}`} className="text-primary hover:underline">Details</a>
+                        <Link to={`/employees/${emp.id}`}>
+                          <Button variant="ghost" size="icon">
+                            <ChevronRight size={16} />
+                          </Button>
+                        </Link>
                       </td>
                     </tr>
                   ))

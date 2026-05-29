@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
-import { Card, CardHeader, CardTitle, CardContent } from '../../components/ui/Card';
+import { AlertCircle, Building2, Check, Code2, Copy, Lock, Mail, User } from 'lucide-react';
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
+import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Input, Label } from '../../components/ui/Input';
 import api from '../../lib/api';
-import { User, Mail, Lock, Building2, Code2, AlertCircle, Copy, Check } from 'lucide-react';
 
 export default function Register() {
   const [role, setRole] = useState('OWNER'); // OWNER or ACCOUNTANT

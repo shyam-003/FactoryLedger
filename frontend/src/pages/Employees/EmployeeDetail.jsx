@@ -4,9 +4,11 @@ import { Card, CardHeader, CardContent, CardTitle } from '../../components/ui/Ca
 import { Button } from '../../components/ui/Button';
 import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
-import { Plus, Edit2, Calendar, FileText, CheckCircle2, Lock } from 'lucide-react';
+import { Plus, Edit2, Calendar, FileText, CheckCircle2, Lock, FileSpreadsheet } from 'lucide-react';
 import api from '../../lib/api';
 import { format } from 'date-fns';
+import toast from 'react-hot-toast';
+import { exportEmployeeReport } from '../../utils/exportExcel';
 
 export default function EmployeeDetail() {
   const { id } = useParams();
@@ -110,6 +112,20 @@ export default function EmployeeDetail() {
           <p className="text-sm text-muted-foreground">{employee.role || 'Employee'} • {employee.phone || 'No phone'}</p>
         </div>
         <div className="flex gap-2">
+          <Button variant="outline" onClick={() => {
+            if (!employee) {
+              toast.error('No data available to export.');
+              return;
+            }
+            try {
+              exportEmployeeReport(employee);
+              toast.success('Employee report exported successfully.');
+            } catch (err) {
+              toast.error('Failed to export employee report.');
+            }
+          }}>
+            <FileSpreadsheet size={16} className="mr-1.5" />Export Report
+          </Button>
           <Button variant="outline" onClick={() => setIsEditOpen(true)}>
             <Edit2 size={16} className="mr-1.5" />Edit Details
           </Button>
@@ -120,7 +136,7 @@ export default function EmployeeDetail() {
       </div>
 
       {/* Summary cards */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <Card><CardHeader className="pb-1"><CardTitle className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Joining Date</CardTitle></CardHeader><CardContent className="font-semibold text-base">{employee.joining_date ? format(new Date(employee.joining_date), 'dd MMM yyyy') : 'N/A'}</CardContent></Card>
         <Card><CardHeader className="pb-1"><CardTitle className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Base Salary</CardTitle></CardHeader><CardContent className="font-semibold text-base">₹{employee.base_salary?.toLocaleString('en-IN')} ({employee.salary_type})</CardContent></Card>
         <Card><CardHeader className="pb-1"><CardTitle className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Total Earned</CardTitle></CardHeader><CardContent className="font-semibold text-base">₹{employee.total_earned?.toLocaleString('en-IN')||0}</CardContent></Card>

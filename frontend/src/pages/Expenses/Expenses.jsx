@@ -3,16 +3,22 @@ import { Card, CardHeader, CardContent, CardTitle } from '../../components/ui/Ca
 import { Button } from '../../components/ui/Button';
 import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
-import { Plus, Search } from 'lucide-react';
+import { Plus, Search, FileSpreadsheet, Receipt, Hash } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { exportExpenses } from '../../utils/exportExcel';
 import api from '../../lib/api';
+import DateRangeFilter from '../../components/DateRangeFilter';
+import SummaryCard from '../../components/SummaryCard';
 
 const CATEGORIES = ['Rent', 'Food', 'Maintenance', 'Cleaning', 'Bills', 'Others'];
 
 export default function Expenses() {
   const [expenses, setExpenses] = useState([]);
+  const [summary, setSummary] = useState({ totalExpenses: 0, count: 0 });
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
+  const [filter, setFilter] = useState({ start: '', end: '' });
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [formData, setFormData] = useState({
     title: '',
@@ -24,8 +30,10 @@ export default function Expenses() {
 
   const fetchExpenses = async () => {
     try {
-      const resp = await api.get('/expenses');
-      setExpenses(resp.data);
+      const query = new URLSearchParams(filter).toString();
+      const resp = await api.get(`/expenses?${query}`);
+      setExpenses(resp.data.expenses || []);
+      setSummary(resp.data.summary || { totalExpenses: 0, count: 0 });
     } catch (e) {
       console.error('fetch expenses', e);
     } finally {
@@ -33,7 +41,7 @@ export default function Expenses() {
     }
   };
 
-  useEffect(() => { fetchExpenses(); }, []);
+  useEffect(() => { fetchExpenses(); }, [filter]);
 
   const handleAdd = async e => {
     e.preventDefault();
@@ -64,18 +72,38 @@ export default function Expenses() {
           <h1 className="text-3xl font-bold tracking-tight">Expenses</h1>
           <p className="text-sm text-muted-foreground">Manage your operational and factory overhead expenses</p>
         </div>
-        <Button onClick={() => setIsModalOpen(true)}><Plus size={16} className="mr-2"/>Add Expense</Button>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={() => {
+            if (filtered.length === 0) {
+              toast.error('No data available to export.');
+              return;
+            }
+            try {
+              exportExpenses(filtered);
+              toast.success('Expenses exported successfully.');
+            } catch (err) {
+              toast.error('Failed to export expenses.');
+            }
+          }}>
+            <FileSpreadsheet size={16} className="mr-2" /> Export Expenses
+          </Button>
+          <Button onClick={() => setIsModalOpen(true)}><Plus size={16} className="mr-2"/>Add Expense</Button>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Total Displayed Expenses</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-red-600">₹{totalAmount.toLocaleString('en-IN')}</div>
-          </CardContent>
-        </Card>
+      <DateRangeFilter onFilterChange={setFilter} />
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+        <SummaryCard 
+          title="Total Expenses" 
+          value={`₹${(summary.totalExpenses || 0).toLocaleString('en-IN')}`} 
+          icon={Receipt} 
+        />
+        <SummaryCard 
+          title="Number of Expenses" 
+          value={summary.count} 
+          icon={Hash} 
+        />
       </div>
 
       <Card>
@@ -98,8 +126,8 @@ export default function Expenses() {
           </div>
         </CardHeader>
         <CardContent>
-          <div className="rounded-md border overflow-hidden">
-            <table className="w-full text-sm text-left">
+          <div className="overflow-x-auto rounded-md border border-border w-full">
+            <table className="w-full text-sm text-left min-w-[600px] sm:min-w-0">
               <thead className="bg-muted/50 text-xs uppercase border-b">
                 <tr>
                   <th className="px-6 py-3">Date</th>

@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useLocation, Navigate } from 'react-router-dom';
-import { LayoutDashboard, Users, FileText, BarChart3, Settings, LogOut, ShieldAlert } from 'lucide-react';
+import { Toaster } from 'react-hot-toast';
+import { LayoutDashboard, Users, FileText, BarChart3, Settings, LogOut, ShieldAlert, Menu, X } from 'lucide-react';
 import Dashboard from './pages/Dashboard';
 import ClientList from './pages/Clients/ClientList';
 import ClientDetail from './pages/Clients/ClientDetail';
@@ -12,8 +14,10 @@ import EmployeeList from './pages/Employees/EmployeeList';
 import EmployeeDetail from './pages/Employees/EmployeeDetail';
 import Attendance from './pages/Attendance/Attendance';
 import Expenses from './pages/Expenses/Expenses';
+import Ledger from './pages/Ledger/Ledger';
 import Login from './pages/Auth/Login';
 import Register from './pages/Auth/Register';
+import { BookOpen } from 'lucide-react';
 
 function PrivateRoute({ children, requiredRole }) {
   const token = localStorage.getItem('token');
@@ -30,7 +34,7 @@ function PrivateRoute({ children, requiredRole }) {
   return children;
 }
 
-function Sidebar() {
+function Sidebar({ onItemClick }) {
   const location = useLocation();
   const role = localStorage.getItem('role');
   const userName = localStorage.getItem('userName') || 'User';
@@ -53,7 +57,10 @@ function Sidebar() {
     );
   }
 
-  navItems.push({ name: 'Expenses', path: '/expenses', icon: <FileText size={20} /> });
+  navItems.push(
+    { name: 'Expenses', path: '/expenses', icon: <FileText size={20} /> },
+    { name: 'Ledger', path: '/ledger', icon: <BookOpen size={20} /> }
+  );
 
   const handleLogout = () => {
     localStorage.clear();
@@ -78,6 +85,7 @@ function Sidebar() {
               <Link
                 key={item.name}
                 to={item.path}
+                onClick={onItemClick}
                 className={`flex items-center space-x-3 px-4 py-2.5 rounded-lg transition-colors ${
                   active 
                     ? 'bg-primary text-primary-foreground font-medium shadow-sm' 
@@ -109,11 +117,57 @@ function Sidebar() {
 }
 
 function MainLayout() {
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const companyName = localStorage.getItem('companyName') || 'FactoryLedger';
+
   return (
-    <div className="flex h-screen overflow-hidden bg-background">
-      <Sidebar />
+    <div className="flex h-screen overflow-hidden bg-background flex-col lg:flex-row">
+      {/* Mobile Header Bar */}
+      <header className="lg:hidden flex items-center justify-between px-4 py-3 bg-card border-b border-border sticky top-0 z-30 h-16 shrink-0">
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => setIsMobileMenuOpen(true)}
+            className="p-2 -ml-2 text-muted-foreground hover:text-foreground rounded-lg hover:bg-muted"
+            aria-label="Open menu"
+          >
+            <Menu size={24} />
+          </button>
+          <span className="text-lg font-bold text-primary truncate max-w-[200px]">{companyName}</span>
+        </div>
+      </header>
+
+      {/* Desktop Sidebar */}
+      <div className="hidden lg:flex shrink-0">
+        <Sidebar />
+      </div>
+
+      {/* Mobile Drawer (visible on mobile only, when open) */}
+      <div className={`fixed inset-0 z-50 lg:hidden transition-opacity duration-300 ${isMobileMenuOpen ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"}`}>
+        {/* Backdrop overlay */}
+        <div 
+          onClick={() => setIsMobileMenuOpen(false)}
+          className={`fixed inset-0 bg-background/80 backdrop-blur-sm transition-opacity duration-300 ${isMobileMenuOpen ? "opacity-100" : "opacity-0"}`} 
+        />
+        
+        {/* Drawer container */}
+        <div className={`fixed inset-y-0 left-0 w-64 max-w-[80vw] bg-card border-r border-border h-full flex flex-col z-50 transition-transform duration-300 ease-in-out transform ${isMobileMenuOpen ? "translate-x-0" : "-translate-x-full"}`}>
+          {/* Close button */}
+          <div className="absolute top-4 right-4 z-50">
+            <button 
+              onClick={() => setIsMobileMenuOpen(false)}
+              className="p-1.5 text-muted-foreground hover:text-foreground rounded-lg hover:bg-muted"
+              aria-label="Close menu"
+            >
+              <X size={18} />
+            </button>
+          </div>
+          <Sidebar onItemClick={() => setIsMobileMenuOpen(false)} />
+        </div>
+      </div>
+
+      {/* Main Content Viewport */}
       <main className="flex-1 overflow-y-auto overflow-x-hidden">
-        <div className="p-8 max-w-7xl mx-auto">
+        <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/clients" element={<ClientList />} />
@@ -142,6 +196,7 @@ function MainLayout() {
             } />
             
             <Route path="/expenses" element={<Expenses />} />
+            <Route path="/ledger" element={<Ledger />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </div>
@@ -164,6 +219,7 @@ function App() {
           </PrivateRoute>
         } />
       </Routes>
+      <Toaster position="top-right" />
     </Router>
   );
 }

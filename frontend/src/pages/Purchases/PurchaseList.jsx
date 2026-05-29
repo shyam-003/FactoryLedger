@@ -3,9 +3,13 @@ import { Card, CardContent, CardHeader } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
-import { Plus, Search, CheckCircle2 } from 'lucide-react';
+import { Plus, Search, CheckCircle2, FileSpreadsheet, ShoppingCart, Banknote, Clock, Hash } from 'lucide-react';
 import { format } from 'date-fns';
+import toast from 'react-hot-toast';
+import { exportPurchases } from '../../utils/exportExcel';
 import api from '../../lib/api';
+import DateRangeFilter from '../../components/DateRangeFilter';
+import SummaryCard from '../../components/SummaryCard';
 
 const PURCHASE_CATEGORIES = [
   "Raw Material",
@@ -19,10 +23,12 @@ const PURCHASE_CATEGORIES = [
 
 export default function PurchaseList() {
   const [purchases, setPurchases] = useState([]);
+  const [summary, setSummary] = useState({ totalPurchased: 0, totalPaid: 0, totalPending: 0, count: 0 });
   const [vendors, setVendors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
+  const [filter, setFilter] = useState({ start: '', end: '' });
   
   const [isPurchaseModalOpen, setIsPurchaseModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -48,11 +54,13 @@ export default function PurchaseList() {
 
   const fetchData = async () => {
     try {
+      const query = new URLSearchParams(filter).toString();
       const [purchasesRes, vendorsRes] = await Promise.all([
-        api.get('/purchases'),
+        api.get(`/purchases?${query}`),
         api.get('/vendors')
       ]);
-      setPurchases(purchasesRes.data);
+      setPurchases(purchasesRes.data.purchases || []);
+      setSummary(purchasesRes.data.summary || { totalPurchased: 0, totalPaid: 0, totalPending: 0, count: 0 });
       setVendors(vendorsRes.data);
     } catch (error) {
       console.error('Failed to fetch data', error);
@@ -63,17 +71,23 @@ export default function PurchaseList() {
 
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [filter]);
 
   const handleAddPurchase = async (e) => {
     e.preventDefault();
+    console.log('[FRONTEND] Form submitted to handleAddPurchase. State:', purchaseForm);
     try {
-      await api.post('/purchases', purchaseForm);
+      const response = await api.post('/purchases', purchaseForm);
+      console.log('[FRONTEND] Purchase added successfully. Response:', response.data);
+      toast.success('Purchase entry saved successfully!');
       setIsPurchaseModalOpen(false);
       setPurchaseForm({ ...purchaseForm, description: '', total_amount: '', paid_amount: '0', notes: '' });
       fetchData();
     } catch (error) {
-      console.error('Failed to add purchase', error);
+      console.error('[FRONTEND] Failed to add purchase:', error);
+      const errMsg = error.response?.data?.error || error.message || 'Unknown error';
+      const errDetails = error.response?.data?.details ? ` (${error.response.data.details})` : '';
+      toast.error(`Failed to add purchase: ${errMsg}${errDetails}`, { duration: 5000 });
     }
   };
 
@@ -97,8 +111,10 @@ export default function PurchaseList() {
   };
 
   const filteredPurchases = purchases.filter(p => {
-    const matchesSearch = p.vendor?.name.toLowerCase().includes(search.toLowerCase()) || 
-                          p.description.toLowerCase().includes(search.toLowerCase());
+    const vendorName = p.vendor?.name || '';
+    const desc = p.description || '';
+    const matchesSearch = vendorName.toLowerCase().includes(search.toLowerCase()) || 
+                          desc.toLowerCase().includes(search.toLowerCase());
     const matchesCategory = categoryFilter === '' || p.category === categoryFilter;
     return matchesSearch && matchesCategory;
   });
@@ -107,9 +123,50 @@ export default function PurchaseList() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <h1 className="text-3xl font-bold tracking-tight">Purchases & Expenses</h1>
-        <Button onClick={() => setIsPurchaseModalOpen(true)}>
-          <Plus size={16} className="mr-2" /> New Purchase
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={() => {
+            if (filteredPurchases.length === 0) {
+              toast.error('No data available to export.');
+              return;
+            }
+            try {
+              exportPurchases(filteredPurchases);
+              toast.success('Purchases exported successfully.');
+            } catch (err) {
+              toast.error('Failed to export purchases.');
+            }
+          }}>
+            <FileSpreadsheet size={16} className="mr-2" /> Export Purchases
+          </Button>
+          <Button onClick={() => setIsPurchaseModalOpen(true)}>
+            <Plus size={16} className="mr-2" /> New Purchase
+          </Button>
+        </div>
+      </div>
+
+      <DateRangeFilter onFilterChange={setFilter} />
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <SummaryCard 
+          title="Total Purchases" 
+          value={`₹${summary.totalPurchased.toLocaleString('en-IN')}`} 
+          icon={ShoppingCart} 
+        />
+        <SummaryCard 
+          title="Total Paid" 
+          value={`₹${summary.totalPaid.toLocaleString('en-IN')}`} 
+          icon={Banknote} 
+        />
+        <SummaryCard 
+          title="Pending Dues" 
+          value={`₹${summary.totalPending.toLocaleString('en-IN')}`} 
+          icon={Clock} 
+        />
+        <SummaryCard 
+          title="Number of Purchases" 
+          value={summary.count} 
+          icon={Hash} 
+        />
       </div>
 
       <Card>
@@ -134,8 +191,8 @@ export default function PurchaseList() {
           </select>
         </CardHeader>
         <CardContent>
-          <div className="rounded-md border border-border overflow-hidden">
-            <table className="w-full text-sm text-left">
+          <div className="overflow-x-auto rounded-md border border-border w-full">
+            <table className="w-full text-sm text-left min-w-[800px] sm:min-w-0">
               <thead className="text-xs text-muted-foreground bg-muted/50 uppercase border-b border-border">
                 <tr>
                   <th className="px-6 py-3 font-medium">Date</th>

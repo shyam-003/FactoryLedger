@@ -76,8 +76,8 @@ export default function VendorList() {
           </div>
         </CardHeader>
         <CardContent>
-          <div className="rounded-md border border-border overflow-hidden">
-            <table className="w-full text-sm text-left">
+          <div className="overflow-x-auto rounded-md border border-border w-full">
+            <table className="w-full text-sm text-left min-w-[600px] sm:min-w-0">
               <thead className="text-xs text-muted-foreground bg-muted/50 uppercase border-b border-border">
                 <tr>
                   <th className="px-6 py-3 font-medium">Vendor</th>

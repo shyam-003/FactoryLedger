@@ -2,19 +2,24 @@ import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
-import { ArrowLeft, Banknote, Clock, ArrowDownRight, Phone, MapPin, Building } from 'lucide-react';
+import { ArrowLeft, Banknote, Clock, ArrowDownRight, Phone, MapPin, Building, FileSpreadsheet } from 'lucide-react';
 import { format } from 'date-fns';
+import toast from 'react-hot-toast';
+import { exportVendorStatement } from '../../utils/exportExcel';
 import api from '../../lib/api';
+import DateRangeFilter from '../../components/DateRangeFilter';
 
 export default function VendorDetail() {
   const { id } = useParams();
   const [vendor, setVendor] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState({ start: '', end: '' });
 
   useEffect(() => {
     async function fetchVendor() {
       try {
-        const response = await api.get(`/vendors/${id}`);
+        const query = new URLSearchParams(filter).toString();
+        const response = await api.get(`/vendors/${id}?${query}`);
         setVendor(response.data);
       } catch (error) {
         console.error('Failed to fetch vendor details', error);
@@ -23,7 +28,7 @@ export default function VendorDetail() {
       }
     }
     fetchVendor();
-  }, [id]);
+  }, [id, filter]);
 
   if (loading) return <div className="flex h-full items-center justify-center">Loading vendor details...</div>;
   if (!vendor) return <div className="flex h-full items-center justify-center text-muted-foreground">Vendor not found</div>;
@@ -44,7 +49,25 @@ export default function VendorDetail() {
             {vendor.address && <span className="flex items-center"><MapPin size={14} className="mr-1"/> {vendor.address}</span>}
           </p>
         </div>
+        <div className="ml-auto">
+          <Button variant="outline" onClick={() => {
+            if (!vendor) {
+              toast.error('No data available to export.');
+              return;
+            }
+            try {
+              exportVendorStatement(vendor);
+              toast.success('Vendor statement exported successfully.');
+            } catch (err) {
+              toast.error('Failed to export vendor statement.');
+            }
+          }}>
+            <FileSpreadsheet size={16} className="mr-2" /> Export Statement
+          </Button>
+        </div>
       </div>
+      
+      <DateRangeFilter onFilterChange={setFilter} />
 
       <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
         <Card>
@@ -81,8 +104,8 @@ export default function VendorDetail() {
           <CardTitle>Purchase History</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="rounded-md border border-border overflow-hidden">
-            <table className="w-full text-sm text-left">
+          <div className="overflow-x-auto rounded-md border border-border w-full">
+            <table className="w-full text-sm text-left min-w-[700px] sm:min-w-0">
               <thead className="text-xs text-muted-foreground bg-muted/50 uppercase border-b border-border">
                 <tr>
                   <th className="px-6 py-3 font-medium">Date</th>
@@ -116,6 +139,51 @@ export default function VendorDetail() {
                           {purchase.status}
                         </span>
                       </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Payment History</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="overflow-x-auto rounded-md border border-border w-full">
+            <table className="w-full text-sm text-left min-w-[600px] sm:min-w-0">
+              <thead className="text-xs text-muted-foreground bg-muted/50 uppercase border-b border-border">
+                <tr>
+                  <th className="px-6 py-3 font-medium">Date</th>
+                  <th className="px-6 py-3 font-medium">Purchase Reference</th>
+                  <th className="px-6 py-3 font-medium">Payment Method</th>
+                  <th className="px-6 py-3 font-medium">Notes</th>
+                  <th className="px-6 py-3 font-medium text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {vendor.purchases.flatMap(p => p.payments.map(pay => ({ ...pay, purchase_ref: p.description }))).length === 0 ? (
+                  <tr><td colSpan="5" className="px-6 py-8 text-center text-muted-foreground">No payment history found</td></tr>
+                ) : (
+                  vendor.purchases
+                    .flatMap(p => p.payments.map(pay => ({ ...pay, purchase_ref: p.description })))
+                    .sort((a, b) => new Date(b.payment_date) - new Date(a.payment_date))
+                    .map(payment => (
+                    <tr key={payment.id} className="bg-card hover:bg-muted/50 transition-colors">
+                      <td className="px-6 py-4 whitespace-nowrap text-muted-foreground">
+                        {format(new Date(payment.payment_date), 'dd MMM yyyy')}
+                      </td>
+                      <td className="px-6 py-4 font-medium max-w-[200px] truncate">{payment.purchase_ref}</td>
+                      <td className="px-6 py-4">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-slate-100 text-slate-800">
+                          {payment.payment_method}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 text-muted-foreground">{payment.notes || '-'}</td>
+                      <td className="px-6 py-4 text-right font-medium text-emerald-600">₹{payment.amount.toLocaleString('en-IN')}</td>
                     </tr>
                   ))
                 )}
