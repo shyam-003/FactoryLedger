@@ -21,6 +21,7 @@ const employeesRoutes = require('./routes/employees');
 const attendanceRoutes = require('./routes/attendance');
 const salariesRoutes = require('./routes/salaries');
 const expensesRoutes = require('./routes/expenses');
+const ledgerRouter = require('./routes/ledger');
 
 app.use('/api/auth', authRoutes);
 app.use('/api/clients', clientsRoutes);
@@ -32,6 +33,7 @@ app.use('/api/employees', employeesRoutes);
 app.use('/api/attendance', attendanceRoutes);
 app.use('/api/salaries', salariesRoutes);
 app.use('/api/expenses', expensesRoutes);
+app.use('/api/ledger', ledgerRouter);
 
 app.get('/', (req, res) => {
   res.send('FactoryLedger API is running');

@@ -1,6 +1,7 @@
 const express = require('express');
 const prisma = require('../db');
 const { auth } = require('../middleware/auth');
+const { buildDateRange } = require('../utils/dateFilter');
 
 const router = express.Router();
 router.use(auth);
@@ -54,13 +55,24 @@ router.get('/', async (req, res) => {
 router.get('/:id', async (req, res) => {
   const { id } = req.params;
   try {
+    const { start, end } = req.query;
+    const { startDate, endDate } = buildDateRange('custom', start, end);
+    const dateFilter = {};
+    if (startDate) dateFilter.gte = startDate;
+    if (endDate) dateFilter.lte = endDate;
+    
+    const purchaseCondition = (startDate || endDate) ? { date: dateFilter } : undefined;
+    const paymentCondition = (startDate || endDate) ? { payment_date: dateFilter } : undefined;
+
     const vendor = await prisma.vendor.findFirst({
       where: { id, company_id: req.user.company_id },
       include: {
         purchases: {
+          where: purchaseCondition,
           orderBy: { date: 'desc' },
           include: {
             payments: {
+              where: paymentCondition,
               orderBy: { payment_date: 'desc' }
             }
           }

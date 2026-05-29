@@ -1,6 +1,7 @@
 const express = require('express');
 const prisma = require('../db');
 const { auth, isOwner } = require('../middleware/auth');
+const { createOutgoingEntry } = require('../services/ledgerService');
 
 const router = express.Router();
 
@@ -20,17 +21,30 @@ router.post('/', async (req, res) => {
       return res.status(404).json({ error: 'Employee not found in your company.' });
     }
 
-    const newPayment = await prisma.salaryPayment.create({
-      data: {
+    const result = await prisma.$transaction(async (tx) => {
+      const newPayment = await tx.salaryPayment.create({
+        data: {
+          company_id: req.user.company_id,
+          employee_id,
+          month,
+          amount_paid: parseFloat(amount_paid),
+          payment_date: payment_date ? new Date(payment_date) : undefined,
+          notes
+        }
+      });
+
+      await createOutgoingEntry(tx, {
         company_id: req.user.company_id,
-        employee_id,
-        month,
-        amount_paid: parseFloat(amount_paid),
-        payment_date: payment_date ? new Date(payment_date) : undefined,
-        notes
-      }
+        amount: parseFloat(amount_paid),
+        reference_type: 'Salary',
+        reference_id: newPayment.id,
+        description: `Salary paid to ${employee.name} for ${month}`,
+        transaction_date: payment_date ? new Date(payment_date) : undefined,
+      });
+
+      return newPayment;
     });
-    res.status(201).json(newPayment);
+    res.status(201).json(result);
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Failed to record salary payment' });
