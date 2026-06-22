@@ -1,40 +1,35 @@
-import React, { useEffect, useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
-import { Button } from '../components/ui/Button';
-import { 
-  IndianRupee, 
-  ArrowUpRight, 
-  ArrowDownRight, 
-  Clock, 
-  Banknote, 
-  CalendarDays, 
-  FileSpreadsheet,
-  TrendingUp,
-  TrendingDown,
-  AlertCircle,
-  ChevronRight,
-  BookOpen
-} from 'lucide-react';
-import { 
-  BarChart, 
-  Bar, 
-  LineChart, 
-  Line, 
-  AreaChart, 
-  Area, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip, 
-  ResponsiveContainer, 
-  Legend 
-} from 'recharts';
 import { format } from 'date-fns';
+import {
+  AlertCircle,
+  ArrowUpRight,
+  Banknote,
+  BookOpen,
+  ChevronRight,
+  Clock,
+  FileSpreadsheet,
+  TrendingDown,
+  TrendingUp
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { exportFinancialSummary } from '../utils/exportExcel';
-import api from '../lib/api';
-import DateRangeFilter from '../components/DateRangeFilter';
 import { Link } from 'react-router-dom';
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis
+} from 'recharts';
+import DateRangeFilter from '../components/DateRangeFilter';
+import { Button } from '../components/ui/Button';
+import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
+import api from '../lib/api';
+import { exportFinancialSummary } from '../utils/exportExcel';
 
 const CustomTooltip = ({ active, payload, label }) => {
   if (active && payload && payload.length) {
@@ -97,7 +92,7 @@ export default function Dashboard() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
-          <p className="text-muted-foreground text-sm">Real-time overview of your factory logistics and finances</p>
+          <p className="text-muted-foreground pt-2 text-sm">Real-time overview of your factory logistics and finances</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-end">
@@ -459,7 +454,7 @@ export default function Dashboard() {
               </CardContent>
             </div>
             
-            <div className="p-6 pt-0 border-t border-border mt-auto flex">
+            <div className="p-6 pt-2 border-t border-border mt-auto flex">
               <Link to="/clients" className="w-full">
                 <Button variant="outline" className="w-full text-xs font-semibold gap-1.5 h-8">
                   View All Clients <ChevronRight size={14} />
@@ -502,7 +497,7 @@ export default function Dashboard() {
               </CardContent>
             </div>
             
-            <div className="p-6 pt-0 border-t border-border mt-auto flex">
+            <div className="p-6 pt-2 border-t border-border mt-auto flex">
               <Link to="/vendors" className="w-full">
                 <Button variant="outline" className="w-full text-xs font-semibold gap-1.5 h-8">
                   View All Vendors <ChevronRight size={14} />

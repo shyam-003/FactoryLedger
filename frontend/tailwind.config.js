@@ -7,15 +7,24 @@ export default {
   theme: {
     extend: {
       colors: {
-        background: "hsl(var(--background))",
-        foreground: "hsl(var(--foreground))",
-        card: "hsl(var(--card))",
-        "card-foreground": "hsl(var(--card-foreground))",
-        border: "hsl(var(--border))",
-        primary: "hsl(var(--primary))",
-        "primary-foreground": "hsl(var(--primary-foreground))",
-        muted: "hsl(var(--muted))",
-        "muted-foreground": "hsl(var(--muted-foreground))",
+        background: "#FAF8F5",
+        foreground: "#1F2937",
+        card: "#FFFFFF",
+        "card-foreground": "#1F2937",
+        border: "#E7E2DB",
+        primary: "#4F7A6A",
+        "primary-foreground": "#FFFFFF",
+        muted: "#F5F2EE",
+        "muted-foreground": "#6B7280",
+        accent: "#4F7A6A",
+        "accent-foreground": "#FFFFFF",
+        success: "#2F855A",
+        warning: "#D97706",
+        danger: "#DC2626",
+        info: "#4B5563",
+      },
+      fontFamily: {
+        sans: ['Inter', 'Manrope', 'sans-serif'],
       },
       borderRadius: {
         lg: `var(--radius)`,

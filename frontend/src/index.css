@@ -4,39 +4,30 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 47.4% 11.2%;
+    /* Warm neutral palette HSL mappings */
+    --background: 36 17% 97%;          /* #FAF8F5 */
+    --muted: 34 17% 95%;               /* #F5F2EE */
+    --card: 0 0% 100%;                 /* #FFFFFF */
+    --card-foreground: 215 28% 17%;     /* #1F2937 */
+    --foreground: 215 28% 17%;         /* #1F2937 */
+    
+    --border: 38 18% 88%;              /* #E7E2DB */
+    --input: 38 18% 88%;               /* #E7E2DB */
 
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
+    --primary: 157 22% 39%;            /* Accent Green #4F7A6A */
+    --primary-foreground: 0 0% 100%;   /* #FFFFFF */
 
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 47.4% 11.2%;
+    --muted-foreground: 220 9% 46%;    /* #6B7280 */
 
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
+    --accent: 157 22% 39%;             /* #4F7A6A */
+    --accent-foreground: 0 0% 100%;
 
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
+    --success: 150 48% 35%;            /* #2F855A */
+    --warning: 32 93% 44%;             /* #D97706 */
+    --danger: 0 72% 51%;               /* #DC2626 */
+    --info: 215 14% 34%;               /* #4B5563 */
 
-    --radius: 0.5rem;
-  }
-
-  .dark {
-    --background: 224 71% 4%;
-    --foreground: 213 31% 91%;
-
-    --muted: 223 47% 11%;
-    --muted-foreground: 215.4 16.3% 56.9%;
-
-    --card: 224 71% 4%;
-    --card-foreground: 213 31% 91%;
-
-    --border: 216 34% 17%;
-    --input: 216 34% 17%;
-
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 1.2%;
+    --radius: 0.75rem;                 /* Sleeker rounded corners */
   }
 }
 
@@ -46,5 +37,6 @@
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
+    background-color: #FAF8F5;
   }
 }

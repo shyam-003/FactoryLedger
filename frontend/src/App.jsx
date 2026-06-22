@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useLocation, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { LayoutDashboard, Users, FileText, BarChart3, Settings, LogOut, ShieldAlert, Menu, X } from 'lucide-react';
+import LandingPage from './pages/LandingPage';
 import Dashboard from './pages/Dashboard';
 import ClientList from './pages/Clients/ClientList';
 import ClientDetail from './pages/Clients/ClientDetail';
@@ -28,7 +29,7 @@ function PrivateRoute({ children, requiredRole }) {
   }
 
   if (requiredRole && role !== requiredRole) {
-    return <Navigate to="/" replace />;
+    return <Navigate to="/dashboard" replace />;
   }
 
   return children;
@@ -42,7 +43,7 @@ function Sidebar({ onItemClick }) {
   const companyCode = localStorage.getItem('companyCode');
   
   const navItems = [
-    { name: 'Dashboard', path: '/', icon: <LayoutDashboard size={20} /> },
+    { name: 'Dashboard', path: '/dashboard', icon: <LayoutDashboard size={20} /> },
     { name: 'Clients', path: '/clients', icon: <Users size={20} /> },
     { name: 'Sales', path: '/sales', icon: <FileText size={20} /> },
     { name: 'Vendors', path: '/vendors', icon: <Users size={20} /> },
@@ -64,31 +65,36 @@ function Sidebar({ onItemClick }) {
 
   const handleLogout = () => {
     localStorage.clear();
-    window.location.href = '/login';
+    window.location.href = '/';
   };
 
   return (
     <div className="w-64 bg-card border-r border-border h-screen flex flex-col justify-between">
       <div className="flex flex-col flex-1 overflow-y-auto">
         <div className="p-6 border-b border-border">
-          <h1 className="text-xl font-bold text-primary tracking-tight truncate">{companyName}</h1>
-          <p className="text-xs text-muted-foreground mt-1">Role: <span className="font-semibold text-primary">{role}</span></p>
+          <div className="flex items-center gap-2 mb-2">
+            <div className="w-6 h-6 rounded bg-accent flex items-center justify-center text-white font-extrabold text-[10px] shadow-sm">
+              FL
+            </div>
+            <span className="text-sm font-bold tracking-tight text-foreground truncate">{companyName}</span>
+          </div>
+          <p className="text-[11px] text-muted-foreground">Role: <span className="font-semibold text-primary">{role}</span></p>
           {role === 'OWNER' && companyCode && (
-            <p className="text-[10px] text-muted-foreground/80 mt-1 font-mono truncate">Code: {companyCode}</p>
+            <p className="text-[10px] text-muted-foreground/80 mt-1 font-mono truncate">Invite Code: {companyCode}</p>
           )}
         </div>
         
-        <nav className="flex-1 px-4 space-y-2 mt-6">
+        <nav className="flex-1 px-4 space-y-1.5 mt-6">
           {navItems.map((item) => {
-            const active = location.pathname === item.path || (item.path !== '/' && location.pathname.startsWith(item.path));
+            const active = location.pathname === item.path || (item.path !== '/dashboard' && location.pathname.startsWith(item.path));
             return (
               <Link
                 key={item.name}
                 to={item.path}
                 onClick={onItemClick}
-                className={`flex items-center space-x-3 px-4 py-2.5 rounded-lg transition-colors ${
+                className={`flex items-center space-x-3 px-4 py-2.5 rounded-lg transition-all duration-200 text-sm ${
                   active 
-                    ? 'bg-primary text-primary-foreground font-medium shadow-sm' 
+                    ? 'bg-primary text-primary-foreground font-semibold shadow-sm' 
                     : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                 }`}
               >
@@ -106,9 +112,9 @@ function Sidebar({ onItemClick }) {
         </div>
         <button 
           onClick={handleLogout}
-          className="flex items-center space-x-3 px-4 py-2.5 text-red-500 hover:text-red-400 w-full rounded-lg transition-colors hover:bg-red-500/10 font-medium"
+          className="flex items-center space-x-3 px-4 py-2.5 text-red-600 hover:text-red-500 w-full rounded-lg transition-colors hover:bg-red-50/50 font-medium text-sm"
         >
-          <LogOut size={20} />
+          <LogOut size={18} />
           <span>Logout</span>
         </button>
       </div>
@@ -169,7 +175,7 @@ function MainLayout() {
       <main className="flex-1 overflow-y-auto overflow-x-hidden">
         <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
           <Routes>
-            <Route path="/" element={<Dashboard />} />
+            <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/clients" element={<ClientList />} />
             <Route path="/clients/:id" element={<ClientDetail />} />
             <Route path="/sales" element={<SalesList />} />
@@ -197,7 +203,7 @@ function MainLayout() {
             
             <Route path="/expenses" element={<Expenses />} />
             <Route path="/ledger" element={<Ledger />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </div>
       </main>
@@ -211,8 +217,9 @@ function App() {
   return (
     <Router>
       <Routes>
-        <Route path="/login" element={!token ? <Login /> : <Navigate to="/" replace />} />
-        <Route path="/register" element={!token ? <Register /> : <Navigate to="/" replace />} />
+        <Route path="/" element={token ? <Navigate to="/dashboard" replace /> : <LandingPage />} />
+        <Route path="/login" element={!token ? <Login /> : <Navigate to="/dashboard" replace />} />
+        <Route path="/register" element={!token ? <Register /> : <Navigate to="/dashboard" replace />} />
         <Route path="/*" element={
           <PrivateRoute>
             <MainLayout />

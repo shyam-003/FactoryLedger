@@ -1,16 +1,246 @@
-# React + Vite
+# FactoryLedger
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A cloud-based financial management platform designed for small and medium manufacturing businesses to manage sales, purchases, expenses, employees, payments, and business finances from a single dashboard.
 
-Currently, two official plugins are available:
+## Overview
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+FactoryLedger simplifies factory accounting by centralizing financial operations into one platform. It provides real-time visibility into revenue, expenses, cash flow, pending collections, vendor dues, employee payments, and ledger activity.
 
-## React Compiler
+The system is built for factory owners, accountants, and administrators who need a simple yet powerful solution for day-to-day financial management.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+---
 
-## Expanding the ESLint configuration
+## Features
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+### Sales Management
+
+* Create and manage sales entries
+* Track total, received, and pending amounts
+* Maintain complete client work history
+* Record multiple payments against a sale
+* Export sales reports to Excel
+
+### Client Management
+
+* View complete client profiles
+* Track work history and payment history
+* Monitor outstanding balances
+* Analyze client-specific transactions
+
+### Purchase Management
+
+* Manage purchase records
+* Track vendor payments and dues
+* Maintain purchase history
+* Export purchase reports
+
+### Vendor Management
+
+* Store vendor information
+* View vendor transaction history
+* Track pending payments
+* Monitor vendor balances
+
+### Expense Management
+
+* Record operational expenses
+* Categorize expenses
+* Track rent, maintenance, utilities, and miscellaneous costs
+* Generate expense reports
+
+### Employee Management
+
+* Manage employee records
+* Track attendance
+* Record salary payments
+* Maintain employee payment history
+
+### Payment History
+
+* Support multiple payments per transaction
+* Maintain complete payment logs
+* Track pending balances automatically
+
+### Ledger System
+
+* Centralized financial ledger
+* Automatic income and expense recording
+* Cash flow monitoring
+* Financial activity tracking
+
+### Dashboard & Analytics
+
+* Sales summary
+* Purchase summary
+* Expense summary
+* Net financial position
+* Date-range filtering
+* Cash flow analysis
+* Pending collections
+* Vendor dues
+* Recent ledger activity
+* Exportable reports
+
+---
+
+## Tech Stack
+
+### Frontend
+
+* React.js
+* Vite
+* Tailwind CSS
+* Axios
+
+### Backend
+
+* Node.js
+* Express.js
+* JWT Authentication
+
+### Database
+
+* PostgreSQL
+* Prisma ORM
+* Neon Database
+
+### Deployment
+
+* Vercel (Frontend)
+* Render (Backend)
+* Neon (Database)
+
+---
+
+## Project Architecture
+
+```text
+Frontend (React + Vite)
+          │
+          ▼
+Backend (Node.js + Express)
+          │
+          ▼
+Prisma ORM
+          │
+          ▼
+PostgreSQL (Neon)
+```
+
+---
+
+## Key Modules
+
+```text
+Dashboard
+│
+├── Sales
+├── Clients
+├── Purchases
+├── Vendors
+├── Expenses
+├── Employees
+├── Attendance
+├── Payment History
+└── Ledger
+```
+
+---
+
+## Installation
+
+### Clone Repository
+
+```bash
+git clone https://github.com/your-username/FactoryLedger.git
+cd FactoryLedger
+```
+
+### Backend Setup
+
+```bash
+cd backend
+
+npm install
+
+npx prisma generate
+
+npx prisma migrate dev
+
+npm run dev
+```
+
+### Frontend Setup
+
+```bash
+cd frontend
+
+npm install
+
+npm run dev
+```
+
+---
+
+## Environment Variables
+
+### Backend (.env)
+
+```env
+DATABASE_URL=your_postgresql_connection_string
+
+JWT_SECRET=your_secret_key
+
+PORT=5001
+```
+
+### Frontend (.env)
+
+```env
+VITE_API_URL=http://localhost:5001/api
+```
+
+For production:
+
+```env
+VITE_API_URL=https://your-backend-url.onrender.com/api
+```
+
+---
+
+## Future Roadmap
+
+* Automated invoice and receipt OCR
+* Financial insights and recommendations
+* Multi-company support
+* Role-based access control
+* Advanced reporting and analytics
+
+---
+
+## Deployment
+
+### Frontend
+
+Hosted on Vercel.
+
+### Backend
+
+Hosted on Render.
+
+### Database
+
+Hosted on Neon PostgreSQL.
+
+---
+
+## Author
+
+**Ghanshyam Suthar**
+
+BS Physics (Quantum Technologies)
+IIT Jodhpur
+
+GitHub: https://github.com/shyam-003
+
+---

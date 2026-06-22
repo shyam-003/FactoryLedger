@@ -1,16 +1,16 @@
-import React, { useEffect, useState } from 'react';
-import { Card, CardHeader, CardContent, CardTitle } from '../../components/ui/Card';
-import { Button } from '../../components/ui/Button';
-import { Input, Label } from '../../components/ui/Input';
-import { Modal } from '../../components/ui/Modal';
-import { Plus, Search, FileSpreadsheet, Receipt, Hash } from 'lucide-react';
+import { FileSpreadsheet, Hash, Plus, Receipt, Search } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { exportExpenses } from '../../utils/exportExcel';
-import api from '../../lib/api';
 import DateRangeFilter from '../../components/DateRangeFilter';
 import SummaryCard from '../../components/SummaryCard';
+import { Button } from '../../components/ui/Button';
+import { Card, CardContent, CardHeader } from '../../components/ui/Card';
+import { Input, Label } from '../../components/ui/Input';
+import { Modal } from '../../components/ui/Modal';
+import api from '../../lib/api';
+import { exportExpenses } from '../../utils/exportExcel';
 
-const CATEGORIES = ['Rent', 'Food', 'Maintenance', 'Cleaning', 'Bills', 'Others'];
+const CATEGORIES = ['Rent', 'Groceries & Dining', 'Repairs & Maintenance', 'Cleaning Essentials', 'Utilities & Subscriptions', 'Miscellaneous'];
 
 export default function Expenses() {
   const [expenses, setExpenses] = useState([]);

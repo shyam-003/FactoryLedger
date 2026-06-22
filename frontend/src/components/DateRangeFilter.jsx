@@ -29,7 +29,7 @@ const DateRangeFilter = ({ onFilterChange }) => {
   };
 
   return (
-    <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 mb-6">
+    <div className="bg-card p-4 rounded-xl border border-border shadow-sm mb-6">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         
         {/* Quick Filters */}
@@ -38,10 +38,10 @@ const DateRangeFilter = ({ onFilterChange }) => {
             <button
               key={filter.value}
               onClick={() => handleQuickFilter(filter.value)}
-              className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+              className={`px-4 py-2 text-sm font-medium rounded-lg transition-all duration-200 ${
                 activeFilter === filter.value
-                  ? 'bg-indigo-600 text-white shadow-md'
-                  : 'bg-gray-50 text-gray-600 hover:bg-gray-100 border border-gray-200'
+                  ? 'bg-primary text-primary-foreground shadow-sm'
+                  : 'bg-card text-muted-foreground hover:bg-muted hover:text-foreground border border-border'
               }`}
             >
               {filter.label}
@@ -51,31 +51,31 @@ const DateRangeFilter = ({ onFilterChange }) => {
 
         {/* Custom Range Picker */}
         {activeFilter === 'custom' && (
-          <div className="flex items-center gap-3 bg-gray-50 p-2 rounded-lg border border-gray-200">
+          <div className="flex flex-wrap items-center gap-3 bg-muted/40 p-2 rounded-lg border border-border">
             <div className="flex items-center gap-2">
-              <span className="text-sm text-gray-500">From:</span>
+              <span className="text-xs font-semibold text-muted-foreground">From:</span>
               <input
                 type="date"
                 value={customRange.start}
                 onChange={(e) => setCustomRange({ ...customRange, start: e.target.value })}
-                className="text-sm px-2 py-1 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
+                className="text-xs px-2.5 py-1.5 border border-input rounded-lg bg-card text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 focus-visible:border-primary transition-all shadow-sm"
               />
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-sm text-gray-500">To:</span>
+              <span className="text-xs font-semibold text-muted-foreground">To:</span>
               <input
                 type="date"
                 value={customRange.end}
                 onChange={(e) => setCustomRange({ ...customRange, end: e.target.value })}
-                className="text-sm px-2 py-1 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
+                className="text-xs px-2.5 py-1.5 border border-input rounded-lg bg-card text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 focus-visible:border-primary transition-all shadow-sm"
               />
             </div>
             <button
               onClick={applyCustomFilter}
               disabled={!customRange.start || !customRange.end}
-              className="p-2 bg-indigo-600 text-white rounded-md hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+              className="p-2 bg-primary text-white rounded-lg hover:bg-primary/90 disabled:opacity-50 transition-all shadow-sm flex items-center justify-center"
             >
-              <Check size={16} />
+              <Check size={14} />
             </button>
           </div>
         )}

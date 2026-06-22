@@ -28,7 +28,7 @@ export default function Login() {
       localStorage.setItem('companyName', user.company.name);
       localStorage.setItem('companyCode', user.company.invite_code);
 
-      navigate('/');
+      navigate('/dashboard');
       window.location.reload();
     } catch (err) {
       console.error(err);
@@ -39,36 +39,36 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-100 p-4 relative overflow-hidden">
-      {/* Background gradients */}
-      <div className="absolute top-[-20%] left-[-10%] w-[50%] h-[50%] rounded-full bg-violet-600/10 blur-[150px]" />
-      <div className="absolute bottom-[-20%] right-[-10%] w-[50%] h-[50%] rounded-full bg-cyan-500/10 blur-[150px]" />
+    <div className="min-h-screen flex items-center justify-center bg-gradient-to-b from-[#FAF8F5] to-[#F5F2EE] text-[#1F2937] p-6 relative overflow-hidden font-sans">
+      {/* Soft warm neutral ambient blur */}
+      <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] rounded-full bg-accent/5 blur-[120px]" />
+      <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] rounded-full bg-accent/5 blur-[120px]" />
 
-      <Card className="w-full max-w-md bg-slate-900/60 backdrop-blur-xl border border-slate-800 shadow-2xl rounded-2xl overflow-hidden p-2">
-        <CardHeader className="space-y-2 text-center pb-2">
-          <div className="mx-auto w-12 h-12 bg-primary/10 rounded-xl flex items-center justify-center border border-primary/20 mb-2">
-            <Lock className="text-primary h-6 w-6" />
+      <Card className="w-full max-w-md bg-white border border-border shadow-lg rounded-2xl overflow-hidden p-3 relative z-10">
+        <CardHeader className="space-y-2 text-center pb-4">
+          <div className="mx-auto w-12 h-12 bg-accent/10 rounded-xl flex items-center justify-center border border-accent/20 mb-2">
+            <Lock className="text-accent h-5 w-5" />
           </div>
-          <CardTitle className="text-3xl font-extrabold tracking-tight bg-gradient-to-r from-violet-400 to-cyan-400 bg-clip-text text-transparent">
+          <CardTitle className="text-2xl font-extrabold tracking-tight text-foreground">
             Welcome Back
           </CardTitle>
-          <p className="text-slate-400 text-sm">
+          <p className="text-muted-foreground text-xs font-medium">
             Sign in to manage your factory ledger
           </p>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleLogin} className="space-y-4">
+          <form onSubmit={handleLogin} className="space-y-5">
             {error && (
-              <div className="flex items-center gap-2 p-3 bg-red-950/50 border border-red-900/50 rounded-lg text-red-400 text-sm">
+              <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-xs font-semibold">
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 <span>{error}</span>
               </div>
             )}
 
             <div className="space-y-2">
-              <Label htmlFor="email" className="text-slate-300">Email Address</Label>
+              <Label htmlFor="email" className="text-foreground font-semibold text-xs">Email Address</Label>
               <div className="relative">
-                <Mail className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+                <Mail className="absolute left-3.5 top-3 h-4 w-4 text-muted-foreground" />
                 <Input
                   id="email"
                   type="email"
@@ -76,15 +76,15 @@ export default function Login() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="pl-10 bg-slate-950/50 border-slate-800 text-slate-100 placeholder:text-slate-600 focus-visible:ring-violet-500"
+                  className="pl-10 text-foreground"
                 />
               </div>
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="password" className="text-slate-300">Password</Label>
+              <Label htmlFor="password" className="text-foreground font-semibold text-xs">Password</Label>
               <div className="relative">
-                <Lock className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+                <Lock className="absolute left-3.5 top-3 h-4 w-4 text-muted-foreground" />
                 <Input
                   id="password"
                   type="password"
@@ -92,7 +92,7 @@ export default function Login() {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="pl-10 bg-slate-950/50 border-slate-800 text-slate-100 placeholder:text-slate-600 focus-visible:ring-violet-500"
+                  className="pl-10 text-foreground"
                 />
               </div>
             </div>
@@ -100,15 +100,15 @@ export default function Login() {
             <Button
               type="submit"
               disabled={loading}
-              className="w-full bg-gradient-to-r from-violet-600 to-cyan-600 hover:from-violet-500 hover:to-cyan-500 text-white font-medium py-2 px-4 rounded-lg shadow-lg shadow-violet-500/20 transition-all duration-300"
+              className="w-full bg-accent hover:bg-accent/90 text-white font-semibold py-2.5 h-10 rounded-lg shadow-sm transition-all duration-200"
             >
               {loading ? 'Signing in...' : 'Sign In'}
             </Button>
           </form>
 
-          <div className="mt-6 text-center text-sm text-slate-400">
+          <div className="mt-6 text-center text-xs text-muted-foreground font-medium">
             Don't have an account?{' '}
-            <Link to="/register" className="text-violet-400 hover:text-violet-300 hover:underline font-semibold transition-colors">
+            <Link to="/register" className="text-accent hover:underline font-bold transition-colors">
               Create an account
             </Link>
           </div>
