@@ -3,7 +3,7 @@ import { Card, CardContent, CardHeader } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
-import { Plus, Search, CheckCircle2, Download, FileSpreadsheet, FileText, Banknote, Clock, Hash } from 'lucide-react';
+import { Plus, Search, CheckCircle2, FileSpreadsheet, FileText, Banknote, Clock, Hash } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
 import { exportSales } from '../../utils/exportExcel';
@@ -23,6 +23,10 @@ export default function SalesList() {
   const [isSaleModalOpen, setIsSaleModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [selectedSale, setSelectedSale] = useState(null);
+  const [isSaleSubmitting, setIsSaleSubmitting] = useState(false);
+  const [isPaymentSubmitting, setIsPaymentSubmitting] = useState(false);
+  const role = localStorage.getItem('role');
+  const today = new Date().toISOString().split('T')[0];
   
   const [saleForm, setSaleForm] = useState({
     client_id: '',
@@ -64,6 +68,8 @@ export default function SalesList() {
 
   const handleAddSale = async (e) => {
     e.preventDefault();
+    if (isSaleSubmitting) return;
+    setIsSaleSubmitting(true);
     console.log('[FRONTEND] Form submitted to handleAddSale. State:', saleForm);
     try {
       const response = await api.post('/sales', saleForm);
@@ -77,12 +83,16 @@ export default function SalesList() {
       const errMsg = error.response?.data?.error || error.message || 'Unknown error';
       const errDetails = error.response?.data?.details ? ` (${error.response.data.details})` : '';
       toast.error(`Failed to add sale: ${errMsg}${errDetails}`, { duration: 5000 });
+    } finally {
+      setIsSaleSubmitting(false);
     }
   };
 
   const handleAddPayment = async (e) => {
     e.preventDefault();
     if (!selectedSale) return;
+    if (isPaymentSubmitting) return;
+    setIsPaymentSubmitting(true);
     try {
       await api.post(`/sales/${selectedSale.id}/payments`, paymentForm);
       setIsPaymentModalOpen(false);
@@ -90,6 +100,9 @@ export default function SalesList() {
       fetchData();
     } catch (error) {
       console.error('Failed to add payment', error);
+      toast.error(error.response?.data?.error || 'Failed to record payment');
+    } finally {
+      setIsPaymentSubmitting(false);
     }
   };
 
@@ -98,6 +111,8 @@ export default function SalesList() {
     setPaymentForm({ ...paymentForm, amount: sale.pending_amount.toString() });
     setIsPaymentModalOpen(true);
   };
+
+
 
   const filteredSales = sales.filter(s => {
     const clientName = s.client?.name || '';
@@ -209,15 +224,18 @@ export default function SalesList() {
                         </span>
                       </td>
                       <td className="px-6 py-4 text-right">
-                        {sale.pending_amount > 0 ? (
-                          <Button variant="outline" size="sm" onClick={() => openPaymentModal(sale)}>
-                            Receive ₹
-                          </Button>
-                        ) : (
-                          <span className="inline-flex items-center text-emerald-600 text-sm font-medium">
-                            <CheckCircle2 size={16} className="mr-1"/> Paid
-                          </span>
-                        )}
+                        <div className="flex justify-end gap-1">
+
+                          {sale.pending_amount > 0 ? (
+                            <Button variant="outline" size="sm" onClick={() => openPaymentModal(sale)}>
+                              Receive ₹
+                            </Button>
+                          ) : (
+                            <span className="inline-flex items-center text-emerald-600 text-sm font-medium px-2">
+                              <CheckCircle2 size={16} className="mr-1"/> Paid
+                            </span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -275,12 +293,12 @@ export default function SalesList() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="date">Date</Label>
-              <Input id="date" type="date" required value={saleForm.date} onChange={e => setSaleForm({...saleForm, date: e.target.value})} />
+              <Input id="date" type="date" required max={today} value={saleForm.date} onChange={e => setSaleForm({...saleForm, date: e.target.value})} />
             </div>
           </div>
           <div className="flex justify-end pt-4 space-x-2">
             <Button type="button" variant="outline" onClick={() => setIsSaleModalOpen(false)}>Cancel</Button>
-            <Button type="submit">Save Entry</Button>
+            <Button type="submit" disabled={isSaleSubmitting}>{isSaleSubmitting ? 'Saving...' : 'Save Entry'}</Button>
           </div>
         </form>
       </Modal>
@@ -314,11 +332,11 @@ export default function SalesList() {
           </div>
           <div className="space-y-2">
             <Label htmlFor="pay_date">Payment Date</Label>
-            <Input id="pay_date" type="date" required value={paymentForm.payment_date} onChange={e => setPaymentForm({...paymentForm, payment_date: e.target.value})} />
+            <Input id="pay_date" type="date" required min={selectedSale?.date ? selectedSale.date.split('T')[0] : undefined} max={today} value={paymentForm.payment_date} onChange={e => setPaymentForm({...paymentForm, payment_date: e.target.value})} />
           </div>
           <div className="flex justify-end pt-4 space-x-2">
             <Button type="button" variant="outline" onClick={() => setIsPaymentModalOpen(false)}>Cancel</Button>
-            <Button type="submit">Record Payment</Button>
+            <Button type="submit" disabled={isPaymentSubmitting}>{isPaymentSubmitting ? 'Recording...' : 'Record Payment'}</Button>
           </div>
         </form>
       </Modal>

@@ -3,6 +3,7 @@ const prisma = require('../db');
 const { auth } = require('../middleware/auth');
 const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
 const { createOutgoingEntry } = require('../services/ledgerService');
+const { requireNotFutureDate, requireOwner, sameOptionalText, sameText, startOfDay } = require('../utils/recordGuards');
 
 const router = express.Router();
 router.use(auth);
@@ -13,7 +14,7 @@ router.get('/', async (req, res) => {
     const { start, end } = req.query;
     const { startDate, endDate } = buildDateRange('custom', start, end);
     
-    const query = { where: { company_id: req.user.company_id } };
+    const query = { where: { company_id: req.user.company_id, is_active: true } };
     const filteredQuery = applyDateFilter(query, startDate, endDate, 'date');
 
     const expenses = await prisma.expense.findMany({
@@ -55,13 +56,41 @@ router.get('/', async (req, res) => {
 router.post('/', async (req, res) => {
   const { category, title, amount, payment_method, date, notes } = req.body;
   try {
+    if (!requireNotFutureDate(res, date, 'Expense date')) return;
+    const parsedAmount = parseFloat(amount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      return res.status(400).json({ error: 'Expense amount must be greater than zero' });
+    }
+    const trimmedTitle = (title || '').trim();
+    if (!trimmedTitle) return res.status(400).json({ error: 'Expense title is required' });
+
+    const expenseDate = date ? startOfDay(date) : startOfDay();
+    const possibleMatches = await prisma.expense.findMany({
+      where: {
+        company_id: req.user.company_id,
+        category,
+        is_active: true,
+        date: {
+          gte: expenseDate,
+          lt: new Date(expenseDate.getTime() + 24 * 60 * 60 * 1000)
+        },
+        amount: parsedAmount
+      }
+    });
+    const duplicate = possibleMatches.find(expense =>
+      sameText(expense.title, trimmedTitle) && sameOptionalText(expense.notes, notes)
+    );
+    if (duplicate) {
+      return res.status(409).json({ error: 'Expense already exists for this date, title, category, notes, and amount' });
+    }
+
     const result = await prisma.$transaction(async (tx) => {
       const newExpense = await tx.expense.create({
         data: {
           company_id: req.user.company_id,
           category,
-          title,
-          amount: parseFloat(amount),
+          title: trimmedTitle,
+          amount: parsedAmount,
           payment_method,
           date: date ? new Date(date) : undefined,
           notes
@@ -70,10 +99,10 @@ router.post('/', async (req, res) => {
 
       await createOutgoingEntry(tx, {
         company_id: req.user.company_id,
-        amount: parseFloat(amount),
+        amount: parsedAmount,
         reference_type: 'Expense',
         reference_id: newExpense.id,
-        description: `Expense: ${title} (${category})`,
+        description: `Expense: ${trimmedTitle} (${category})`,
         transaction_date: date ? new Date(date) : undefined,
       });
 
@@ -84,6 +113,80 @@ router.post('/', async (req, res) => {
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Failed to create expense' });
+  }
+});
+
+router.put('/:id', async (req, res) => {
+  const { id } = req.params;
+  const { title, notes } = req.body;
+  try {
+    const expense = await prisma.expense.findFirst({
+      where: { id, company_id: req.user.company_id, is_active: true }
+    });
+    if (!expense) return res.status(404).json({ error: 'Expense not found' });
+
+    const trimmedTitle = (title || '').trim();
+    if (!trimmedTitle) return res.status(400).json({ error: 'Expense title is required' });
+
+    const expenseDate = startOfDay(expense.date);
+    const possibleMatches = await prisma.expense.findMany({
+      where: {
+        company_id: req.user.company_id,
+        category: expense.category,
+        is_active: true,
+        NOT: { id },
+        date: {
+          gte: expenseDate,
+          lt: new Date(expenseDate.getTime() + 24 * 60 * 60 * 1000)
+        },
+        amount: expense.amount
+      }
+    });
+    const duplicate = possibleMatches.find(existing =>
+      sameText(existing.title, trimmedTitle) && sameOptionalText(existing.notes, notes)
+    );
+    if (duplicate) {
+      return res.status(409).json({ error: 'Expense already exists for this date, title, category, notes, and amount' });
+    }
+
+    const updatedExpense = await prisma.$transaction(async (tx) => {
+      const updated = await tx.expense.update({
+        where: { id },
+        data: { title: trimmedTitle, notes }
+      });
+      await tx.ledgerEntry.updateMany({
+        where: { company_id: req.user.company_id, reference_type: 'Expense', reference_id: id },
+        data: { description: `Expense: ${trimmedTitle} (${expense.category})` }
+      });
+      return updated;
+    });
+    res.json(updatedExpense);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Failed to update expense' });
+  }
+});
+
+router.delete('/:id', async (req, res) => {
+  if (!requireOwner(req, res)) return;
+  const { id } = req.params;
+  try {
+    const expense = await prisma.expense.findFirst({
+      where: { id, company_id: req.user.company_id, is_active: true }
+    });
+    if (!expense) return res.status(404).json({ error: 'Expense not found' });
+
+    await prisma.$transaction(async (tx) => {
+      await tx.expense.update({ where: { id }, data: { is_active: false } });
+      await tx.ledgerEntry.updateMany({
+        where: { company_id: req.user.company_id, reference_type: 'Expense', reference_id: id },
+        data: { is_active: false }
+      });
+    });
+    res.json({ message: 'Expense removed' });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Failed to remove expense' });
   }
 });
 

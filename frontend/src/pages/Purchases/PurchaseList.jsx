@@ -33,6 +33,10 @@ export default function PurchaseList() {
   const [isPurchaseModalOpen, setIsPurchaseModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [selectedPurchase, setSelectedPurchase] = useState(null);
+  const [isPurchaseSubmitting, setIsPurchaseSubmitting] = useState(false);
+  const [isPaymentSubmitting, setIsPaymentSubmitting] = useState(false);
+  const role = localStorage.getItem('role');
+  const today = new Date().toISOString().split('T')[0];
   
   const [purchaseForm, setPurchaseForm] = useState({
     vendor_id: '',
@@ -75,6 +79,8 @@ export default function PurchaseList() {
 
   const handleAddPurchase = async (e) => {
     e.preventDefault();
+    if (isPurchaseSubmitting) return;
+    setIsPurchaseSubmitting(true);
     console.log('[FRONTEND] Form submitted to handleAddPurchase. State:', purchaseForm);
     try {
       const response = await api.post('/purchases', purchaseForm);
@@ -88,12 +94,16 @@ export default function PurchaseList() {
       const errMsg = error.response?.data?.error || error.message || 'Unknown error';
       const errDetails = error.response?.data?.details ? ` (${error.response.data.details})` : '';
       toast.error(`Failed to add purchase: ${errMsg}${errDetails}`, { duration: 5000 });
+    } finally {
+      setIsPurchaseSubmitting(false);
     }
   };
 
   const handleAddPayment = async (e) => {
     e.preventDefault();
     if (!selectedPurchase) return;
+    if (isPaymentSubmitting) return;
+    setIsPaymentSubmitting(true);
     try {
       await api.post(`/purchases/${selectedPurchase.id}/payments`, paymentForm);
       setIsPaymentModalOpen(false);
@@ -101,6 +111,9 @@ export default function PurchaseList() {
       fetchData();
     } catch (error) {
       console.error('Failed to add payment', error);
+      toast.error(error.response?.data?.error || 'Failed to record payment');
+    } finally {
+      setIsPaymentSubmitting(false);
     }
   };
 
@@ -109,6 +122,8 @@ export default function PurchaseList() {
     setPaymentForm({ ...paymentForm, amount: purchase.pending_amount.toString() });
     setIsPaymentModalOpen(true);
   };
+
+
 
   const filteredPurchases = purchases.filter(p => {
     const vendorName = p.vendor?.name || '';
@@ -233,15 +248,18 @@ export default function PurchaseList() {
                         </span>
                       </td>
                       <td className="px-6 py-4 text-right">
-                        {purchase.pending_amount > 0 ? (
-                          <Button variant="outline" size="sm" onClick={() => openPaymentModal(purchase)}>
-                            Pay ₹
-                          </Button>
-                        ) : (
-                          <span className="inline-flex items-center text-emerald-600 text-sm font-medium">
-                            <CheckCircle2 size={16} className="mr-1"/> Paid
-                          </span>
-                        )}
+                        <div className="flex justify-end gap-1">
+
+                          {purchase.pending_amount > 0 ? (
+                            <Button variant="outline" size="sm" onClick={() => openPaymentModal(purchase)}>
+                              Pay ₹
+                            </Button>
+                          ) : (
+                            <span className="inline-flex items-center text-emerald-600 text-sm font-medium px-2">
+                              <CheckCircle2 size={16} className="mr-1"/> Paid
+                            </span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -313,12 +331,12 @@ export default function PurchaseList() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="date">Date</Label>
-              <Input id="date" type="date" required value={purchaseForm.date} onChange={e => setPurchaseForm({...purchaseForm, date: e.target.value})} />
+              <Input id="date" type="date" required max={today} value={purchaseForm.date} onChange={e => setPurchaseForm({...purchaseForm, date: e.target.value})} />
             </div>
           </div>
           <div className="flex justify-end pt-4 space-x-2">
             <Button type="button" variant="outline" onClick={() => setIsPurchaseModalOpen(false)}>Cancel</Button>
-            <Button type="submit">Save Purchase</Button>
+            <Button type="submit" disabled={isPurchaseSubmitting}>{isPurchaseSubmitting ? 'Saving...' : 'Save Purchase'}</Button>
           </div>
         </form>
       </Modal>
@@ -352,11 +370,11 @@ export default function PurchaseList() {
           </div>
           <div className="space-y-2">
             <Label htmlFor="pay_date">Payment Date</Label>
-            <Input id="pay_date" type="date" required value={paymentForm.payment_date} onChange={e => setPaymentForm({...paymentForm, payment_date: e.target.value})} />
+            <Input id="pay_date" type="date" required min={selectedPurchase?.date ? selectedPurchase.date.split('T')[0] : undefined} max={today} value={paymentForm.payment_date} onChange={e => setPaymentForm({...paymentForm, payment_date: e.target.value})} />
           </div>
           <div className="flex justify-end pt-4 space-x-2">
             <Button type="button" variant="outline" onClick={() => setIsPaymentModalOpen(false)}>Cancel</Button>
-            <Button type="submit">Record Payment</Button>
+            <Button type="submit" disabled={isPaymentSubmitting}>{isPaymentSubmitting ? 'Recording...' : 'Record Payment'}</Button>
           </div>
         </form>
       </Modal>

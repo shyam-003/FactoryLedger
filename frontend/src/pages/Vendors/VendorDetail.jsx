@@ -2,54 +2,87 @@ import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
-import { ArrowLeft, Banknote, Clock, ArrowDownRight, Phone, MapPin, Building, FileSpreadsheet } from 'lucide-react';
+import { ArrowLeft, Banknote, Clock, ArrowDownRight, Phone, MapPin, Building, FileSpreadsheet, Edit2 } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
 import { exportVendorStatement } from '../../utils/exportExcel';
 import api from '../../lib/api';
 import DateRangeFilter from '../../components/DateRangeFilter';
+import { Modal } from '../../components/ui/Modal';
+import { Input, Label } from '../../components/ui/Input';
 
 export default function VendorDetail() {
   const { id } = useParams();
   const [vendor, setVendor] = useState(null);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState({ start: '', end: '' });
+  const [isEditOpen, setIsEditOpen] = useState(false);
+  const [editForm, setEditForm] = useState({
+    name: '',
+    company_name: '',
+    phone: '',
+    address: '',
+    notes: ''
+  });
+
+  const fetchVendor = async () => {
+    try {
+      const query = new URLSearchParams(filter).toString();
+      const response = await api.get(`/vendors/${id}?${query}`);
+      setVendor(response.data);
+      setEditForm({
+        name: response.data.name || '',
+        company_name: response.data.company_name || '',
+        phone: response.data.phone || '',
+        address: response.data.address || '',
+        notes: response.data.notes || ''
+      });
+    } catch (error) {
+      console.error('Failed to fetch vendor details', error);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    async function fetchVendor() {
-      try {
-        const query = new URLSearchParams(filter).toString();
-        const response = await api.get(`/vendors/${id}?${query}`);
-        setVendor(response.data);
-      } catch (error) {
-        console.error('Failed to fetch vendor details', error);
-      } finally {
-        setLoading(false);
-      }
-    }
     fetchVendor();
   }, [id, filter]);
+
+  const handleEditSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api.put(`/vendors/${id}`, editForm);
+      toast.success('Vendor updated successfully.');
+      setIsEditOpen(false);
+      fetchVendor();
+    } catch (error) {
+      console.error('Failed to update vendor', error);
+      toast.error(error.response?.data?.error || 'Failed to update vendor');
+    }
+  };
 
   if (loading) return <div className="flex h-full items-center justify-center">Loading vendor details...</div>;
   if (!vendor) return <div className="flex h-full items-center justify-center text-muted-foreground">Vendor not found</div>;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center space-x-4">
-        <Link to="/vendors">
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
-            <ArrowLeft size={18} />
-          </Button>
-        </Link>
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">{vendor.name}</h1>
-          <p className="text-muted-foreground mt-1 text-sm flex items-center space-x-4">
-            {vendor.company_name && <span className="flex items-center"><Building size={14} className="mr-1"/> {vendor.company_name}</span>}
-            {vendor.phone && <span className="flex items-center"><Phone size={14} className="mr-1"/> {vendor.phone}</span>}
-            {vendor.address && <span className="flex items-center"><MapPin size={14} className="mr-1"/> {vendor.address}</span>}
-          </p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="flex items-center space-x-4">
+          <Link to="/vendors">
+            <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
+              <ArrowLeft size={18} />
+            </Button>
+          </Link>
+          <div>
+            <h1 className="text-3xl font-bold tracking-tight">{vendor.name}</h1>
+            <p className="text-muted-foreground mt-1 text-sm flex items-center space-x-4">
+              {vendor.company_name && <span className="flex items-center"><Building size={14} className="mr-1"/> {vendor.company_name}</span>}
+              {vendor.phone && <span className="flex items-center"><Phone size={14} className="mr-1"/> {vendor.phone}</span>}
+              {vendor.address && <span className="flex items-center"><MapPin size={14} className="mr-1"/> {vendor.address}</span>}
+            </p>
+          </div>
         </div>
-        <div className="ml-auto">
+        <div className="flex gap-2 sm:ml-auto">
           <Button variant="outline" onClick={() => {
             if (!vendor) {
               toast.error('No data available to export.');
@@ -62,7 +95,10 @@ export default function VendorDetail() {
               toast.error('Failed to export vendor statement.');
             }
           }}>
-            <FileSpreadsheet size={16} className="mr-2" /> Export Statement
+            <FileSpreadsheet size={16} className="mr-1.5" /> Export Statement
+          </Button>
+          <Button variant="outline" onClick={() => setIsEditOpen(true)}>
+            <Edit2 size={16} className="mr-1.5" /> Edit Details
           </Button>
         </div>
       </div>
@@ -192,6 +228,57 @@ export default function VendorDetail() {
           </div>
         </CardContent>
       </Card>
+      {/* Edit Vendor Modal */}
+      <Modal isOpen={isEditOpen} onClose={() => setIsEditOpen(false)} title="Edit Vendor Details">
+        <form onSubmit={handleEditSubmit} className="space-y-4 pt-2">
+          <div className="space-y-2">
+            <Label htmlFor="name">Vendor Name *</Label>
+            <Input 
+              id="name" 
+              required 
+              value={editForm.name} 
+              onChange={e => setEditForm({...editForm, name: e.target.value})} 
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="company_name">Company Name</Label>
+            <Input 
+              id="company_name" 
+              value={editForm.company_name} 
+              onChange={e => setEditForm({...editForm, company_name: e.target.value})} 
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="phone">Phone Number</Label>
+            <Input 
+              id="phone" 
+              type="tel"
+              value={editForm.phone} 
+              onChange={e => setEditForm({...editForm, phone: e.target.value})} 
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="address">Address</Label>
+            <Input 
+              id="address" 
+              value={editForm.address} 
+              onChange={e => setEditForm({...editForm, address: e.target.value})} 
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="notes">Notes</Label>
+            <Input 
+              id="notes" 
+              value={editForm.notes} 
+              onChange={e => setEditForm({...editForm, notes: e.target.value})} 
+            />
+          </div>
+          <div className="flex justify-end pt-4 space-x-2">
+            <Button type="button" variant="outline" onClick={() => setIsEditOpen(false)}>Cancel</Button>
+            <Button type="submit">Save Changes</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

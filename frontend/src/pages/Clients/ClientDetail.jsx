@@ -2,54 +2,87 @@ import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
-import { ArrowLeft, Banknote, Clock, ArrowDownRight, Phone, MapPin, Building, FileSpreadsheet } from 'lucide-react';
+import { ArrowLeft, Banknote, Clock, ArrowDownRight, Phone, MapPin, Building, FileSpreadsheet, Edit2 } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
 import { exportClientStatement } from '../../utils/exportExcel';
 import api from '../../lib/api';
 import DateRangeFilter from '../../components/DateRangeFilter';
+import { Modal } from '../../components/ui/Modal';
+import { Input, Label } from '../../components/ui/Input';
 
 export default function ClientDetail() {
   const { id } = useParams();
   const [client, setClient] = useState(null);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState({ start: '', end: '' });
+  const [isEditOpen, setIsEditOpen] = useState(false);
+  const [editForm, setEditForm] = useState({
+    name: '',
+    company_name: '',
+    phone: '',
+    address: '',
+    notes: ''
+  });
+
+  const fetchClient = async () => {
+    try {
+      const query = new URLSearchParams(filter).toString();
+      const response = await api.get(`/clients/${id}?${query}`);
+      setClient(response.data);
+      setEditForm({
+        name: response.data.name || '',
+        company_name: response.data.company_name || '',
+        phone: response.data.phone || '',
+        address: response.data.address || '',
+        notes: response.data.notes || ''
+      });
+    } catch (error) {
+      console.error('Failed to fetch client details', error);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    async function fetchClient() {
-      try {
-        const query = new URLSearchParams(filter).toString();
-        const response = await api.get(`/clients/${id}?${query}`);
-        setClient(response.data);
-      } catch (error) {
-        console.error('Failed to fetch client details', error);
-      } finally {
-        setLoading(false);
-      }
-    }
     fetchClient();
   }, [id, filter]);
+
+  const handleEditSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api.put(`/clients/${id}`, editForm);
+      toast.success('Client updated successfully.');
+      setIsEditOpen(false);
+      fetchClient();
+    } catch (error) {
+      console.error('Failed to update client', error);
+      toast.error(error.response?.data?.error || 'Failed to update client');
+    }
+  };
 
   if (loading) return <div className="flex h-full items-center justify-center">Loading client details...</div>;
   if (!client) return <div className="flex h-full items-center justify-center text-muted-foreground">Client not found</div>;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center space-x-4">
-        <Link to="/clients">
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
-            <ArrowLeft size={18} />
-          </Button>
-        </Link>
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">{client.name}</h1>
-          <p className="text-muted-foreground mt-1 text-sm flex items-center space-x-4">
-            {client.company_name && <span className="flex items-center"><Building size={14} className="mr-1"/> {client.company_name}</span>}
-            {client.phone && <span className="flex items-center"><Phone size={14} className="mr-1"/> {client.phone}</span>}
-            {client.address && <span className="flex items-center"><MapPin size={14} className="mr-1"/> {client.address}</span>}
-          </p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="flex items-center space-x-4">
+          <Link to="/clients">
+            <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
+              <ArrowLeft size={18} />
+            </Button>
+          </Link>
+          <div>
+            <h1 className="text-3xl font-bold tracking-tight">{client.name}</h1>
+            <p className="text-muted-foreground mt-1 text-sm flex items-center space-x-4">
+              {client.company_name && <span className="flex items-center"><Building size={14} className="mr-1"/> {client.company_name}</span>}
+              {client.phone && <span className="flex items-center"><Phone size={14} className="mr-1"/> {client.phone}</span>}
+              {client.address && <span className="flex items-center"><MapPin size={14} className="mr-1"/> {client.address}</span>}
+            </p>
+          </div>
         </div>
-        <div className="ml-auto">
+        <div className="flex gap-2 sm:ml-auto">
           <Button variant="outline" onClick={() => {
             if (!client) {
               toast.error('No data available to export.');
@@ -62,7 +95,10 @@ export default function ClientDetail() {
               toast.error('Failed to export client statement.');
             }
           }}>
-            <FileSpreadsheet size={16} className="mr-2" /> Export Statement
+            <FileSpreadsheet size={16} className="mr-1.5" /> Export Statement
+          </Button>
+          <Button variant="outline" onClick={() => setIsEditOpen(true)}>
+            <Edit2 size={16} className="mr-1.5" /> Edit Details
           </Button>
         </div>
       </div>
@@ -190,6 +226,57 @@ export default function ClientDetail() {
           </div>
         </CardContent>
       </Card>
+      {/* Edit Client Modal */}
+      <Modal isOpen={isEditOpen} onClose={() => setIsEditOpen(false)} title="Edit Client Details">
+        <form onSubmit={handleEditSubmit} className="space-y-4 pt-2">
+          <div className="space-y-2">
+            <Label htmlFor="name">Client Name *</Label>
+            <Input 
+              id="name" 
+              required 
+              value={editForm.name} 
+              onChange={e => setEditForm({...editForm, name: e.target.value})} 
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="company_name">Company Name</Label>
+            <Input 
+              id="company_name" 
+              value={editForm.company_name} 
+              onChange={e => setEditForm({...editForm, company_name: e.target.value})} 
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="phone">Phone Number</Label>
+            <Input 
+              id="phone" 
+              type="tel"
+              value={editForm.phone} 
+              onChange={e => setEditForm({...editForm, phone: e.target.value})} 
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="address">Address</Label>
+            <Input 
+              id="address" 
+              value={editForm.address} 
+              onChange={e => setEditForm({...editForm, address: e.target.value})} 
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="notes">Notes</Label>
+            <Input 
+              id="notes" 
+              value={editForm.notes} 
+              onChange={e => setEditForm({...editForm, notes: e.target.value})} 
+            />
+          </div>
+          <div className="flex justify-end pt-4 space-x-2">
+            <Button type="button" variant="outline" onClick={() => setIsEditOpen(false)}>Cancel</Button>
+            <Button type="submit">Save Changes</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

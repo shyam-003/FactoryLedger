@@ -1,6 +1,7 @@
 const express = require('express');
 const prisma = require('../db');
 const { auth, isOwner } = require('../middleware/auth');
+const { sameOptionalText, sameText } = require('../utils/recordGuards');
 
 const router = express.Router();
 
@@ -73,7 +74,7 @@ const enrichEmployee = (emp) => {
 router.get('/', async (req, res) => {
   try {
     const employees = await prisma.employee.findMany({
-      where: { company_id: req.user.company_id },
+      where: { company_id: req.user.company_id, is_active: true },
       include: {
         salary_payments: true,
         attendances: true
@@ -93,7 +94,7 @@ router.get('/:id', async (req, res) => {
   const { id } = req.params;
   try {
     const emp = await prisma.employee.findFirst({
-      where: { id, company_id: req.user.company_id },
+      where: { id, company_id: req.user.company_id, is_active: true },
       include: { 
         attendances: { orderBy: { date: 'desc' } }, 
         salary_payments: { orderBy: { payment_date: 'desc' } } 
@@ -112,12 +113,26 @@ router.get('/:id', async (req, res) => {
 router.post('/', async (req, res) => {
   const { name, phone, role, salary_type, base_salary, joining_date, notes } = req.body;
   try {
+    const trimmedName = (name || '').trim();
+    const trimmedRole = (role || '').trim();
+    if (!trimmedName) return res.status(400).json({ error: 'Employee name is required' });
+
+    const possibleMatches = await prisma.employee.findMany({
+      where: { company_id: req.user.company_id, is_active: true }
+    });
+    const duplicate = possibleMatches.find(emp =>
+      sameText(emp.name, trimmedName) && sameOptionalText(emp.role, trimmedRole)
+    );
+    if (duplicate) {
+      return res.status(409).json({ error: 'Employee already exists with this name and role' });
+    }
+
     const parsedSalary = parseFloat(base_salary) || 0;
     const parsedDate = joining_date ? new Date(joining_date) : null;
     const employee = await prisma.employee.create({
       data: { 
         company_id: req.user.company_id,
-        name, phone, role, salary_type, notes,
+        name: trimmedName, phone, role: trimmedRole || null, salary_type, notes,
         base_salary: parsedSalary, 
         joining_date: parsedDate 
       }
@@ -129,22 +144,36 @@ router.post('/', async (req, res) => {
   }
 });
 
-// Update employee (Name, Base Salary, Salary Type are read-only)
+// Update employee
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  const { phone, role, joining_date, notes } = req.body;
+  const { name, phone, role, joining_date, notes } = req.body;
   try {
     // Verify employee belongs to company
     const check = await prisma.employee.findFirst({
-      where: { id, company_id: req.user.company_id }
+      where: { id, company_id: req.user.company_id, is_active: true }
     });
     if (!check) return res.status(404).json({ error: 'Employee not found' });
+
+    const trimmedName = (name || check.name || '').trim();
+    const trimmedRole = (role || '').trim();
+    if (!trimmedName) return res.status(400).json({ error: 'Employee name is required' });
+
+    const possibleMatches = await prisma.employee.findMany({
+      where: { company_id: req.user.company_id, is_active: true, NOT: { id } }
+    });
+    const duplicate = possibleMatches.find(emp =>
+      sameText(emp.name, trimmedName) && sameOptionalText(emp.role, trimmedRole)
+    );
+    if (duplicate) {
+      return res.status(409).json({ error: 'Employee already exists with this name and role' });
+    }
 
     const parsedDate = joining_date ? new Date(joining_date) : null;
     const employee = await prisma.employee.update({
       where: { id },
       data: { 
-        phone, role, notes,
+        name: trimmedName, phone, role: trimmedRole || null, notes,
         joining_date: parsedDate 
       }
     });
@@ -152,6 +181,40 @@ router.put('/:id', async (req, res) => {
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Failed to update employee' });
+  }
+});
+
+router.delete('/:id', async (req, res) => {
+  const { id } = req.params;
+  try {
+    const employee = await prisma.employee.findFirst({
+      where: { id, company_id: req.user.company_id, is_active: true }
+    });
+    if (!employee) return res.status(404).json({ error: 'Employee not found' });
+
+    await prisma.$transaction(async (tx) => {
+      const salaryPayments = await tx.salaryPayment.findMany({
+        where: { employee_id: id, company_id: req.user.company_id },
+        select: { id: true }
+      });
+      const salaryPaymentIds = salaryPayments.map(payment => payment.id);
+
+      await tx.employee.update({
+        where: { id },
+        data: { is_active: false }
+      });
+
+      if (salaryPaymentIds.length) {
+        await tx.ledgerEntry.updateMany({
+          where: { company_id: req.user.company_id, reference_type: 'Salary', reference_id: { in: salaryPaymentIds } },
+          data: { is_active: false }
+        });
+      }
+    });
+    res.json({ message: 'Employee removed' });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Failed to remove employee' });
   }
 });
 

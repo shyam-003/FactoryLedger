@@ -15,7 +15,7 @@ router.get('/', async (req, res) => {
     const { startDate, endDate } = buildDateRange('custom', start, end);
     // console.log('[BACKEND] Computed date filters for ledger:', { startDate, endDate });
 
-    const query = { where: { company_id: req.user.company_id } };
+    const query = { where: { company_id: req.user.company_id, is_active: true } };
     const filteredQuery = applyDateFilter(query, startDate, endDate, 'transaction_date');
     // console.log('[BACKEND] Prisma query for ledger:', JSON.stringify(filteredQuery, null, 2));
 

@@ -20,6 +20,9 @@ export default function Expenses() {
   const [categoryFilter, setCategoryFilter] = useState('');
   const [filter, setFilter] = useState({ start: '', end: '' });
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const role = localStorage.getItem('role');
+  const today = new Date().toISOString().split('T')[0];
   const [formData, setFormData] = useState({
     title: '',
     amount: '',
@@ -45,13 +48,23 @@ export default function Expenses() {
 
   const handleAdd = async e => {
     e.preventDefault();
+    if (isSubmitting) return;
+    setIsSubmitting(true);
     try {
       await api.post('/expenses', formData);
+      toast.success('Expense saved successfully.');
       setIsModalOpen(false);
       setFormData({ title: '', amount: '', date: new Date().toISOString().split('T')[0], category: '', notes: '' });
       fetchExpenses();
-    } catch (e) { console.error(e); }
+    } catch (e) {
+      console.error(e);
+      toast.error(e.response?.data?.error || 'Failed to add expense');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
+
+
 
   const filtered = expenses.filter(exp => {
     const matchesSearch =
@@ -167,7 +180,7 @@ export default function Expenses() {
         <form onSubmit={handleAdd} className="space-y-4 pt-2">
           <div className="space-y-2">
             <Label htmlFor="date">Date</Label>
-            <Input id="date" type="date" required value={formData.date} onChange={e=>setFormData({...formData, date:e.target.value})} />
+            <Input id="date" type="date" required max={today} value={formData.date} onChange={e=>setFormData({...formData, date:e.target.value})} />
           </div>
           <div className="space-y-2">
             <Label htmlFor="title">Title</Label>
@@ -198,7 +211,7 @@ export default function Expenses() {
           </div>
           <div className="flex justify-end space-x-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setIsModalOpen(false)}>Cancel</Button>
-            <Button type="submit">Save</Button>
+            <Button type="submit" disabled={isSubmitting}>{isSubmitting ? 'Saving...' : 'Save'}</Button>
           </div>
         </form>
       </Modal>

@@ -4,7 +4,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Ca
 import { Button } from '../../components/ui/Button';
 import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
-import { Plus, Search, ChevronRight } from 'lucide-react';
+import { Plus, Search, ChevronRight, Trash2 } from 'lucide-react';
+import toast from 'react-hot-toast';
 import api from '../../lib/api';
 
 export default function EmployeeList() {
@@ -12,6 +13,9 @@ export default function EmployeeList() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
+  const [employeeToDelete, setEmployeeToDelete] = useState(null);
   const [formData, setFormData] = useState({
     name: '',
     phone: '',
@@ -37,12 +41,40 @@ export default function EmployeeList() {
 
   const handleAdd = async e => {
     e.preventDefault();
+    if (isSubmitting) return;
+    setIsSubmitting(true);
     try {
       await api.post('/employees', formData);
+      toast.success('Employee saved successfully.');
       setIsModalOpen(false);
       setFormData({ name: '', phone: '', role: '', salary_type: 'MONTHLY', base_salary: '', joining_date: '', notes: '' });
       fetchEmployees();
-    } catch (e) { console.error(e); }
+    } catch (e) {
+      console.error(e);
+      toast.error(e.response?.data?.error || 'Failed to add employee');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+
+
+  const confirmDeleteEmployee = (emp) => {
+    setEmployeeToDelete(emp);
+    setIsDeleteOpen(true);
+  };
+
+  const handleRemoveEmployee = async () => {
+    if (!employeeToDelete) return;
+    try {
+      await api.delete(`/employees/${employeeToDelete.id}`);
+      toast.success('Employee removed.');
+      setIsDeleteOpen(false);
+      setEmployeeToDelete(null);
+      fetchEmployees();
+    } catch (e) {
+      toast.error(e.response?.data?.error || 'Failed to remove employee');
+    }
   };
 
   const filtered = employees.filter(emp =>
@@ -90,11 +122,23 @@ export default function EmployeeList() {
                       <td className="px-6 py-4 text-right">₹{emp.base_salary?.toLocaleString('en-IN')||0}</td>
                       <td className="px-6 py-4 text-right text-orange-600">₹{emp.pending_salary?.toLocaleString('en-IN')||0}</td>
                       <td className="px-6 py-4 text-right">
-                        <Link to={`/employees/${emp.id}`}>
-                          <Button variant="ghost" size="icon">
-                            <ChevronRight size={16} />
+                        <div className="flex justify-end gap-1">
+
+                          <Button 
+                            variant="ghost" 
+                            size="icon" 
+                            title="Remove employee" 
+                            onClick={() => confirmDeleteEmployee(emp)}
+                            className="text-danger hover:text-danger hover:bg-danger/10 transition-colors"
+                          >
+                            <Trash2 size={15} />
                           </Button>
-                        </Link>
+                          <Link to={`/employees/${emp.id}`}>
+                            <Button variant="ghost" size="icon" title="View employee">
+                              <ChevronRight size={16} />
+                            </Button>
+                          </Link>
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -113,8 +157,21 @@ export default function EmployeeList() {
           <div className="space-y-2"><Label htmlFor="base_salary">Base Salary (₹)</Label><Input id="base_salary" type="number" required value={formData.base_salary} onChange={e=>setFormData({...formData, base_salary:e.target.value})} /></div>
           <div className="space-y-2"><Label htmlFor="joining_date">Joining Date</Label><Input id="joining_date" type="date" value={formData.joining_date} onChange={e=>setFormData({...formData, joining_date:e.target.value})} /></div>
           <div className="space-y-2"><Label htmlFor="notes">Notes</Label><Input id="notes" value={formData.notes} onChange={e=>setFormData({...formData, notes:e.target.value})} /></div>
-          <div className="flex justify-end space-x-2"><Button type="button" variant="outline" onClick={()=>setIsModalOpen(false)}>Cancel</Button><Button type="submit">Save</Button></div>
+          <div className="flex justify-end space-x-2"><Button type="button" variant="outline" onClick={()=>setIsModalOpen(false)}>Cancel</Button><Button type="submit" disabled={isSubmitting}>{isSubmitting ? 'Saving...' : 'Save'}</Button></div>
         </form>
+      </Modal>
+
+      {/* Delete Employee Confirmation Modal */}
+      <Modal isOpen={isDeleteOpen} onClose={() => setIsDeleteOpen(false)} title="Remove Employee">
+        <div className="space-y-4 pt-2">
+          <p className="text-sm text-muted-foreground">
+            Are you sure you want to remove employee <strong className="text-foreground">{employeeToDelete?.name}</strong>? This will hide the employee without deleting database history.
+          </p>
+          <div className="flex justify-end space-x-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setIsDeleteOpen(false)}>Cancel</Button>
+            <Button type="button" variant="destructive" onClick={handleRemoveEmployee}>Remove Employee</Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

@@ -4,7 +4,8 @@ import { Card, CardContent, CardHeader } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
-import { Plus, Search, ChevronRight } from 'lucide-react';
+import { Plus, Search, ChevronRight, Trash2 } from 'lucide-react';
+import toast from 'react-hot-toast';
 import api from '../../lib/api';
 
 export default function VendorList() {
@@ -12,6 +13,10 @@ export default function VendorList() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
+  const [vendorToDelete, setVendorToDelete] = useState(null);
+  const role = localStorage.getItem('role');
   
   const [formData, setFormData] = useState({
     name: '',
@@ -38,13 +43,39 @@ export default function VendorList() {
 
   const handleAddVendor = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    setIsSubmitting(true);
     try {
       await api.post('/vendors', formData);
+      toast.success('Vendor saved successfully.');
       setIsModalOpen(false);
       setFormData({ name: '', company_name: '', phone: '', address: '', notes: '' });
       fetchVendors();
     } catch (error) {
       console.error('Failed to add vendor', error);
+      toast.error(error.response?.data?.error || 'Failed to add vendor');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+
+
+  const confirmDeleteVendor = (vendor) => {
+    setVendorToDelete(vendor);
+    setIsDeleteOpen(true);
+  };
+
+  const handleRemoveVendor = async () => {
+    if (!vendorToDelete) return;
+    try {
+      await api.delete(`/vendors/${vendorToDelete.id}`);
+      toast.success('Vendor removed.');
+      setIsDeleteOpen(false);
+      setVendorToDelete(null);
+      fetchVendors();
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Failed to remove vendor');
     }
   };
 
@@ -107,11 +138,25 @@ export default function VendorList() {
                         </span>
                       </td>
                       <td className="px-6 py-4 text-right">
-                        <Link to={`/vendors/${vendor.id}`}>
-                          <Button variant="ghost" size="icon">
-                            <ChevronRight size={16} />
-                          </Button>
-                        </Link>
+                        <div className="flex justify-end gap-1">
+
+                          {role === 'OWNER' && (
+                            <Button 
+                              variant="ghost" 
+                              size="icon" 
+                              title="Remove vendor" 
+                              onClick={() => confirmDeleteVendor(vendor)}
+                              className="text-danger hover:text-danger hover:bg-danger/10 transition-colors"
+                            >
+                              <Trash2 size={15} />
+                            </Button>
+                          )}
+                          <Link to={`/vendors/${vendor.id}`}>
+                            <Button variant="ghost" size="icon" title="View vendor">
+                              <ChevronRight size={16} />
+                            </Button>
+                          </Link>
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -146,9 +191,22 @@ export default function VendorList() {
           </div>
           <div className="flex justify-end pt-4 space-x-2">
             <Button type="button" variant="outline" onClick={() => setIsModalOpen(false)}>Cancel</Button>
-            <Button type="submit">Save Vendor</Button>
+            <Button type="submit" disabled={isSubmitting}>{isSubmitting ? 'Saving...' : 'Save Vendor'}</Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Delete Vendor Confirmation Modal */}
+      <Modal isOpen={isDeleteOpen} onClose={() => setIsDeleteOpen(false)} title="Remove Vendor">
+        <div className="space-y-4 pt-2">
+          <p className="text-sm text-muted-foreground">
+            Are you sure you want to remove vendor <strong className="text-foreground">{vendorToDelete?.name}</strong>? This will hide the vendor without deleting database history.
+          </p>
+          <div className="flex justify-end space-x-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setIsDeleteOpen(false)}>Cancel</Button>
+            <Button type="button" variant="destructive" onClick={handleRemoveVendor}>Remove Vendor</Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

@@ -2,6 +2,7 @@ const express = require('express');
 const prisma = require('../db');
 const { auth, isOwner } = require('../middleware/auth');
 const { createOutgoingEntry } = require('../services/ledgerService');
+const { requireNotFutureDate } = require('../utils/recordGuards');
 
 const router = express.Router();
 
@@ -13,9 +14,10 @@ router.use(isOwner);
 router.post('/', async (req, res) => {
   const { employee_id, month, amount_paid, payment_date, notes } = req.body;
   try {
+    if (!requireNotFutureDate(res, payment_date, 'Payment date')) return;
     // Verify employee belongs to this company
     const employee = await prisma.employee.findFirst({
-      where: { id: employee_id, company_id: req.user.company_id }
+      where: { id: employee_id, company_id: req.user.company_id, is_active: true }
     });
     if (!employee) {
       return res.status(404).json({ error: 'Employee not found in your company.' });

@@ -35,23 +35,23 @@ router.get('/', async (req, res) => {
     // Aggregate overall stats
     const [allSales, allPurchases, allSalaries, allExpenses, ledgerEntries] = await Promise.all([
       prisma.sale.findMany({
-        where: { company_id: req.user.company_id, ...saleCondition },
+        where: { company_id: req.user.company_id, is_active: true, client: { is: { is_active: true } }, ...saleCondition },
         select: { total_amount: true, received_amount: true, pending_amount: true, date: true }
       }),
       prisma.purchase.findMany({
-        where: { company_id: req.user.company_id, ...purchaseCondition },
+        where: { company_id: req.user.company_id, is_active: true, vendor: { is: { is_active: true } }, ...purchaseCondition },
         select: { total_amount: true, paid_amount: true, pending_amount: true, date: true, category: true }
       }),
       req.user.role === 'OWNER' ? prisma.salaryPayment.findMany({
-        where: { company_id: req.user.company_id, ...salaryCondition },
+        where: { company_id: req.user.company_id, employee: { is: { is_active: true } }, ...salaryCondition },
         select: { amount_paid: true, payment_date: true }
       }) : Promise.resolve([]),
       prisma.expense.findMany({
-        where: { company_id: req.user.company_id, ...expenseCondition },
+        where: { company_id: req.user.company_id, is_active: true, ...expenseCondition },
         select: { amount: true, date: true, category: true }
       }),
       prisma.ledgerEntry.findMany({
-        where: { company_id: req.user.company_id, ...(startDate || endDate ? { transaction_date: { gte: startDate, lte: endDate } } : {}) }
+        where: { company_id: req.user.company_id, is_active: true, ...(startDate || endDate ? { transaction_date: { gte: startDate, lte: endDate } } : {}) }
       })
     ]);
 
@@ -136,19 +136,19 @@ router.get('/', async (req, res) => {
 
     const [trendSales, trendPurchases, trendSalaries, trendExpenses] = await Promise.all([
       prisma.sale.findMany({
-        where: { company_id: req.user.company_id, date: { gte: trendStartDate, lte: trendEndDate } },
+        where: { company_id: req.user.company_id, is_active: true, client: { is: { is_active: true } }, date: { gte: trendStartDate, lte: trendEndDate } },
         select: { received_amount: true, date: true }
       }),
       prisma.purchase.findMany({
-        where: { company_id: req.user.company_id, date: { gte: trendStartDate, lte: trendEndDate } },
+        where: { company_id: req.user.company_id, is_active: true, vendor: { is: { is_active: true } }, date: { gte: trendStartDate, lte: trendEndDate } },
         select: { paid_amount: true, date: true }
       }),
       req.user.role === 'OWNER' ? prisma.salaryPayment.findMany({
-        where: { company_id: req.user.company_id, payment_date: { gte: trendStartDate, lte: trendEndDate } },
+        where: { company_id: req.user.company_id, employee: { is: { is_active: true } }, payment_date: { gte: trendStartDate, lte: trendEndDate } },
         select: { amount_paid: true, payment_date: true }
       }) : Promise.resolve([]),
       prisma.expense.findMany({
-        where: { company_id: req.user.company_id, date: { gte: trendStartDate, lte: trendEndDate } },
+        where: { company_id: req.user.company_id, is_active: true, date: { gte: trendStartDate, lte: trendEndDate } },
         select: { amount: true, date: true }
       })
     ]);
@@ -202,7 +202,7 @@ router.get('/', async (req, res) => {
 
     // 3. Pending Collections by Client (highest first)
     const salesWithPending = await prisma.sale.findMany({
-      where: { company_id: req.user.company_id, pending_amount: { gt: 0 } },
+      where: { company_id: req.user.company_id, is_active: true, client: { is: { is_active: true } }, pending_amount: { gt: 0 } },
       select: { pending_amount: true, client: { select: { name: true } } }
     });
     const clientPendingMap = {};
@@ -217,7 +217,7 @@ router.get('/', async (req, res) => {
 
     // 4. Vendor Dues (highest first)
     const purchasesWithPending = await prisma.purchase.findMany({
-      where: { company_id: req.user.company_id, pending_amount: { gt: 0 } },
+      where: { company_id: req.user.company_id, is_active: true, vendor: { is: { is_active: true } }, pending_amount: { gt: 0 } },
       select: { pending_amount: true, vendor: { select: { name: true } } }
     });
     const vendorPendingMap = {};
@@ -234,6 +234,7 @@ router.get('/', async (req, res) => {
     const recent_ledger = await prisma.ledgerEntry.findMany({
       where: {
         company_id: req.user.company_id,
+        is_active: true,
         ...(startDate || endDate ? { transaction_date: { gte: startDate, lte: endDate } } : {})
       },
       take: 10,
@@ -242,7 +243,7 @@ router.get('/', async (req, res) => {
 
     // 6. Recent Sales (take 10)
     const recent_sales = await prisma.sale.findMany({
-      where: { company_id: req.user.company_id },
+      where: { company_id: req.user.company_id, is_active: true, client: { is: { is_active: true } } },
       take: 10,
       orderBy: { date: 'desc' },
       include: { client: { select: { name: true } } }

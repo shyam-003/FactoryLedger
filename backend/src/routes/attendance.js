@@ -12,7 +12,7 @@ router.use(isOwner);
 router.get('/', async (req, res) => {
   const { month, date } = req.query; 
   try {
-    let whereClause = { company_id: req.user.company_id };
+    let whereClause = { company_id: req.user.company_id, employee: { is: { is_active: true } } };
     if (date) {
       const targetDate = new Date(date);
       // specific day
@@ -48,7 +48,7 @@ router.post('/', async (req, res) => {
   const { employee_id, date, status, overtime_hours, notes } = req.body;
   try {
     const employee = await prisma.employee.findFirst({
-      where: { id: employee_id, company_id: req.user.company_id }
+      where: { id: employee_id, company_id: req.user.company_id, is_active: true }
     });
     if (!employee) {
       return res.status(404).json({ error: 'Employee not found in your company.' });
@@ -121,7 +121,7 @@ router.post('/bulk', async (req, res) => {
     // Fetch joining dates for all employees in records and ensure they belong to this company
     const employeeIds = records.map(r => r.employee_id);
     const employees = await prisma.employee.findMany({
-      where: { id: { in: employeeIds }, company_id: req.user.company_id },
+      where: { id: { in: employeeIds }, company_id: req.user.company_id, is_active: true },
       select: { id: true, joining_date: true }
     });
 

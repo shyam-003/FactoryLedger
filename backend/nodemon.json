@@ -1,0 +1,11 @@
+{
+  "ignore": [
+    "logs/*",
+    "*.log",
+    "*.db",
+    "*.db-journal",
+    "*.db-shm",
+    "*.db-wal",
+    "node_modules/*"
+  ]
+}

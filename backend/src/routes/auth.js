@@ -93,16 +93,18 @@ router.post('/register', async (req, res) => {
 // Login
 router.post('/login', async (req, res) => {
   const { email, password } = req.body;
+  console.log('login started');
   try {
     if (!email || !password) {
       return res.status(400).json({ error: 'Please provide email and password.' });
     }
+    console.log('email: {email}');
 
     const user = await prisma.user.findUnique({
       where: { email },
       include: { company: true },
     });
-
+    console.log('user: {user}');
     if (!user) {
       return res.status(401).json({ error: 'Invalid credentials.' });
     }

@@ -1,6 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
+const requestLogger = require('./middleware/requestLogger');
 
 dotenv.config();
 
@@ -9,6 +10,7 @@ const PORT = process.env.PORT || 5001; // default to 5001 as seen in .env
 
 app.use(cors());
 app.use(express.json());
+app.use(requestLogger);
 
 // Routes will be imported here
 const authRoutes = require('./routes/auth');

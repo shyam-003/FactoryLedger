@@ -4,7 +4,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Ca
 import { Button } from '../../components/ui/Button';
 import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
-import { Plus, Search, ChevronRight } from 'lucide-react';
+import { Plus, Search, ChevronRight, Trash2 } from 'lucide-react';
+import toast from 'react-hot-toast';
 import api from '../../lib/api';
 
 export default function ClientList() {
@@ -12,6 +13,10 @@ export default function ClientList() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
+  const [clientToDelete, setClientToDelete] = useState(null);
+  const role = localStorage.getItem('role');
   
   // Form state
   const [formData, setFormData] = useState({
@@ -39,13 +44,44 @@ export default function ClientList() {
 
   const handleAddClient = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    const trimmedName = (formData.name || '').trim();
+    if (clients.some(c => c.name.trim().toLowerCase() === trimmedName.toLowerCase())) {
+      toast.error('Client already exists with this name');
+      return;
+    }
+    setIsSubmitting(true);
     try {
       await api.post('/clients', formData);
+      toast.success('Client saved successfully.');
       setIsModalOpen(false);
       setFormData({ name: '', company_name: '', phone: '', address: '', notes: '' });
       fetchClients();
     } catch (error) {
       console.error('Failed to add client', error);
+      toast.error(error.response?.data?.error || 'Failed to add client');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+
+
+  const confirmDeleteClient = (client) => {
+    setClientToDelete(client);
+    setIsDeleteOpen(true);
+  };
+
+  const handleRemoveClient = async () => {
+    if (!clientToDelete) return;
+    try {
+      await api.delete(`/clients/${clientToDelete.id}`);
+      toast.success('Client removed.');
+      setIsDeleteOpen(false);
+      setClientToDelete(null);
+      fetchClients();
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Failed to remove client');
     }
   };
 
@@ -108,11 +144,25 @@ export default function ClientList() {
                         </span>
                       </td>
                       <td className="px-6 py-4 text-right">
-                        <Link to={`/clients/${client.id}`}>
-                          <Button variant="ghost" size="icon">
+                        <div className="flex justify-end gap-1">
+
+                          {role === 'OWNER' && (
+                            <Button 
+                              variant="ghost" 
+                              size="icon" 
+                              title="Remove client" 
+                              onClick={() => confirmDeleteClient(client)}
+                              className="text-danger hover:text-danger hover:bg-danger/10 transition-colors"
+                            >
+                              <Trash2 size={15} />
+                            </Button>
+                          )}
+                          <Link to={`/clients/${client.id}`}>
+                            <Button variant="ghost" size="icon" title="View client">
                             <ChevronRight size={16} />
-                          </Button>
-                        </Link>
+                            </Button>
+                          </Link>
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -169,9 +219,22 @@ export default function ClientList() {
           </div>
           <div className="flex justify-end pt-4 space-x-2">
             <Button type="button" variant="outline" onClick={() => setIsModalOpen(false)}>Cancel</Button>
-            <Button type="submit">Save Client</Button>
+            <Button type="submit" disabled={isSubmitting}>{isSubmitting ? 'Saving...' : 'Save Client'}</Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Delete Client Confirmation Modal */}
+      <Modal isOpen={isDeleteOpen} onClose={() => setIsDeleteOpen(false)} title="Remove Client">
+        <div className="space-y-4 pt-2">
+          <p className="text-sm text-muted-foreground">
+            Are you sure you want to remove client <strong className="text-foreground">{clientToDelete?.name}</strong>? This will hide the client without deleting database history.
+          </p>
+          <div className="flex justify-end space-x-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setIsDeleteOpen(false)}>Cancel</Button>
+            <Button type="button" variant="destructive" onClick={handleRemoveClient}>Remove Client</Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

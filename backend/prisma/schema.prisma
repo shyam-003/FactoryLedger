@@ -8,22 +8,21 @@ datasource db {
 }
 
 model Company {
-  id          String   @id @default(uuid())
-  name        String
-  invite_code String   @unique
-  created_at  DateTime @default(now())
-  updated_at  DateTime @updatedAt
-
-  users           User[]
-  clients         Client[]
-  vendors         Vendor[]
-  expenses        Expense[]
-  employees       Employee[]
-  sales           Sale[]
-  purchases       Purchase[]
+  id              String          @id @default(uuid())
+  name            String
+  invite_code     String          @unique
+  created_at      DateTime        @default(now())
+  updated_at      DateTime        @updatedAt
   attendances     Attendance[]
-  salary_payments SalaryPayment[]
+  clients         Client[]
+  employees       Employee[]
+  expenses        Expense[]
   ledger_entries  LedgerEntry[]
+  purchases       Purchase[]
+  salary_payments SalaryPayment[]
+  sales           Sale[]
+  users           User[]
+  vendors         Vendor[]
 }
 
 model User {
@@ -31,11 +30,10 @@ model User {
   email      String   @unique
   password   String
   name       String
-  role       String   // OWNER, ACCOUNTANT
+  role       String
   company_id String
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
-
   company    Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
 }
 
@@ -49,29 +47,29 @@ model Client {
   notes        String?
   created_at   DateTime @default(now())
   updated_at   DateTime @updatedAt
-  
+  is_active    Boolean  @default(true)
   company      Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
   sales        Sale[]
 }
 
 model Sale {
-  id               String   @id @default(uuid())
+  id               String    @id @default(uuid())
   company_id       String
   client_id        String
   work_description String
   total_amount     Float
-  received_amount  Float    @default(0)
+  received_amount  Float     @default(0)
   pending_amount   Float
-  payment_method   String?  // CASH, BANK, UPI, etc.
-  status           SaleStatus // PAID, PARTIAL, PENDING
-  date             DateTime @default(now())
+  payment_method   String?
+  date             DateTime  @default(now())
   notes            String?
-  created_at       DateTime @default(now())
-  updated_at       DateTime @updatedAt
-
-  company          Company   @relation(fields: [company_id], references: [id], onDelete: Cascade)
-  client           Client    @relation(fields: [client_id], references: [id], onDelete: Cascade)
+  created_at       DateTime  @default(now())
+  updated_at       DateTime  @updatedAt
+  is_active        Boolean   @default(true)
+  status           String
   payments         Payment[]
+  client           Client    @relation(fields: [client_id], references: [id], onDelete: Cascade)
+  company          Company   @relation(fields: [company_id], references: [id], onDelete: Cascade)
 }
 
 model Payment {
@@ -82,50 +80,43 @@ model Payment {
   payment_date   DateTime @default(now())
   notes          String?
   created_at     DateTime @default(now())
-
   sale           Sale     @relation(fields: [sale_id], references: [id], onDelete: Cascade)
 }
 
-enum SaleStatus {
-  PAID
-  PARTIAL
-  PENDING
-}
-
 model Vendor {
-  id           String   @id @default(uuid())
+  id           String     @id @default(uuid())
   company_id   String
   name         String
   company_name String?
   phone        String?
   address      String?
   notes        String?
-  created_at   DateTime @default(now())
-  updated_at   DateTime @updatedAt
-  
-  company      Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  created_at   DateTime   @default(now())
+  updated_at   DateTime   @updatedAt
+  is_active    Boolean    @default(true)
   purchases    Purchase[]
+  company      Company    @relation(fields: [company_id], references: [id], onDelete: Cascade)
 }
 
 model Purchase {
-  id               String   @id @default(uuid())
-  company_id       String
-  vendor_id        String
-  category         String   // Raw Material, Transport, etc.
-  description      String
-  total_amount     Float
-  paid_amount      Float    @default(0)
-  pending_amount   Float
-  payment_method   String?
-  status           String   // PAID, PARTIAL, PENDING
-  date             DateTime @default(now())
-  notes            String?
-  created_at       DateTime @default(now())
-  updated_at       DateTime @updatedAt
-
-  company          Company         @relation(fields: [company_id], references: [id], onDelete: Cascade)
-  vendor           Vendor          @relation(fields: [vendor_id], references: [id], onDelete: Cascade)
-  payments         VendorPayment[]
+  id             String          @id @default(uuid())
+  company_id     String
+  vendor_id      String
+  category       String
+  description    String
+  total_amount   Float
+  paid_amount    Float           @default(0)
+  pending_amount Float
+  payment_method String?
+  status         String
+  date           DateTime        @default(now())
+  notes          String?
+  created_at     DateTime        @default(now())
+  updated_at     DateTime        @updatedAt
+  is_active      Boolean         @default(true)
+  company        Company         @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  vendor         Vendor          @relation(fields: [vendor_id], references: [id], onDelete: Cascade)
+  payments       VendorPayment[]
 }
 
 model VendorPayment {
@@ -136,25 +127,24 @@ model VendorPayment {
   payment_date   DateTime @default(now())
   notes          String?
   created_at     DateTime @default(now())
-
   purchase       Purchase @relation(fields: [purchase_id], references: [id], onDelete: Cascade)
 }
 
 model Employee {
-  id           String   @id @default(uuid())
-  company_id   String
-  name         String
-  phone        String?
-  role         String?
-  salary_type  String   // MONTHLY, DAILY
-  base_salary  Float
-  joining_date DateTime?
-  notes        String?
-  created_at   DateTime @default(now())
-  updated_at   DateTime @updatedAt
-
-  company         Company         @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  id              String          @id @default(uuid())
+  company_id      String
+  name            String
+  phone           String?
+  role            String?
+  salary_type     String
+  base_salary     Float
+  joining_date    DateTime?
+  notes           String?
+  created_at      DateTime        @default(now())
+  updated_at      DateTime        @updatedAt
+  is_active       Boolean         @default(true)
   attendances     Attendance[]
+  company         Company         @relation(fields: [company_id], references: [id], onDelete: Cascade)
   salary_payments SalaryPayment[]
 }
 
@@ -163,33 +153,31 @@ model Attendance {
   company_id     String
   employee_id    String
   date           DateTime
-  status         String   // PRESENT, ABSENT, HALF_DAY, OVERTIME
+  status         String
   overtime_hours Float    @default(0)
   notes          String?
   created_at     DateTime @default(now())
-
   company        Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
   employee       Employee @relation(fields: [employee_id], references: [id], onDelete: Cascade)
 }
 
 model SalaryPayment {
-  id             String   @id @default(uuid())
-  company_id     String
-  employee_id    String
-  month          String   // e.g. "2024-05"
-  amount_paid    Float
-  payment_date   DateTime @default(now())
-  notes          String?
-  created_at     DateTime @default(now())
-
-  company        Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
-  employee       Employee @relation(fields: [employee_id], references: [id], onDelete: Cascade)
+  id           String   @id @default(uuid())
+  company_id   String
+  employee_id  String
+  month        String
+  amount_paid  Float
+  payment_date DateTime @default(now())
+  notes        String?
+  created_at   DateTime @default(now())
+  company      Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  employee     Employee @relation(fields: [employee_id], references: [id], onDelete: Cascade)
 }
 
 model Expense {
   id             String   @id @default(uuid())
   company_id     String
-  category       String   // Utilities, Rent, Food, etc.
+  category       String
   title          String
   amount         Float
   payment_method String?
@@ -197,21 +185,21 @@ model Expense {
   notes          String?
   created_at     DateTime @default(now())
   updated_at     DateTime @updatedAt
-
+  is_active      Boolean  @default(true)
   company        Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
 }
 
 model LedgerEntry {
   id               String   @id @default(uuid())
   company_id       String
-  transaction_type String   // INCOME, OUTGOING
+  transaction_type String
   category         String?
   amount           Float
-  reference_type   String   // Sale, Purchase, Expense, Salary, Manual
+  reference_type   String
   reference_id     String?
   description      String
   transaction_date DateTime @default(now())
   created_at       DateTime @default(now())
-
+  is_active        Boolean  @default(true)
   company          Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
 }
