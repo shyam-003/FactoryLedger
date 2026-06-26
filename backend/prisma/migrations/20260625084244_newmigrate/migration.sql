@@ -1,12 +1,8 @@
-/*
-  Warnings:
+-- Convert Sale.status from enum to TEXT while preserving existing values
 
-  - Changed the type of `status` on the `Sale` table. No cast exists, the column would be dropped and recreated, which cannot be done if there is data, since the column is required.
+ALTER TABLE "Sale"
+ALTER COLUMN "status" TYPE TEXT
+USING status::TEXT;
 
-*/
--- AlterTable
-ALTER TABLE "Sale" DROP COLUMN "status",
-ADD COLUMN     "status" TEXT NOT NULL;
-
--- DropEnum
-DROP TYPE "SaleStatus";
+-- Remove the enum type after the conversion
+DROP TYPE IF EXISTS "SaleStatus";
