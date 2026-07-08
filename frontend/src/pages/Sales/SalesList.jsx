@@ -6,10 +6,10 @@ import { Modal } from '../../components/ui/Modal';
 import { Plus, Search, CheckCircle2, FileSpreadsheet, FileText, Banknote, Clock, Hash } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
-import { exportSales } from '../../utils/exportExcel';
 import api from '../../lib/api';
 import DateRangeFilter from '../../components/DateRangeFilter';
 import SummaryCard from '../../components/SummaryCard';
+import ExportStatementDialog from '../../components/ExportStatementDialog';
 
 export default function SalesList() {
   const [sales, setSales] = useState([]);
@@ -18,6 +18,7 @@ export default function SalesList() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState({ start: '', end: '' });
+  const [isExportOpen, setIsExportOpen] = useState(false);
   
   // Modals state
   const [isSaleModalOpen, setIsSaleModalOpen] = useState(false);
@@ -131,12 +132,7 @@ export default function SalesList() {
               toast.error('No data available to export.');
               return;
             }
-            try {
-              exportSales(filteredSales);
-              toast.success('Sales report exported successfully.');
-            } catch (err) {
-              toast.error('Failed to export sales report.');
-            }
+            setIsExportOpen(true);
           }}>
             <FileSpreadsheet size={16} className="mr-2" /> Export Sales
           </Button>
@@ -340,6 +336,11 @@ export default function SalesList() {
           </div>
         </form>
       </Modal>
+      <ExportStatementDialog
+        isOpen={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
+        exportPath="/sales/export"
+      />
     </div>
   );
 }

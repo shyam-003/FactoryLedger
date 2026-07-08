@@ -1,9 +1,12 @@
 const express = require('express');
+const { format } = require('date-fns');
 const prisma = require('../db');
 const { auth } = require('../middleware/auth');
 const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
-const { createOutgoingEntry } = require('../services/ledgerService');
+const { AllocationError, recordVendorPayment } = require('../services/allocationService');
 const { requireNotFutureDate, requireOwner, sameText, startOfDay } = require('../utils/recordGuards');
+const { generatePurchasesStatement } = require('../services/statementService');
+const { buildExportFilename } = require('../utils/exportFilename');
 
 const router = express.Router();
 router.use(auth);
@@ -46,6 +49,66 @@ router.get('/', async (req, res) => {
   } catch (error) {
     console.error('[BACKEND] Error in GET /purchases:', error);
     res.status(500).json({ error: 'Failed to fetch purchases' });
+  }
+});
+
+// Export purchases report as Excel file
+router.get('/export', async (req, res) => {
+  const { period = 'all', start, end, tz } = req.query;
+  try {
+    const { startDate, endDate } = period === 'custom'
+      ? buildDateRange('custom', start, end)
+      : buildDateRange(period);
+
+    const query = { where: { company_id: req.user.company_id, is_active: true, vendor: { is: { is_active: true } } } };
+    const filteredQuery = applyDateFilter(query, startDate, endDate, 'date');
+
+    const purchases = await prisma.purchase.findMany({
+      ...filteredQuery,
+      orderBy: { date: 'asc' }, // chronological for statement
+      include: {
+        vendor: {
+          select: { name: true }
+        }
+      }
+    });
+
+    const summary = purchases.reduce((acc, p) => {
+      acc.totalPurchased += p.total_amount || 0;
+      acc.totalPaid += p.paid_amount || 0;
+      acc.totalPending += p.pending_amount || 0;
+      return acc;
+    }, { totalPurchased: 0, totalPaid: 0, totalPending: 0, count: purchases.length });
+
+    const company = await prisma.company.findUnique({
+      where: { id: req.user.company_id }
+    });
+
+    let periodLabel = 'All Time';
+    if (period !== 'all') {
+      const fmt = (d) => format(d, 'dd MMM yyyy');
+      periodLabel = `${startDate ? fmt(startDate) : 'Beginning'} to ${endDate ? fmt(endDate) : 'Today'}`;
+    }
+
+    const workbook = generatePurchasesStatement({
+      company,
+      purchases,
+      summary,
+      periodLabel,
+      timezone: tz
+    });
+
+    const filename = buildExportFilename(company.name, 'Purchases Report');
+
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    await workbook.xlsx.write(res);
+    res.end();
+  } catch (error) {
+    console.error('Failed to export purchases', error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Failed to export purchases report' });
+    }
   }
 });
 
@@ -117,10 +180,10 @@ router.post('/', async (req, res) => {
           category,
           description,
           total_amount: parsedTotal,
-          paid_amount: parsedPaid,
-          pending_amount,
+          paid_amount: 0,
+          pending_amount: parsedTotal,
           payment_method,
-          status,
+          status: 'PENDING',
           date: date ? new Date(date) : undefined,
           notes
         }
@@ -128,26 +191,17 @@ router.post('/', async (req, res) => {
       // console.log('[BACKEND] Purchase created inside transaction:', newPurchase.id);
 
       if (parsedPaid > 0) {
-        // console.log('[BACKEND] Creating payment record...');
-        await tx.vendorPayment.create({
-          data: {
-            purchase_id: newPurchase.id,
-            amount: parsedPaid,
-            payment_method,
-            payment_date: date ? new Date(date) : undefined,
-            notes: 'Initial payment upon creating purchase'
-          }
-        });
-
-        // console.log('[BACKEND] Creating ledger outgoing entry...');
-        await createOutgoingEntry(tx, {
+        const { updatedPurchases } = await recordVendorPayment({
           company_id: req.user.company_id,
+          vendor_id,
           amount: parsedPaid,
-          reference_type: 'Purchase',
-          reference_id: newPurchase.id,
-          description: `Initial payment for purchase: ${description}`,
-          transaction_date: date ? new Date(date) : undefined,
-        });
+          payment_method,
+          payment_date: date,
+          notes: 'Initial payment upon creating purchase',
+          mode: 'manual',
+          allocations: [{ purchase_id: newPurchase.id, allocated_amount: parsedPaid }]
+        }, tx);
+        return updatedPurchases[0];
       }
 
       return newPurchase;
@@ -156,12 +210,11 @@ router.post('/', async (req, res) => {
     // console.log('[BACKEND] Transaction committed successfully. Purchase result:', result);
     res.status(201).json(result);
   } catch (error) {
+    if (error instanceof AllocationError) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
     console.error('[BACKEND] Error in POST /purchases:', error);
-    res.status(500).json({
-      error: 'Failed to create purchase',
-      details: error.message || error,
-      stack: error.stack
-    });
+    res.status(500).json({ error: 'Failed to create purchase' });
   }
 });
 
@@ -177,63 +230,34 @@ router.post('/:id/payments', async (req, res) => {
   if (!requireNotFutureDate(res, payment_date, 'Payment date')) return;
 
   try {
-    const result = await prisma.$transaction(async (tx) => {
-      // Find purchase and ensure it belongs to the user's company
-      const purchase = await tx.purchase.findFirst({
-        where: { id, company_id: req.user.company_id, is_active: true },
-        include: { vendor: { select: { name: true, is_active: true } } }
-      });
-      if (!purchase) throw new Error('Purchase not found');
-      if (!purchase.vendor?.is_active) throw new Error('Vendor is not active');
-      if (payment_date && startOfDay(payment_date) < startOfDay(purchase.date)) {
-        throw new Error('Payment date cannot be before the purchase date');
-      }
-      if (parsedAmount > purchase.pending_amount) {
-        throw new Error('Payment amount cannot exceed the pending amount');
-      }
+    const purchase = await prisma.purchase.findFirst({
+      where: { id, company_id: req.user.company_id, is_active: true },
+      include: { vendor: { select: { id: true, is_active: true } } }
+    });
+    if (!purchase) return res.status(404).json({ error: 'Purchase not found' });
+    if (!purchase.vendor?.is_active) return res.status(400).json({ error: 'Vendor is not active' });
+    if (payment_date && startOfDay(payment_date) < startOfDay(purchase.date)) {
+      return res.status(400).json({ error: 'Payment date cannot be before the purchase date' });
+    }
 
-      const newPaid = purchase.paid_amount + parsedAmount;
-      const newPending = purchase.total_amount - newPaid;
-
-      let newStatus = 'PENDING';
-      if (newPending <= 0) newStatus = 'PAID';
-      else if (newPaid > 0) newStatus = 'PARTIAL';
-
-      const updatedPurchase = await tx.purchase.update({
-        where: { id },
-        data: {
-          paid_amount: newPaid,
-          pending_amount: newPending,
-          status: newStatus
-        }
-      });
-
-      const newPayment = await tx.vendorPayment.create({
-        data: {
-          purchase_id: id,
-          amount: parsedAmount,
-          payment_method,
-          payment_date: payment_date ? new Date(payment_date) : undefined,
-          notes
-        }
-      });
-
-      await createOutgoingEntry(tx, {
-        company_id: req.user.company_id,
-        amount: parsedAmount,
-        reference_type: 'Purchase',
-        reference_id: id,
-        description: `Payment to ${purchase.vendor.name} for ${purchase.description}`,
-        transaction_date: payment_date ? new Date(payment_date) : undefined,
-      });
-
-      return { updatedPurchase, newPayment };
+    const { payment, updatedPurchases } = await recordVendorPayment({
+      company_id: req.user.company_id,
+      vendor_id: purchase.vendor.id,
+      amount: parsedAmount,
+      payment_method,
+      payment_date,
+      notes,
+      mode: 'manual',
+      allocations: [{ purchase_id: id, allocated_amount: parsedAmount }]
     });
 
-    res.status(201).json(result);
+    res.status(201).json({ updatedPurchase: updatedPurchases[0], newPayment: payment });
   } catch (error) {
+    if (error instanceof AllocationError) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
     console.error(error);
-    res.status(500).json({ error: error.message || 'Failed to record vendor payment' });
+    res.status(500).json({ error: 'Failed to record vendor payment' });
   }
 });
 
@@ -290,6 +314,15 @@ router.delete('/:id', async (req, res) => {
       where: { id, company_id: req.user.company_id, is_active: true }
     });
     if (!purchase) return res.status(404).json({ error: 'Purchase not found' });
+
+    // Purchases with allocated payments cannot be deleted — the money is
+    // already applied. Payments must be reversed first.
+    const allocationCount = await prisma.vendorPaymentAllocation.count({ where: { purchase_id: id } });
+    if (allocationCount > 0) {
+      return res.status(409).json({
+        error: 'This purchase has payments allocated to it and cannot be deleted. Reverse the payments first.'
+      });
+    }
 
     await prisma.$transaction(async (tx) => {
       await tx.purchase.update({ where: { id }, data: { is_active: false } });

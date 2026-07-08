@@ -6,10 +6,10 @@ import { Modal } from '../../components/ui/Modal';
 import { Plus, Search, CheckCircle2, FileSpreadsheet, ShoppingCart, Banknote, Clock, Hash } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
-import { exportPurchases } from '../../utils/exportExcel';
 import api from '../../lib/api';
 import DateRangeFilter from '../../components/DateRangeFilter';
 import SummaryCard from '../../components/SummaryCard';
+import ExportStatementDialog from '../../components/ExportStatementDialog';
 
 const PURCHASE_CATEGORIES = [
   "Raw Material",
@@ -29,6 +29,7 @@ export default function PurchaseList() {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [filter, setFilter] = useState({ start: '', end: '' });
+  const [isExportOpen, setIsExportOpen] = useState(false);
   
   const [isPurchaseModalOpen, setIsPurchaseModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -144,12 +145,7 @@ export default function PurchaseList() {
               toast.error('No data available to export.');
               return;
             }
-            try {
-              exportPurchases(filteredPurchases);
-              toast.success('Purchases exported successfully.');
-            } catch (err) {
-              toast.error('Failed to export purchases.');
-            }
+            setIsExportOpen(true);
           }}>
             <FileSpreadsheet size={16} className="mr-2" /> Export Purchases
           </Button>
@@ -378,6 +374,11 @@ export default function PurchaseList() {
           </div>
         </form>
       </Modal>
+      <ExportStatementDialog
+        isOpen={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
+        exportPath="/purchases/export"
+      />
     </div>
   );
 }

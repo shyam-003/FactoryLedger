@@ -3,16 +3,17 @@ import api from '../../lib/api';
 import { format } from 'date-fns';
 import { ArrowDownRight, ArrowUpRight, Wallet, TrendingUp, Download } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { exportLedger } from '../../utils/exportExcel';
 import DateRangeFilter from '../../components/DateRangeFilter';
 import SummaryCard from '../../components/SummaryCard';
 import { Button } from '../../components/ui/Button';
+import ExportStatementDialog from '../../components/ExportStatementDialog';
 
 function Ledger() {
   const [entries, setEntries] = useState([]);
   const [summary, setSummary] = useState({ moneyIn: 0, moneyOut: 0, netPosition: 0, count: 0 });
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState({ start: '', end: '' });
+  const [isExportOpen, setIsExportOpen] = useState(false);
 
   const fetchLedger = async () => {
     try {
@@ -40,12 +41,7 @@ function Ledger() {
       toast.error('No data available to export.');
       return;
     }
-    try {
-      exportLedger(entries, summary, filter);
-      toast.success('Ledger exported successfully.');
-    } catch (err) {
-      toast.error('Failed to export ledger.');
-    }
+    setIsExportOpen(true);
   };
 
   return (
@@ -146,6 +142,11 @@ function Ledger() {
           </table>
         </div>
       </div>
+      <ExportStatementDialog
+        isOpen={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
+        exportPath="/ledger/export"
+      />
     </div>
   );
 }

@@ -1,9 +1,12 @@
 const express = require('express');
+const { format } = require('date-fns');
 const prisma = require('../db');
 const { auth } = require('../middleware/auth');
 const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
-const { createIncomeEntry } = require('../services/ledgerService');
+const { AllocationError, receivePayment } = require('../services/allocationService');
 const { requireNotFutureDate, requireOwner, sameText, startOfDay } = require('../utils/recordGuards');
+const { generateSalesStatement } = require('../services/statementService');
+const { buildExportFilename } = require('../utils/exportFilename');
 
 const router = express.Router();
 router.use(auth);
@@ -49,6 +52,66 @@ router.get('/', async (req, res) => {
   }
 });
 
+// Export sales report as Excel file
+router.get('/export', async (req, res) => {
+  const { period = 'all', start, end, tz } = req.query;
+  try {
+    const { startDate, endDate } = period === 'custom'
+      ? buildDateRange('custom', start, end)
+      : buildDateRange(period);
+
+    const query = { where: { company_id: req.user.company_id, is_active: true, client: { is: { is_active: true } } } };
+    const filteredQuery = applyDateFilter(query, startDate, endDate, 'date');
+
+    const sales = await prisma.sale.findMany({
+      ...filteredQuery,
+      orderBy: { date: 'asc' }, // chronological for statement
+      include: {
+        client: {
+          select: { name: true }
+        }
+      }
+    });
+
+    const summary = sales.reduce((acc, sale) => {
+      acc.totalSales += sale.total_amount || 0;
+      acc.totalReceived += sale.received_amount || 0;
+      acc.totalPending += sale.pending_amount || 0;
+      return acc;
+    }, { totalSales: 0, totalReceived: 0, totalPending: 0, count: sales.length });
+
+    const company = await prisma.company.findUnique({
+      where: { id: req.user.company_id }
+    });
+
+    let periodLabel = 'All Time';
+    if (period !== 'all') {
+      const fmt = (d) => format(d, 'dd MMM yyyy');
+      periodLabel = `${startDate ? fmt(startDate) : 'Beginning'} to ${endDate ? fmt(endDate) : 'Today'}`;
+    }
+
+    const workbook = generateSalesStatement({
+      company,
+      sales,
+      summary,
+      periodLabel,
+      timezone: tz
+    });
+
+    const filename = buildExportFilename(company.name, 'Sales Report');
+
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    await workbook.xlsx.write(res);
+    res.end();
+  } catch (error) {
+    console.error('Failed to export sales', error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Failed to export sales report' });
+    }
+  }
+});
+
 // Create a new sale
 router.post('/', async (req, res) => {
   // console.log('[BACKEND] POST /sales called with body:', req.body);
@@ -70,14 +133,6 @@ router.post('/', async (req, res) => {
   if (!Number.isFinite(parsedReceived) || parsedReceived < 0 || parsedReceived > parsedTotal) {
     return res.status(400).json({ error: 'Received amount must be between zero and total amount' });
   }
-  const pending_amount = parsedTotal - parsedReceived;
-
-  let status = 'PENDING';
-  if (pending_amount <= 0) status = 'PAID';
-  else if (parsedReceived > 0) status = 'PARTIAL';
-
-  // console.log('[BACKEND] Computed sale values:', { parsedTotal, parsedReceived, pending_amount, status });
-
   try {
     // Verify client belongs to this company
     const client = await prisma.client.findFirst({
@@ -107,60 +162,48 @@ router.post('/', async (req, res) => {
       return res.status(409).json({ error: 'Sale entry already exists for this client, date, description, and amount' });
     }
 
-    // We use a transaction to create the sale and initial payment if applicable
+    // Create the sale, then settle any advance through the allocation
+    // service so the initial payment follows the same path as all others.
     const result = await prisma.$transaction(async (tx) => {
-      // console.log('[BACKEND] Starting transaction...');
       const newSale = await tx.sale.create({
         data: {
           company_id: req.user.company_id,
           client_id,
           work_description,
           total_amount: parsedTotal,
-          received_amount: parsedReceived,
-          pending_amount,
+          received_amount: 0,
+          pending_amount: parsedTotal,
           payment_method,
-          status,
+          status: 'PENDING',
           date: date ? new Date(date) : undefined,
           notes
         }
       });
-      // console.log('[BACKEND] Sale created inside transaction:', newSale.id);
 
       if (parsedReceived > 0) {
-        // console.log('[BACKEND] Creating payment record...');
-        await tx.payment.create({
-          data: {
-            sale_id: newSale.id,
-            amount: parsedReceived,
-            payment_method,
-            payment_date: date ? new Date(date) : undefined,
-            notes: 'Initial payment upon creating sale'
-          }
-        });
-
-        // console.log('[BACKEND] Creating ledger income entry...');
-        await createIncomeEntry(tx, {
+        const { updatedSales } = await receivePayment({
           company_id: req.user.company_id,
+          client_id,
           amount: parsedReceived,
-          reference_type: 'Sale',
-          reference_id: newSale.id,
-          description: `Initial payment for sale: ${work_description}`,
-          transaction_date: date ? new Date(date) : undefined,
-        });
+          payment_method,
+          payment_date: date,
+          notes: 'Initial payment upon creating sale',
+          mode: 'manual',
+          allocations: [{ sale_id: newSale.id, allocated_amount: parsedReceived }]
+        }, tx);
+        return updatedSales[0];
       }
 
       return newSale;
     });
 
-    // console.log('[BACKEND] Transaction committed successfully. Sale result:', result);
     res.status(201).json(result);
   } catch (error) {
+    if (error instanceof AllocationError) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
     console.error('[BACKEND] Error in POST /sales:', error);
-    res.status(500).json({
-      error: 'Failed to create sale',
-      details: error.message || error,
-      stack: error.stack
-    });
+    res.status(500).json({ error: 'Failed to create sale' });
   }
 });
 
@@ -176,63 +219,36 @@ router.post('/:id/payments', async (req, res) => {
   if (!requireNotFutureDate(res, payment_date, 'Payment date')) return;
 
   try {
-    const result = await prisma.$transaction(async (tx) => {
-      // Find sale and ensure it belongs to the user's company
-      const sale = await tx.sale.findFirst({
-        where: { id, company_id: req.user.company_id, is_active: true },
-        include: { client: { select: { name: true, is_active: true } } }
-      });
-      if (!sale) throw new Error('Sale not found');
-      if (!sale.client?.is_active) throw new Error('Client is not active');
-      if (payment_date && startOfDay(payment_date) < startOfDay(sale.date)) {
-        throw new Error('Payment date cannot be before the sale date');
-      }
-      if (parsedAmount > sale.pending_amount) {
-        throw new Error('Payment amount cannot exceed the pending amount');
-      }
+    const sale = await prisma.sale.findFirst({
+      where: { id, company_id: req.user.company_id, is_active: true },
+      include: { client: { select: { id: true, is_active: true } } }
+    });
+    if (!sale) return res.status(404).json({ error: 'Sale not found' });
+    if (!sale.client?.is_active) return res.status(400).json({ error: 'Client is not active' });
+    if (payment_date && startOfDay(payment_date) < startOfDay(sale.date)) {
+      return res.status(400).json({ error: 'Payment date cannot be before the sale date' });
+    }
 
-      const newReceived = sale.received_amount + parsedAmount;
-      const newPending = sale.total_amount - newReceived;
-
-      let newStatus = 'PENDING';
-      if (newPending <= 0) newStatus = 'PAID';
-      else if (newReceived > 0) newStatus = 'PARTIAL';
-
-      const updatedSale = await tx.sale.update({
-        where: { id },
-        data: {
-          received_amount: newReceived,
-          pending_amount: newPending,
-          status: newStatus
-        }
-      });
-
-      const newPayment = await tx.payment.create({
-        data: {
-          sale_id: id,
-          amount: parsedAmount,
-          payment_method,
-          payment_date: payment_date ? new Date(payment_date) : undefined,
-          notes
-        }
-      });
-
-      await createIncomeEntry(tx, {
-        company_id: req.user.company_id,
-        amount: parsedAmount,
-        reference_type: 'Sale',
-        reference_id: id,
-        description: `Payment received from ${sale.client.name} for ${sale.work_description}`,
-        transaction_date: payment_date ? new Date(payment_date) : undefined,
-      });
-
-      return { updatedSale, newPayment };
+    // Route the invoice-specific payment through the allocation service as
+    // a manual allocation targeting just this sale.
+    const { payment, updatedSales } = await receivePayment({
+      company_id: req.user.company_id,
+      client_id: sale.client.id,
+      amount: parsedAmount,
+      payment_method,
+      payment_date,
+      notes,
+      mode: 'manual',
+      allocations: [{ sale_id: id, allocated_amount: parsedAmount }]
     });
 
-    res.status(201).json(result);
+    res.status(201).json({ updatedSale: updatedSales[0], newPayment: payment });
   } catch (error) {
+    if (error instanceof AllocationError) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
     console.error(error);
-    res.status(500).json({ error: error.message || 'Failed to add payment' });
+    res.status(500).json({ error: 'Failed to add payment' });
   }
 });
 
@@ -288,6 +304,15 @@ router.delete('/:id', async (req, res) => {
       where: { id, company_id: req.user.company_id, is_active: true }
     });
     if (!sale) return res.status(404).json({ error: 'Sale not found' });
+
+    // Invoices with allocated payments cannot be deleted — the money is
+    // already applied. Payments must be reversed first (future feature).
+    const allocationCount = await prisma.paymentAllocation.count({ where: { sale_id: id } });
+    if (allocationCount > 0) {
+      return res.status(409).json({
+        error: 'This invoice has payments allocated to it and cannot be deleted. Reverse the payments first.'
+      });
+    }
 
     await prisma.$transaction(async (tx) => {
       await tx.sale.update({ where: { id }, data: { is_active: false } });

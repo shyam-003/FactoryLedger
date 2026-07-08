@@ -32,7 +32,7 @@ To apply database schema changes safely without data loss, we follow a strict mi
 1. Modify the schema in `backend/prisma/schema.prisma`.
 2. Generate and run the migration on your local database:
    ```bash
-   npx prisma migrate dev --name <migration_description>
+   npm run prisma:migrate -- --name <migration_description>
    ```
 3. This creates a new SQL migration script inside the `backend/prisma/migrations/` directory. Commit this directory to Git.
 
@@ -149,7 +149,7 @@ The file will remain on your local disk but will not be pushed to GitHub.
 Before launching any updates, verify this checklist:
 
 - [ ] **Local Changes Tested**: Verify frontend and backend work locally.
-- [ ] **Migration Generated**: Run `npx prisma migrate dev` locally to generate the SQL file.
+- [ ] **Migration Generated**: Run `npm run prisma:migrate` locally to generate the SQL file.
 - [ ] **Migration Reviewed**: Open the generated `.sql` file in `prisma/migrations/` and verify no `DROP` or destructive commands exist.
 - [ ] **Verify Seed File Ignored**: Ensure `seed.js` is not listed in `git status`.
 - [ ] **Backup Neon Database**: Take a manual snapshot of the Neon database console.

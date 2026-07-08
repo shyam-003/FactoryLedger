@@ -8,7 +8,7 @@ import { Plus, Edit2, Calendar, FileText, CheckCircle2, Lock, FileSpreadsheet } 
 import api from '../../lib/api';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
-import { exportEmployeeReport } from '../../utils/exportExcel';
+import ExportStatementDialog from '../../components/ExportStatementDialog';
 
 export default function EmployeeDetail() {
   const { id } = useParams();
@@ -16,6 +16,7 @@ export default function EmployeeDetail() {
   const [loading, setLoading] = useState(true);
   const [isSalaryOpen, setIsSalaryOpen] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
+  const [isExportOpen, setIsExportOpen] = useState(false);
   const [attendanceMonth, setAttendanceMonth] = useState(format(new Date(), 'yyyy-MM'));
   
   const [editForm, setEditForm] = useState({
@@ -117,12 +118,7 @@ export default function EmployeeDetail() {
               toast.error('No data available to export.');
               return;
             }
-            try {
-              exportEmployeeReport(employee);
-              toast.success('Employee report exported successfully.');
-            } catch (err) {
-              toast.error('Failed to export employee report.');
-            }
+            setIsExportOpen(true);
           }}>
             <FileSpreadsheet size={16} className="mr-1.5" />Export Report
           </Button>
@@ -345,6 +341,11 @@ export default function EmployeeDetail() {
           <div className="flex justify-end space-x-2 pt-2"><Button type="button" variant="outline" onClick={() => setIsSalaryOpen(false)}>Cancel</Button><Button type="submit">Save</Button></div>
         </form>
       </Modal>
+      <ExportStatementDialog
+        isOpen={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
+        exportPath={`/employees/${id}/export`}
+      />
     </div>
   );
 }

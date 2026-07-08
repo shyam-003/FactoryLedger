@@ -5,8 +5,13 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "nodemon src/index.js",
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "seed": "node prisma/seed.js"
+    "test": "jest",
+    "seed": "node prisma/seed.js",
+    "generate-data": "node test-generateRandomData.js",
+    "prisma:migrate": "dotenv -e .env.production -- prisma migrate dev",
+    "prisma:deploy": "dotenv -e .env.production -- prisma migrate deploy",
+    "prisma:studio": "dotenv -e .env.production -- prisma studio",
+    "prisma:generate": "dotenv -e .env.production -- prisma generate"
   },
   "keywords": [],
   "author": "",
@@ -17,12 +22,16 @@
     "@prisma/client": "^6.19.3",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
+    "date-fns": "^4.4.0",
     "dotenv": "^17.4.2",
+    "exceljs": "^4.4.0",
     "express": "^5.2.1",
     "jsonwebtoken": "^9.0.3"
   },
   "devDependencies": {
     "@faker-js/faker": "^10.5.0",
+    "dotenv-cli": "^8.0.0",
+    "jest": "^29.7.0",
     "nodemon": "^3.1.14",
     "prisma": "^6.19.3"
   }

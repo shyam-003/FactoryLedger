@@ -2,6 +2,8 @@ const express = require('express');
 const prisma = require('../db');
 const { auth, isOwner } = require('../middleware/auth');
 const { sameOptionalText, sameText } = require('../utils/recordGuards');
+const { generateEmployeeStatement } = require('../services/statementService');
+const { buildExportFilename } = require('../utils/exportFilename');
 
 const router = express.Router();
 
@@ -86,6 +88,46 @@ router.get('/', async (req, res) => {
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Failed to fetch employees' });
+  }
+});
+
+// Export employee report as Excel file
+router.get('/:id/export', async (req, res) => {
+  const { id } = req.params;
+  const { tz } = req.query;
+  try {
+    const emp = await prisma.employee.findFirst({
+      where: { id, company_id: req.user.company_id, is_active: true },
+      include: { 
+        attendances: { orderBy: { date: 'asc' } }, 
+        salary_payments: { orderBy: { payment_date: 'asc' } } 
+      }
+    });
+    if (!emp) return res.status(404).json({ error: 'Employee not found' });
+
+    const company = await prisma.company.findUnique({
+      where: { id: req.user.company_id }
+    });
+
+    const enriched = enrichEmployee(emp);
+
+    const workbook = generateEmployeeStatement({
+      company,
+      employee: enriched,
+      timezone: tz
+    });
+
+    const filename = buildExportFilename(company.name, emp.name);
+
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    await workbook.xlsx.write(res);
+    res.end();
+  } catch (error) {
+    console.error('Failed to export employee report', error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Failed to export employee report' });
+    }
   }
 });
 

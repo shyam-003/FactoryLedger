@@ -6,12 +6,10 @@ import {
   BookOpen,
   ChevronRight,
   Clock,
-  FileSpreadsheet,
   TrendingDown,
   TrendingUp
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
 import {
   Area,
@@ -29,7 +27,6 @@ import DateRangeFilter from '../components/DateRangeFilter';
 import { Button } from '../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
 import api from '../lib/api';
-import { exportFinancialSummary } from '../utils/exportExcel';
 
 const CustomTooltip = ({ active, payload, label }) => {
   if (active && payload && payload.length) {
@@ -89,28 +86,9 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
-          <p className="text-muted-foreground pt-2 text-sm">Real-time overview of your factory logistics and finances</p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-end">
-          <Button variant="outline" onClick={() => {
-            if (!data) {
-              toast.error('No data available to export.');
-              return;
-            }
-            try {
-              exportFinancialSummary(data, filter);
-              toast.success('Financial summary exported successfully.');
-            } catch (err) {
-              toast.error('Failed to export financial summary.');
-            }
-          }}>
-            <FileSpreadsheet size={16} className="mr-2" /> Export Report
-          </Button>
-        </div>
+      <div>
+        <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
+        <p className="text-muted-foreground pt-2 text-sm">Real-time overview of your factory logistics and finances</p>
       </div>
       
       <DateRangeFilter onFilterChange={setFilter} />
@@ -421,7 +399,7 @@ export default function Dashboard() {
         <div className="lg:col-span-1 space-y-6">
           
           {/* Card 1: Pending Collections */}
-          <Card className="hover:shadow-md transition-shadow flex flex-col h-[340px] justify-between">
+          <Card className="hover:shadow-md transition-shadow flex flex-col h-[360px] justify-between">
             <div>
               <CardHeader className="flex flex-row items-center justify-between pb-2">
                 <div>
@@ -431,20 +409,20 @@ export default function Dashboard() {
                 <AlertCircle className="h-5 w-5 text-orange-500" />
               </CardHeader>
               <CardContent className="pb-2">
-                <div className="mb-4">
+                <div className="mb-4 pb-4 border-b border-border">
                   <span className="text-xs font-semibold text-muted-foreground block uppercase tracking-wider">Total Outstanding</span>
-                  <span className="text-2xl font-black text-orange-600 mt-0.5">
+                  <span className="text-2xl font-black text-orange-600 block mt-1">
                     ₹{(data.total_pending_collections || 0).toLocaleString('en-IN')}
                   </span>
                 </div>
-                
+
                 {/* Client List */}
-                <div className="space-y-2 max-h-[140px] overflow-y-auto pr-1">
+                <div className="space-y-1 max-h-[140px] overflow-y-auto pr-1">
                   {data.pending_collections && data.pending_collections.length > 0 ? (
                     data.pending_collections.slice(0, 4).map((client, idx) => (
-                      <div key={idx} className="flex items-center justify-between py-1.5 border-b border-border last:border-0">
+                      <div key={idx} className="flex items-center justify-between gap-2 py-2 px-2 -mx-2 rounded-lg hover:bg-muted/60 transition-colors border-b border-border last:border-0">
                         <span className="text-sm font-medium text-foreground truncate max-w-[140px]">{client.name}</span>
-                        <span className="text-sm font-semibold text-orange-600">₹{client.amount.toLocaleString('en-IN')}</span>
+                        <span className="text-sm font-semibold text-orange-600 shrink-0">₹{client.amount.toLocaleString('en-IN')}</span>
                       </div>
                     ))
                   ) : (
@@ -464,7 +442,7 @@ export default function Dashboard() {
           </Card>
 
           {/* Card 2: Vendor Dues */}
-          <Card className="hover:shadow-md transition-shadow flex flex-col h-[340px] justify-between">
+          <Card className="hover:shadow-md transition-shadow flex flex-col h-[360px] justify-between">
             <div>
               <CardHeader className="flex flex-row items-center justify-between pb-2">
                 <div>
@@ -474,20 +452,20 @@ export default function Dashboard() {
                 <Clock className="h-5 w-5 text-red-500" />
               </CardHeader>
               <CardContent className="pb-2">
-                <div className="mb-4">
+                <div className="mb-4 pb-4 border-b border-border">
                   <span className="text-xs font-semibold text-muted-foreground block uppercase tracking-wider">Total Payables</span>
-                  <span className="text-2xl font-black text-red-600 mt-0.5">
+                  <span className="text-2xl font-black text-red-600 block mt-1">
                     ₹{(data.total_vendor_dues || 0).toLocaleString('en-IN')}
                   </span>
                 </div>
-                
+
                 {/* Vendor List */}
-                <div className="space-y-2 max-h-[140px] overflow-y-auto pr-1">
+                <div className="space-y-1 max-h-[140px] overflow-y-auto pr-1">
                   {data.vendor_dues && data.vendor_dues.length > 0 ? (
                     data.vendor_dues.slice(0, 4).map((vendor, idx) => (
-                      <div key={idx} className="flex items-center justify-between py-1.5 border-b border-border last:border-0">
+                      <div key={idx} className="flex items-center justify-between gap-2 py-2 px-2 -mx-2 rounded-lg hover:bg-muted/60 transition-colors border-b border-border last:border-0">
                         <span className="text-sm font-medium text-foreground truncate max-w-[140px]">{vendor.name}</span>
-                        <span className="text-sm font-semibold text-red-600">₹{vendor.amount.toLocaleString('en-IN')}</span>
+                        <span className="text-sm font-semibold text-red-600 shrink-0">₹{vendor.amount.toLocaleString('en-IN')}</span>
                       </div>
                     ))
                   ) : (

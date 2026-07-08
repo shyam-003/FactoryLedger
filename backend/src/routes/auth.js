@@ -10,12 +10,21 @@ const generateInviteCode = () => {
   return 'COMP-' + Math.random().toString(36).substring(2, 8).toUpperCase();
 };
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 // Register
 router.post('/register', async (req, res) => {
+  console.log("REGISTER HIT");
   const { email, password, name, role, company_name, invite_code } = req.body;
   try {
     if (!email || !password || !name || !role) {
       return res.status(400).json({ error: 'Please provide email, password, name, and role.' });
+    }
+    if (!EMAIL_REGEX.test(email)) {
+      return res.status(400).json({ error: 'Please provide a valid email address.' });
+    }
+    if (password.length < 8) {
+      return res.status(400).json({ error: 'Password must be at least 8 characters long.' });
     }
 
     const existingUser = await prisma.user.findUnique({ where: { email } });
@@ -67,7 +76,7 @@ router.post('/register', async (req, res) => {
 
     const token = jwt.sign(
       { id: user.id, email: user.email, role: user.role, company_id: user.company_id, name: user.name },
-      process.env.JWT_SECRET || 'secret-key',
+      process.env.JWT_SECRET,
       { expiresIn: '30d' }
     );
 
@@ -92,19 +101,17 @@ router.post('/register', async (req, res) => {
 
 // Login
 router.post('/login', async (req, res) => {
+  console.log("LOGIN HIT");
   const { email, password } = req.body;
-  console.log('login started');
   try {
     if (!email || !password) {
       return res.status(400).json({ error: 'Please provide email and password.' });
     }
-    console.log('email: {email}');
 
     const user = await prisma.user.findUnique({
       where: { email },
       include: { company: true },
     });
-    console.log('user: {user}');
     if (!user) {
       return res.status(401).json({ error: 'Invalid credentials.' });
     }
@@ -116,7 +123,7 @@ router.post('/login', async (req, res) => {
 
     const token = jwt.sign(
       { id: user.id, email: user.email, role: user.role, company_id: user.company_id, name: user.name },
-      process.env.JWT_SECRET || 'secret-key',
+      process.env.JWT_SECRET,
       { expiresIn: '30d' }
     );
 

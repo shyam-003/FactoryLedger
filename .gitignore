@@ -5,16 +5,16 @@ node_modules/
 backend/prisma/dev.db
 backend/prisma/dev.db-journal
 backend/prisma/seed.js
-backend/test.txt
+backend/test-id-local.txt
+backend/test-generateRandomData.js
 backend/test-db-connection.js
 
+
 # Environment and secrets
-backend/.env
-frontend/.env
 .env
-.env.local
-.env.production
-.env.development
+.env.*
+!.env.example
+*.env.production
 
 # Production builds
 frontend/dist/

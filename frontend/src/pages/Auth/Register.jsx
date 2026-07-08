@@ -1,6 +1,7 @@
 import { AlertCircle, Building2, Check, Code2, Copy, Lock, Mail, User } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import AuthHeader from '../../components/AuthHeader';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Input, Label } from '../../components/ui/Input';
@@ -67,7 +68,9 @@ export default function Register() {
 
   if (successCode) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-b from-[#FAF8F5] to-[#F5F2EE] text-[#1F2937] p-6 relative overflow-hidden font-sans">
+      <div className="min-h-screen flex flex-col bg-gradient-to-b from-[#FAF8F5] to-[#F5F2EE] text-[#1F2937] font-sans">
+        <AuthHeader />
+        <div className="flex-1 flex items-center justify-center p-6 relative overflow-hidden">
         <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] rounded-full bg-accent/5 blur-[120px]" />
         <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] rounded-full bg-accent/5 blur-[120px]" />
 
@@ -103,12 +106,15 @@ export default function Register() {
             Go to Dashboard
           </Button>
         </Card>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-b from-[#FAF8F5] to-[#F5F2EE] text-[#1F2937] p-6 relative overflow-hidden font-sans">
+    <div className="min-h-screen flex flex-col bg-gradient-to-b from-[#FAF8F5] to-[#F5F2EE] text-[#1F2937] font-sans">
+      <AuthHeader />
+      <div className="flex-1 flex items-center justify-center p-6 relative overflow-hidden">
       <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] rounded-full bg-accent/5 blur-[120px]" />
       <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] rounded-full bg-accent/5 blur-[120px]" />
 
@@ -247,6 +253,7 @@ export default function Register() {
           </div>
         </CardContent>
       </Card>
+      </div>
     </div>
   );
 }

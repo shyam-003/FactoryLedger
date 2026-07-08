@@ -1,6 +1,7 @@
 import { AlertCircle, Lock, Mail } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import AuthHeader from '../../components/AuthHeader';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Input, Label } from '../../components/ui/Input';
@@ -39,12 +40,14 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-b from-[#FAF8F5] to-[#F5F2EE] text-[#1F2937] p-6 relative overflow-hidden font-sans">
-      {/* Soft warm neutral ambient blur */}
-      <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] rounded-full bg-accent/5 blur-[120px]" />
-      <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] rounded-full bg-accent/5 blur-[120px]" />
+    <div className="min-h-screen flex flex-col bg-gradient-to-b from-[#FAF8F5] to-[#F5F2EE] text-[#1F2937] font-sans">
+      <AuthHeader />
+      <div className="flex-1 flex items-center justify-center p-6 relative overflow-hidden">
+        {/* Soft warm neutral ambient blur */}
+        <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] rounded-full bg-accent/5 blur-[120px]" />
+        <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] rounded-full bg-accent/5 blur-[120px]" />
 
-      <Card className="w-full max-w-md bg-white border border-border shadow-lg rounded-2xl overflow-hidden p-3 relative z-10">
+        <Card className="w-full max-w-md bg-white border border-border shadow-lg rounded-2xl overflow-hidden p-3 relative z-10">
         <CardHeader className="space-y-2 text-center pb-4">
           <div className="mx-auto w-12 h-12 bg-accent/10 rounded-xl flex items-center justify-center border border-accent/20 mb-2">
             <Lock className="text-accent h-5 w-5" />
@@ -113,7 +116,8 @@ export default function Login() {
             </Link>
           </div>
         </CardContent>
-      </Card>
+        </Card>
+      </div>
     </div>
   );
 }

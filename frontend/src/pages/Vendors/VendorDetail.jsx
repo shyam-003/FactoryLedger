@@ -2,21 +2,25 @@ import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
-import { ArrowLeft, Banknote, Clock, ArrowDownRight, Phone, MapPin, Building, FileSpreadsheet, Edit2 } from 'lucide-react';
+import { ArrowLeft, Banknote, Clock, ArrowDownRight, Phone, MapPin, Building, FileSpreadsheet, Edit2, HandCoins, Lock } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
-import { exportVendorStatement } from '../../utils/exportExcel';
 import api from '../../lib/api';
 import DateRangeFilter from '../../components/DateRangeFilter';
+import ExportStatementDialog from '../../components/ExportStatementDialog';
+import RecordVendorPaymentDialog from '../../components/RecordVendorPaymentDialog';
 import { Modal } from '../../components/ui/Modal';
 import { Input, Label } from '../../components/ui/Input';
 
 export default function VendorDetail() {
   const { id } = useParams();
+  const isOwner = localStorage.getItem('role') === 'OWNER';
   const [vendor, setVendor] = useState(null);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState({ start: '', end: '' });
   const [isEditOpen, setIsEditOpen] = useState(false);
+  const [isExportOpen, setIsExportOpen] = useState(false);
+  const [isPayOpen, setIsPayOpen] = useState(false);
   const [editForm, setEditForm] = useState({
     name: '',
     company_name: '',
@@ -83,18 +87,10 @@ export default function VendorDetail() {
           </div>
         </div>
         <div className="flex gap-2 sm:ml-auto">
-          <Button variant="outline" onClick={() => {
-            if (!vendor) {
-              toast.error('No data available to export.');
-              return;
-            }
-            try {
-              exportVendorStatement(vendor);
-              toast.success('Vendor statement exported successfully.');
-            } catch (err) {
-              toast.error('Failed to export vendor statement.');
-            }
-          }}>
+          <Button onClick={() => setIsPayOpen(true)} disabled={vendor.total_pending <= 0}>
+            <HandCoins size={16} className="mr-1.5" /> Pay Vendor
+          </Button>
+          <Button variant="outline" onClick={() => setIsExportOpen(true)}>
             <FileSpreadsheet size={16} className="mr-1.5" /> Export Statement
           </Button>
           <Button variant="outline" onClick={() => setIsEditOpen(true)}>
@@ -201,13 +197,10 @@ export default function VendorDetail() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {vendor.purchases.flatMap(p => p.payments.map(pay => ({ ...pay, purchase_ref: p.description }))).length === 0 ? (
+                {(vendor.payment_history || []).length === 0 ? (
                   <tr><td colSpan="5" className="px-6 py-8 text-center text-muted-foreground">No payment history found</td></tr>
                 ) : (
-                  vendor.purchases
-                    .flatMap(p => p.payments.map(pay => ({ ...pay, purchase_ref: p.description })))
-                    .sort((a, b) => new Date(b.payment_date) - new Date(a.payment_date))
-                    .map(payment => (
+                  (vendor.payment_history || []).map(payment => (
                     <tr key={payment.id} className="bg-card hover:bg-muted/50 transition-colors">
                       <td className="px-6 py-4 whitespace-nowrap text-muted-foreground">
                         {format(new Date(payment.payment_date), 'dd MMM yyyy')}
@@ -232,31 +225,44 @@ export default function VendorDetail() {
       <Modal isOpen={isEditOpen} onClose={() => setIsEditOpen(false)} title="Edit Vendor Details">
         <form onSubmit={handleEditSubmit} className="space-y-4 pt-2">
           <div className="space-y-2">
-            <Label htmlFor="name">Vendor Name *</Label>
-            <Input 
-              id="name" 
-              required 
-              value={editForm.name} 
-              onChange={e => setEditForm({...editForm, name: e.target.value})} 
+            <Label htmlFor="name" className="flex items-center gap-1.5">
+              Vendor Name * {!isOwner && <Lock size={12} className="text-muted-foreground" />}
+            </Label>
+            <Input
+              id="name"
+              required
+              disabled={!isOwner}
+              className={!isOwner ? 'bg-muted/50' : ''}
+              value={editForm.name}
+              onChange={e => setEditForm({...editForm, name: e.target.value})}
             />
           </div>
           <div className="space-y-2">
             <Label htmlFor="company_name">Company Name</Label>
-            <Input 
-              id="company_name" 
-              value={editForm.company_name} 
-              onChange={e => setEditForm({...editForm, company_name: e.target.value})} 
+            <Input
+              id="company_name"
+              value={editForm.company_name}
+              onChange={e => setEditForm({...editForm, company_name: e.target.value})}
             />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="phone">Phone Number</Label>
-            <Input 
-              id="phone" 
+            <Label htmlFor="phone" className="flex items-center gap-1.5">
+              Phone Number {!isOwner && <Lock size={12} className="text-muted-foreground" />}
+            </Label>
+            <Input
+              id="phone"
               type="tel"
-              value={editForm.phone} 
-              onChange={e => setEditForm({...editForm, phone: e.target.value})} 
+              disabled={!isOwner}
+              className={!isOwner ? 'bg-muted/50' : ''}
+              value={editForm.phone}
+              onChange={e => setEditForm({...editForm, phone: e.target.value})}
             />
           </div>
+          {!isOwner && (
+            <p className="text-xs text-muted-foreground -mt-2">
+              Only the company owner can change the name or phone number.
+            </p>
+          )}
           <div className="space-y-2">
             <Label htmlFor="address">Address</Label>
             <Input 
@@ -279,6 +285,20 @@ export default function VendorDetail() {
           </div>
         </form>
       </Modal>
+      {/* Export Statement Dialog */}
+      <ExportStatementDialog
+        isOpen={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
+        exportPath={`/vendors/${id}/export`}
+      />
+      {/* Record Vendor Payment Dialog */}
+      <RecordVendorPaymentDialog
+        isOpen={isPayOpen}
+        onClose={() => setIsPayOpen(false)}
+        vendorId={id}
+        vendorName={vendor.name}
+        onSaved={fetchVendor}
+      />
     </div>
   );
 }

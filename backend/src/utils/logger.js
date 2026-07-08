@@ -33,8 +33,10 @@ const writeLog = (level, message, error = null) => {
     consoleText += `\n${colors.error}Error Details:${colors.reset} ${errorDetails}`;
   }
 
-  // Print to console
-  console.log(consoleText);
+  // Only print warnings/errors to the console; info/debug still go to the log file.
+  if (level === 'warn' || level === 'error') {
+    console.log(consoleText);
+  }
 
   // Append to log file asynchronously
   fs.appendFile(LOG_FILE, logText + '\n', (err) => {

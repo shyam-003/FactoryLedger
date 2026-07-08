@@ -158,53 +158,63 @@ cd FactoryLedger
 
 ### Backend Setup
 
-```bash
-cd backend
-
-npm install
-
-npx prisma generate
-
-npx prisma migrate dev
-
-npm run dev
-```
+1. Copy `.env.example` to `.env.development`:
+   ```bash
+   cp .env.example .env.development
+   ```
+2. Open `.env.development` and configure your local PostgreSQL database URL and other settings.
+3. Install dependencies and generate Prisma Client:
+   ```bash
+   npm install
+   ```
+4. Run database migrations targeting your local database:
+   ```bash
+   npm run prisma:migrate
+   ```
+5. Start local development server:
+   ```bash
+   npm run dev
+   ```
 
 ### Frontend Setup
 
-```bash
-cd frontend
-
-npm install
-
-npm run dev
-```
+1. Copy `.env.example` to `.env.development`:
+   ```bash
+   cp .env.example .env.development
+   ```
+2. Install dependencies:
+   ```bash
+   npm install
+   ```
+3. Start local development server:
+   ```bash
+   npm run dev
+   ```
 
 ---
 
 ## Environment Variables
 
-### Backend (.env)
+### Backend Configuration (`.env.development`)
+
+Create a `.env.development` file in the `backend/` directory (you can copy `.env.example` as a starting point):
 
 ```env
-DATABASE_URL=your_postgresql_connection_string
-
-JWT_SECRET=your_secret_key
-
+DATABASE_URL="postgresql://username:password@localhost:5432/database_name"
 PORT=5001
+JWT_SECRET="your_jwt_secret_here"
+FRONTEND_URL="http://localhost:5173"
 ```
 
-### Frontend (.env)
+### Frontend Configuration (`.env.development`)
+
+Create a `.env.development` file in the `frontend/` directory (you can copy `.env.example` as a starting point):
 
 ```env
 VITE_API_URL=http://localhost:5001/api
 ```
 
-For production:
-
-```env
-VITE_API_URL=https://your-backend-url.onrender.com/api
-```
+For production (Vercel/Render), configure these environment variables directly in their respective hosting platform dashboards instead of committing `.env` files.
 
 ---
 

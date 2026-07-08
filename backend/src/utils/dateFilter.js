@@ -41,12 +41,22 @@ const buildDateRange = (filterType, start, end) => {
     endDate.setHours(23, 59, 59, 999);
   } else if (filterType === 'custom') {
     if (start) {
-      startDate = new Date(start);
-      startDate.setHours(0, 0, 0, 0);
+      if (typeof start === 'string' && start.includes('-')) {
+        const [year, month, day] = start.split('-').map(Number);
+        startDate = new Date(year, month - 1, day, 0, 0, 0, 0);
+      } else {
+        startDate = new Date(start);
+        startDate.setHours(0, 0, 0, 0);
+      }
     }
     if (end) {
-      endDate = new Date(end);
-      endDate.setHours(23, 59, 59, 999);
+      if (typeof end === 'string' && end.includes('-')) {
+        const [year, month, day] = end.split('-').map(Number);
+        endDate = new Date(year, month - 1, day, 23, 59, 59, 999);
+      } else {
+        endDate = new Date(end);
+        endDate.setHours(23, 59, 59, 999);
+      }
     }
   }
 

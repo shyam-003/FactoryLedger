@@ -18,6 +18,7 @@ import Expenses from './pages/Expenses/Expenses';
 import Ledger from './pages/Ledger/Ledger';
 import Login from './pages/Auth/Login';
 import Register from './pages/Auth/Register';
+import CompanyProfile from './pages/CompanyProfile';
 import { BookOpen } from 'lucide-react';
 
 function PrivateRoute({ children, requiredRole }) {
@@ -71,7 +72,14 @@ function Sidebar({ onItemClick }) {
   return (
     <div className="w-64 bg-card border-r border-border h-screen flex flex-col justify-between">
       <div className="flex flex-col flex-1 overflow-y-auto">
-        <div className="p-6 border-b border-border">
+        <Link
+          to="/company"
+          onClick={onItemClick}
+          title="Company Profile"
+          className={`block p-6 border-b border-border transition-colors hover:bg-muted/60 ${
+            location.pathname === '/company' ? 'bg-muted/60' : ''
+          }`}
+        >
           <div className="flex items-center gap-2 mb-2">
             <div className="w-6 h-6 rounded bg-accent flex items-center justify-center text-white font-extrabold text-[10px] shadow-sm">
               FL
@@ -82,7 +90,7 @@ function Sidebar({ onItemClick }) {
           {role === 'OWNER' && companyCode && (
             <p className="text-[10px] text-muted-foreground/80 mt-1 font-mono truncate">Invite Code: {companyCode}</p>
           )}
-        </div>
+        </Link>
         
         <nav className="flex-1 px-4 space-y-1.5 mt-6">
           {navItems.map((item) => {
@@ -203,6 +211,7 @@ function MainLayout() {
             
             <Route path="/expenses" element={<Expenses />} />
             <Route path="/ledger" element={<Ledger />} />
+            <Route path="/company" element={<CompanyProfile />} />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </div>
