@@ -3,7 +3,6 @@ import {
   AlertCircle,
   ArrowUpRight,
   Banknote,
-  BookOpen,
   ChevronRight,
   Clock,
   TrendingDown,
@@ -93,8 +92,8 @@ export default function Dashboard() {
       
       <DateRangeFilter onFilterChange={setFilter} />
 
-      {/* Cards section */}
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3 mb-6 animate-fade-in">
+      {/* Metric Cards section */}
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2 mb-6 animate-fade-in">
         <Card className="hover:shadow-md transition-shadow">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Sales Summary</CardTitle>
@@ -144,23 +143,27 @@ export default function Dashboard() {
           </CardHeader>
           <CardContent>
             <div className="flex flex-col gap-2 mt-2 text-sm border-b pb-3 mb-3">
-              <div className="flex justify-between text-muted-foreground">
-                <span>Vendor Payments</span>
-                <span>₹{(data.total_vendor_paid || 0).toLocaleString('en-IN')}</span>
-              </div>
               {userRole === 'OWNER' && (
                 <div className="flex justify-between text-muted-foreground">
-                  <span>Salaries Paid</span>
+                  <span>Salary Paid</span>
                   <span>₹{(data.total_salaries_paid || 0).toLocaleString('en-IN')}</span>
                 </div>
               )}
               <div className="flex justify-between text-muted-foreground">
-                <span>Operational Expenses</span>
+                <span>Expense</span>
                 <span>₹{(data.total_operational_expenses || 0).toLocaleString('en-IN')}</span>
               </div>
-              <div className="flex justify-between items-center mt-2 pt-2 border-t font-semibold">
-                <span>Total Expenses</span>
-                <span className="text-red-600">₹{(data.total_expenses || 0).toLocaleString('en-IN')}</span>
+              <div className="flex justify-between font-semibold text-foreground pt-1 border-t">
+                <span>Total Expense (Salary + Expense)</span>
+                <span className="text-red-600">₹{((data.total_salaries_paid || 0) + (data.total_operational_expenses || 0)).toLocaleString('en-IN')}</span>
+              </div>
+              <div className="flex justify-between text-muted-foreground pt-1">
+                <span>Total Vendor Payment</span>
+                <span>₹{(data.total_vendor_paid || 0).toLocaleString('en-IN')}</span>
+              </div>
+              <div className="flex justify-between text-muted-foreground">
+                <span>Total Sales</span>
+                <span>₹{(data.total_sales || 0).toLocaleString('en-IN')}</span>
               </div>
             </div>
             <div className="flex justify-between items-center">
@@ -198,410 +201,288 @@ export default function Dashboard() {
         </Card>
       </div>
 
-      {/* 2-Column Grid Layout for Charts on Left, Alerts on Right */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6 animate-fade-in">
-        
-        {/* Left Column: Financial Charts (70% width on Desktop) */}
-        <div className="lg:col-span-2 space-y-6">
-          
-          {/* SECTION 1: Cash Flow Trend */}
-          <Card className="hover:shadow-md transition-shadow">
+      {/* Pending Collections & Vendor Dues (Adjacent Side-by-Side) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6 animate-fade-in">
+        {/* Pending Collections */}
+        <Card className="hover:shadow-md transition-shadow flex flex-col justify-between min-h-[340px]">
+          <div>
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <div>
-                <CardTitle className="text-lg font-bold">Cash Flow Trend</CardTitle>
-                <p className="text-xs text-muted-foreground mt-0.5">Tracking client payments vs. outgoing business costs</p>
+                <CardTitle className="text-lg font-bold">Pending Collections</CardTitle>
+                <p className="text-xs text-muted-foreground mt-0.5">Outstanding customer payments</p>
               </div>
-              <Banknote className="h-5 w-5 text-muted-foreground" />
+              <AlertCircle className="h-5 w-5 text-orange-500" />
             </CardHeader>
-            <CardContent>
-              {/* Insights Panel */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6 p-4 bg-muted/40 rounded-xl border border-border">
-                <div className="flex flex-col">
-                  <span className="text-xs font-medium text-muted-foreground">Money In (Client Payments)</span>
-                  <span className="text-lg font-bold text-emerald-600 mt-0.5">
-                    ₹{(data.total_received || 0).toLocaleString('en-IN')}
-                  </span>
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-xs font-medium text-muted-foreground">Money Out (Expenses & Salaries)</span>
-                  <span className="text-lg font-bold text-red-600 mt-0.5">
-                    ₹{((data.total_vendor_paid || 0) + (data.total_operational_expenses || 0) + (data.total_salaries_paid || 0)).toLocaleString('en-IN')}
-                  </span>
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-xs font-medium text-muted-foreground">Net Cash Flow</span>
-                  <span className={`text-lg font-bold mt-0.5 ${(data.net_profit || 0) >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
-                    ₹{(data.net_profit || 0).toLocaleString('en-IN')}
-                  </span>
-                </div>
+            <CardContent className="pb-2">
+              <div className="mb-4 pb-4 border-b border-border">
+                <span className="text-xs font-semibold text-muted-foreground block uppercase tracking-wider">Total Outstanding</span>
+                <span className="text-2xl font-black text-orange-600 block mt-1">
+                  ₹{(data.total_pending_collections || 0).toLocaleString('en-IN')}
+                </span>
               </div>
 
-              {/* Dual Line Chart */}
-              <div className="h-[300px] w-full min-w-0">
-                {data.cash_flow_trend && data.cash_flow_trend.length > 0 ? (
-                  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                    <LineChart data={data.cash_flow_trend}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
-                      <XAxis 
-                        dataKey="name" 
-                        tickLine={false} 
-                        axisLine={false} 
-                        tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }} 
-                        tickFormatter={(value) => {
-                          if (!value) return '';
-                          const parts = value.split('-');
-                          if (parts.length === 3) {
-                            const [year, month, day] = parts;
-                            return `${day} ${new Date(year, month - 1).toLocaleString('default', { month: 'short' })}`;
-                          } else if (parts.length === 2) {
-                            const [year, month] = parts;
-                            return `${new Date(year, month - 1).toLocaleString('default', { month: 'short' })} ${year.slice(2)}`;
-                          }
-                          return value;
-                        }}
-                      />
-                      <YAxis 
-                        tickLine={false} 
-                        axisLine={false} 
-                        tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }}
-                        tickFormatter={(value) => `₹${value.toLocaleString('en-IN')}`}
-                      />
-                      <Tooltip 
-                        content={<CustomTooltip />}
-                      />
-                      <Legend 
-                        verticalAlign="top" 
-                        height={36} 
-                        iconType="circle"
-                        iconSize={8}
-                        wrapperStyle={{ fontSize: '12px' }}
-                      />
-                      <Line 
-                        type="monotone" 
-                        dataKey="money_in" 
-                        name="Money In" 
-                        stroke="#10b981" 
-                        strokeWidth={2.5} 
-                        dot={{ r: 3 }} 
-                        activeDot={{ r: 6 }} 
-                      />
-                      <Line 
-                        type="monotone" 
-                        dataKey="money_out" 
-                        name="Money Out" 
-                        stroke="#ef4444" 
-                        strokeWidth={2.5} 
-                        dot={{ r: 3 }} 
-                        activeDot={{ r: 6 }} 
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
+              {/* Client List */}
+              <div className="space-y-1 max-h-[160px] overflow-y-auto pr-1">
+                {data.pending_collections && data.pending_collections.length > 0 ? (
+                  data.pending_collections.slice(0, 5).map((client, idx) => (
+                    <div key={idx} className="flex items-center justify-between gap-2 py-2 px-2 -mx-2 rounded-lg hover:bg-muted/60 transition-colors border-b border-border last:border-0">
+                      <span className="text-sm font-medium text-foreground truncate max-w-[200px]">{client.name}</span>
+                      <span className="text-sm font-semibold text-orange-600 shrink-0">₹{client.amount.toLocaleString('en-IN')}</span>
+                    </div>
+                  ))
                 ) : (
-                  <div className="h-full flex items-center justify-center text-muted-foreground text-sm font-medium">
-                    No cash flow data in this period
-                  </div>
+                  <div className="text-center text-xs text-muted-foreground py-6">All client payments collected!</div>
                 )}
               </div>
             </CardContent>
-          </Card>
+          </div>
+          
+          <div className="p-6 pt-2 border-t border-border mt-auto flex">
+            <Link to="/clients" className="w-full">
+              <Button variant="outline" className="w-full text-xs font-semibold gap-1.5 h-8">
+                View All Clients <ChevronRight size={14} />
+              </Button>
+            </Link>
+          </div>
+        </Card>
 
-          {/* SECTION 2: Monthly Profit Trend */}
-          <Card className="hover:shadow-md transition-shadow">
+        {/* Vendor Dues */}
+        <Card className="hover:shadow-md transition-shadow flex flex-col justify-between min-h-[340px]">
+          <div>
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <CardTitle className="text-lg font-bold">Monthly Profit Trend</CardTitle>
-                  {/* Trend Indicator Badge */}
-                  {data.trend_direction && (
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                      data.trend_direction === 'increasing' 
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
-                        : data.trend_direction === 'decreasing'
-                        ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                        : 'bg-slate-50 text-slate-700 border border-slate-200'
-                    }`}>
-                      {data.trend_direction === 'increasing' && <TrendingUp size={12} />}
-                      {data.trend_direction === 'decreasing' && <TrendingDown size={12} />}
-                      {data.trend_direction.charAt(0).toUpperCase() + data.trend_direction.slice(1)}
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-muted-foreground mt-0.5">Net profitability over time (rolling 6 months or filtered range)</p>
+                <CardTitle className="text-lg font-bold">Vendor Dues</CardTitle>
+                <p className="text-xs text-muted-foreground mt-0.5">Unpaid purchases to suppliers</p>
               </div>
-              <ArrowUpRight className="h-5 w-5 text-muted-foreground" />
+              <Clock className="h-5 w-5 text-red-500" />
             </CardHeader>
-            <CardContent>
-              {/* Area Chart with gradient */}
-              <div className="h-[280px] w-full min-w-0">
-                {data.profit_trend && data.profit_trend.length > 0 ? (
-                  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                    <AreaChart data={data.profit_trend}>
-                      <defs>
-                        <linearGradient id="profitGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#6366f1" stopOpacity={0.2}/>
-                          <stop offset="95%" stopColor="#6366f1" stopOpacity={0}/>
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
-                      <XAxis 
-                        dataKey="name" 
-                        tickLine={false} 
-                        axisLine={false} 
-                        tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }} 
-                        tickFormatter={(val) => {
-                          if (!val) return '';
-                          const parts = val.split('-');
-                          if (parts.length === 2) {
-                            return new Date(parts[0], parts[1] - 1).toLocaleString('default', { month: 'short' });
-                          }
-                          return val;
-                        }}
-                      />
-                      <YAxis 
-                        tickLine={false} 
-                        axisLine={false} 
-                        tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }}
-                        tickFormatter={(value) => `₹${value.toLocaleString('en-IN')}`}
-                      />
-                      <Tooltip 
-                        contentStyle={{ backgroundColor: 'hsl(var(--card))', borderRadius: '8px', border: '1px solid hsl(var(--border))' }}
-                        labelFormatter={(val) => {
-                          if (!val) return '';
-                          const parts = val.split('-');
-                          if (parts.length === 2) {
-                            return `${new Date(parts[0], parts[1] - 1).toLocaleString('default', { month: 'long' })} ${parts[0]}`;
-                          }
-                          return val;
-                        }}
-                        formatter={(value) => [`₹${value.toLocaleString('en-IN')}`, 'Net Profit']}
-                      />
-                      <Area 
-                        type="monotone" 
-                        dataKey="profit" 
-                        stroke="#6366f1" 
-                        strokeWidth={2}
-                        fillOpacity={1} 
-                        fill="url(#profitGrad)" 
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
+            <CardContent className="pb-2">
+              <div className="mb-4 pb-4 border-b border-border">
+                <span className="text-xs font-semibold text-muted-foreground block uppercase tracking-wider">Total Payables</span>
+                <span className="text-2xl font-black text-red-600 block mt-1">
+                  ₹{(data.total_vendor_dues || 0).toLocaleString('en-IN')}
+                </span>
+              </div>
+
+              {/* Vendor List */}
+              <div className="space-y-1 max-h-[160px] overflow-y-auto pr-1">
+                {data.vendor_dues && data.vendor_dues.length > 0 ? (
+                  data.vendor_dues.slice(0, 5).map((vendor, idx) => (
+                    <div key={idx} className="flex items-center justify-between gap-2 py-2 px-2 -mx-2 rounded-lg hover:bg-muted/60 transition-colors border-b border-border last:border-0">
+                      <span className="text-sm font-medium text-foreground truncate max-w-[200px]">{vendor.name}</span>
+                      <span className="text-sm font-semibold text-red-600 shrink-0">₹{vendor.amount.toLocaleString('en-IN')}</span>
+                    </div>
+                  ))
                 ) : (
-                  <div className="h-full flex items-center justify-center text-muted-foreground text-sm font-medium">
-                    No profit history available
-                  </div>
+                  <div className="text-center text-xs text-muted-foreground py-6">All supplier bills cleared!</div>
                 )}
               </div>
             </CardContent>
-          </Card>
-        </div>
-
-        {/* Right Column: Business Alerts (30% width on Desktop) */}
-        <div className="lg:col-span-1 space-y-6">
+          </div>
           
-          {/* Card 1: Pending Collections */}
-          <Card className="hover:shadow-md transition-shadow flex flex-col h-[360px] justify-between">
-            <div>
-              <CardHeader className="flex flex-row items-center justify-between pb-2">
-                <div>
-                  <CardTitle className="text-lg font-bold">Pending Collections</CardTitle>
-                  <p className="text-xs text-muted-foreground mt-0.5">Outstanding customer payments</p>
-                </div>
-                <AlertCircle className="h-5 w-5 text-orange-500" />
-              </CardHeader>
-              <CardContent className="pb-2">
-                <div className="mb-4 pb-4 border-b border-border">
-                  <span className="text-xs font-semibold text-muted-foreground block uppercase tracking-wider">Total Outstanding</span>
-                  <span className="text-2xl font-black text-orange-600 block mt-1">
-                    ₹{(data.total_pending_collections || 0).toLocaleString('en-IN')}
-                  </span>
-                </div>
-
-                {/* Client List */}
-                <div className="space-y-1 max-h-[140px] overflow-y-auto pr-1">
-                  {data.pending_collections && data.pending_collections.length > 0 ? (
-                    data.pending_collections.slice(0, 4).map((client, idx) => (
-                      <div key={idx} className="flex items-center justify-between gap-2 py-2 px-2 -mx-2 rounded-lg hover:bg-muted/60 transition-colors border-b border-border last:border-0">
-                        <span className="text-sm font-medium text-foreground truncate max-w-[140px]">{client.name}</span>
-                        <span className="text-sm font-semibold text-orange-600 shrink-0">₹{client.amount.toLocaleString('en-IN')}</span>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="text-center text-xs text-muted-foreground py-6">All client payments collected!</div>
-                  )}
-                </div>
-              </CardContent>
-            </div>
-            
-            <div className="p-6 pt-2 border-t border-border mt-auto flex">
-              <Link to="/clients" className="w-full">
-                <Button variant="outline" className="w-full text-xs font-semibold gap-1.5 h-8">
-                  View All Clients <ChevronRight size={14} />
-                </Button>
-              </Link>
-            </div>
-          </Card>
-
-          {/* Card 2: Vendor Dues */}
-          <Card className="hover:shadow-md transition-shadow flex flex-col h-[360px] justify-between">
-            <div>
-              <CardHeader className="flex flex-row items-center justify-between pb-2">
-                <div>
-                  <CardTitle className="text-lg font-bold">Vendor Dues</CardTitle>
-                  <p className="text-xs text-muted-foreground mt-0.5">Unpaid purchases to suppliers</p>
-                </div>
-                <Clock className="h-5 w-5 text-red-500" />
-              </CardHeader>
-              <CardContent className="pb-2">
-                <div className="mb-4 pb-4 border-b border-border">
-                  <span className="text-xs font-semibold text-muted-foreground block uppercase tracking-wider">Total Payables</span>
-                  <span className="text-2xl font-black text-red-600 block mt-1">
-                    ₹{(data.total_vendor_dues || 0).toLocaleString('en-IN')}
-                  </span>
-                </div>
-
-                {/* Vendor List */}
-                <div className="space-y-1 max-h-[140px] overflow-y-auto pr-1">
-                  {data.vendor_dues && data.vendor_dues.length > 0 ? (
-                    data.vendor_dues.slice(0, 4).map((vendor, idx) => (
-                      <div key={idx} className="flex items-center justify-between gap-2 py-2 px-2 -mx-2 rounded-lg hover:bg-muted/60 transition-colors border-b border-border last:border-0">
-                        <span className="text-sm font-medium text-foreground truncate max-w-[140px]">{vendor.name}</span>
-                        <span className="text-sm font-semibold text-red-600 shrink-0">₹{vendor.amount.toLocaleString('en-IN')}</span>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="text-center text-xs text-muted-foreground py-6">All supplier bills cleared!</div>
-                  )}
-                </div>
-              </CardContent>
-            </div>
-            
-            <div className="p-6 pt-2 border-t border-border mt-auto flex">
-              <Link to="/vendors" className="w-full">
-                <Button variant="outline" className="w-full text-xs font-semibold gap-1.5 h-8">
-                  View All Vendors <ChevronRight size={14} />
-                </Button>
-              </Link>
-            </div>
-          </Card>
-        </div>
+          <div className="p-6 pt-2 border-t border-border mt-auto flex">
+            <Link to="/vendors" className="w-full">
+              <Button variant="outline" className="w-full text-xs font-semibold gap-1.5 h-8">
+                View All Vendors <ChevronRight size={14} />
+              </Button>
+            </Link>
+          </div>
+        </Card>
       </div>
 
-      {/* SECTION 4: Recent Ledger Activity (Full Width) */}
-      <Card className="hover:shadow-md transition-shadow mb-6">
-        <CardHeader className="flex flex-row items-center justify-between pb-3">
-          <div>
-            <CardTitle className="text-lg font-bold">Recent Ledger Activity</CardTitle>
-            <p className="text-xs text-muted-foreground mt-0.5">Quick ledger transaction log in this range</p>
-          </div>
-          <BookOpen className="h-5 w-5 text-muted-foreground" />
-        </CardHeader>
-        <CardContent>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm border-collapse text-left">
-              <thead>
-                <tr className="border-b border-border text-muted-foreground font-semibold">
-                  <th className="pb-3 pr-4">Date</th>
-                  <th className="pb-3 px-4">Transaction Type</th>
-                  <th className="pb-3 px-4">Description</th>
-                  <th className="pb-3 px-4 text-right">Amount</th>
-                  <th className="pb-3 pl-4 text-center">Direction</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {data.recent_ledger && data.recent_ledger.length > 0 ? (
-                  data.recent_ledger.map((entry) => {
-                    const isIncome = entry.transaction_type === 'INCOME';
-                    return (
-                      <tr key={entry.id} className="hover:bg-muted/40 transition-colors">
-                        <td className="py-3.5 pr-4 text-muted-foreground font-medium">
-                          {format(new Date(entry.transaction_date), 'dd MMM yyyy')}
-                        </td>
-                        <td className="py-3.5 px-4 font-semibold text-foreground">
-                          {entry.reference_type === 'Sale' ? 'Client Payment' 
-                           : entry.reference_type === 'Purchase' ? 'Vendor Payment' 
-                           : entry.reference_type === 'Salary' ? 'Salary Payment'
-                           : entry.reference_type === 'Expense' ? `${entry.category || 'Business'} Expense`
-                           : entry.reference_type}
-                        </td>
-                        <td className="py-3.5 px-4 text-muted-foreground truncate max-w-[200px]" title={entry.description}>
-                          {entry.description}
-                        </td>
-                        <td className={`py-3.5 px-4 text-right font-bold ${isIncome ? 'text-emerald-600' : 'text-red-600'}`}>
-                          ₹{entry.amount.toLocaleString('en-IN')}
-                        </td>
-                        <td className="py-3.5 pl-4 text-center">
-                          <span className={`inline-flex px-2 py-0.5 rounded text-xs font-black ${
-                            isIncome 
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
-                              : 'bg-rose-50 text-rose-700 border border-rose-200'
-                          }`}>
-                            {isIncome ? 'IN' : 'OUT'}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })
-                ) : (
-                  <tr>
-                    <td colSpan={5} className="text-center text-muted-foreground py-8">
-                      No ledger records found in this range
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          <div className="mt-4 pt-4 border-t border-border flex justify-end">
-            <Link to="/ledger">
-              <Button variant="outline" className="text-xs font-semibold gap-1.5 h-8">
-                View Full Ledger <ChevronRight size={14} />
-              </Button>
-            </Link>
-          </div>
-        </CardContent>
-      </Card>
+      {/* Financial Plots & Trend Charts (Stacked One Below the Other) */}
+      <div className="grid grid-cols-1 gap-6 mb-6 animate-fade-in">
+        
+        {/* Plot 1: Cash Flow Trend */}
+        <Card className="hover:shadow-md transition-shadow">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <div>
+              <CardTitle className="text-lg font-bold">Cash Flow Trend</CardTitle>
+              <p className="text-xs text-muted-foreground mt-0.5">Tracking client payments vs. outgoing business costs</p>
+            </div>
+            <Banknote className="h-5 w-5 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            {/* Insights Panel */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6 p-3.5 bg-muted/40 rounded-xl border border-border">
+              <div className="flex flex-col">
+                <span className="text-[11px] font-medium text-muted-foreground">Money In</span>
+                <span className="text-base font-bold text-emerald-600 mt-0.5">
+                  ₹{(data.total_received || 0).toLocaleString('en-IN')}
+                </span>
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[11px] font-medium text-muted-foreground">Money Out</span>
+                <span className="text-base font-bold text-red-600 mt-0.5">
+                  ₹{((data.total_vendor_paid || 0) + (data.total_operational_expenses || 0) + (data.total_salaries_paid || 0)).toLocaleString('en-IN')}
+                </span>
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[11px] font-medium text-muted-foreground">Net Cash Flow</span>
+                <span className={`text-base font-bold mt-0.5 ${(data.net_profit || 0) >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                  ₹{(data.net_profit || 0).toLocaleString('en-IN')}
+                </span>
+              </div>
+            </div>
 
-      {/* SECTION 5: Recent Sales (Full Width) */}
-      <Card className="hover:shadow-md transition-shadow">
-        <CardHeader className="flex flex-row items-center justify-between pb-3">
-          <div>
-            <CardTitle className="text-lg font-bold">Recent Sales</CardTitle>
-            <p className="text-xs text-muted-foreground mt-0.5">Overview of latest sales orders logged</p>
-          </div>
-          <Banknote className="h-5 w-5 text-muted-foreground" />
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-4">
-            {data.recent_sales && data.recent_sales.length > 0 ? (
-              data.recent_sales.map(sale => (
-                <div key={sale.id} className="flex items-center justify-between border-b border-border pb-4 last:border-0 last:pb-0">
-                  <div>
-                    <p className="text-sm font-semibold text-foreground">{sale.client?.name || 'Unknown Client'}</p>
-                    <p className="text-xs text-muted-foreground mt-1 truncate max-w-[280px]" title={sale.work_description}>
-                      {sale.work_description}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-sm font-bold text-foreground">₹{sale.total_amount.toLocaleString('en-IN')}</p>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      {format(new Date(sale.date), 'MMM d, yyyy')}
-                    </p>
-                  </div>
+            {/* Dual Line Chart */}
+            <div className="h-[300px] w-full min-w-0">
+              {data.cash_flow_trend && data.cash_flow_trend.length > 0 ? (
+                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                  <LineChart data={data.cash_flow_trend}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
+                    <XAxis 
+                      dataKey="name" 
+                      tickLine={false} 
+                      axisLine={false} 
+                      tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }} 
+                      tickFormatter={(value) => {
+                        if (!value) return '';
+                        const parts = value.split('-');
+                        if (parts.length === 3) {
+                          const [year, month, day] = parts;
+                          return `${day} ${new Date(year, month - 1).toLocaleString('default', { month: 'short' })}`;
+                        } else if (parts.length === 2) {
+                          const [year, month] = parts;
+                          return `${new Date(year, month - 1).toLocaleString('default', { month: 'short' })} ${year.slice(2)}`;
+                        }
+                        return value;
+                      }}
+                    />
+                    <YAxis 
+                      tickLine={false} 
+                      axisLine={false} 
+                      tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }}
+                      tickFormatter={(value) => `₹${value.toLocaleString('en-IN')}`}
+                    />
+                    <Tooltip 
+                      content={<CustomTooltip />}
+                    />
+                    <Legend 
+                      verticalAlign="top" 
+                      height={36} 
+                      iconType="circle"
+                      iconSize={8}
+                      wrapperStyle={{ fontSize: '12px' }}
+                    />
+                    <Line 
+                      type="monotone" 
+                      dataKey="money_in" 
+                      name="Money In" 
+                      stroke="#10b981" 
+                      strokeWidth={2.5} 
+                      dot={{ r: 3 }} 
+                      activeDot={{ r: 6 }} 
+                    />
+                    <Line 
+                      type="monotone" 
+                      dataKey="money_out" 
+                      name="Money Out" 
+                      stroke="#ef4444" 
+                      strokeWidth={2.5} 
+                      dot={{ r: 3 }} 
+                      activeDot={{ r: 6 }} 
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="h-full flex items-center justify-center text-muted-foreground text-sm font-medium">
+                  No cash flow data in this period
                 </div>
-              ))
-            ) : (
-              <div className="text-center text-muted-foreground py-6">No recent sales records</div>
-            )}
-          </div>
-          <div className="mt-5 pt-4 border-t border-border flex justify-end">
-            <Link to="/sales">
-              <Button variant="outline" className="text-xs font-semibold gap-1.5 h-8">
-                View All Sales <ChevronRight size={14} />
-              </Button>
-            </Link>
-          </div>
-        </CardContent>
-      </Card>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Plot 2: Monthly Profit Trend */}
+        <Card className="hover:shadow-md transition-shadow">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <CardTitle className="text-lg font-bold">Monthly Profit Trend</CardTitle>
+                {/* Trend Indicator Badge */}
+                {data.trend_direction && (
+                  <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                    data.trend_direction === 'increasing' 
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
+                      : data.trend_direction === 'decreasing'
+                      ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                      : 'bg-slate-50 text-slate-700 border border-slate-200'
+                  }`}>
+                    {data.trend_direction === 'increasing' && <TrendingUp size={12} />}
+                    {data.trend_direction === 'decreasing' && <TrendingDown size={12} />}
+                    {data.trend_direction.charAt(0).toUpperCase() + data.trend_direction.slice(1)}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground mt-0.5">Net profitability over time (rolling 6 months or filtered range)</p>
+            </div>
+            <ArrowUpRight className="h-5 w-5 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            {/* Area Chart with gradient */}
+            <div className="h-[355px] w-full min-w-0">
+              {data.profit_trend && data.profit_trend.length > 0 ? (
+                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                  <AreaChart data={data.profit_trend}>
+                    <defs>
+                      <linearGradient id="profitGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#6366f1" stopOpacity={0.2}/>
+                        <stop offset="95%" stopColor="#6366f1" stopOpacity={0}/>
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
+                    <XAxis 
+                      dataKey="name" 
+                      tickLine={false} 
+                      axisLine={false} 
+                      tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }} 
+                      tickFormatter={(val) => {
+                        if (!val) return '';
+                        const parts = val.split('-');
+                        if (parts.length === 2) {
+                          return new Date(parts[0], parts[1] - 1).toLocaleString('default', { month: 'short' });
+                        }
+                        return val;
+                      }}
+                    />
+                    <YAxis 
+                      tickLine={false} 
+                      axisLine={false} 
+                      tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }}
+                      tickFormatter={(value) => `₹${value.toLocaleString('en-IN')}`}
+                    />
+                    <Tooltip 
+                      contentStyle={{ backgroundColor: 'hsl(var(--card))', borderRadius: '8px', border: '1px solid hsl(var(--border))' }}
+                      labelFormatter={(val) => {
+                        if (!val) return '';
+                        const parts = val.split('-');
+                        if (parts.length === 2) {
+                          return `${new Date(parts[0], parts[1] - 1).toLocaleString('default', { month: 'long' })} ${parts[0]}`;
+                        }
+                        return val;
+                      }}
+                      formatter={(value) => [`₹${value.toLocaleString('en-IN')}`, 'Net Profit']}
+                    />
+                    <Area 
+                      type="monotone" 
+                      dataKey="profit" 
+                      stroke="#6366f1" 
+                      strokeWidth={2}
+                      fillOpacity={1} 
+                      fill="url(#profitGrad)" 
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="h-full flex items-center justify-center text-muted-foreground text-sm font-medium">
+                  No profit history available
+                </div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 }

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
-import { ArrowLeft, Banknote, Clock, ArrowDownRight, Phone, MapPin, Building, FileSpreadsheet, Edit2, HandCoins, Lock } from 'lucide-react';
+import { ArrowLeft, Banknote, Clock, ArrowDownRight, Phone, MapPin, Building, FileSpreadsheet, Edit2, HandCoins, Lock, Pencil, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
 import api from '../../lib/api';
@@ -21,6 +21,13 @@ export default function ClientDetail() {
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isReceiveOpen, setIsReceiveOpen] = useState(false);
+  const [isEditPaymentOpen, setIsEditPaymentOpen] = useState(false);
+  const [editingPayment, setEditingPayment] = useState(null);
+  const [editPaymentForm, setEditPaymentForm] = useState({
+    payment_method: 'CASH',
+    payment_date: '',
+    notes: ''
+  });
   const [editForm, setEditForm] = useState({
     name: '',
     company_name: '',
@@ -51,6 +58,42 @@ export default function ClientDetail() {
   useEffect(() => {
     fetchClient();
   }, [id, filter]);
+
+  const openEditPayment = (payment) => {
+    setEditingPayment(payment);
+    setEditPaymentForm({
+      payment_method: payment.payment_method || 'CASH',
+      payment_date: payment.payment_date ? new Date(payment.payment_date).toISOString().split('T')[0] : '',
+      notes: payment.notes || ''
+    });
+    setIsEditPaymentOpen(true);
+  };
+
+  const handleEditPayment = async (e) => {
+    e.preventDefault();
+    if (!editingPayment) return;
+    try {
+      await api.put(`/payments/${editingPayment.id}`, editPaymentForm);
+      toast.success('Payment updated successfully');
+      setIsEditPaymentOpen(false);
+      fetchClient();
+    } catch (error) {
+      console.error('Failed to edit payment', error);
+      toast.error(error.response?.data?.error || 'Failed to update payment');
+    }
+  };
+
+  const handleDeletePayment = async (id) => {
+    if (!window.confirm('Are you sure you want to delete this payment? Allocated invoice balances will be reverted.')) return;
+    try {
+      await api.delete(`/payments/${id}`);
+      toast.success('Payment deleted successfully');
+      fetchClient();
+    } catch (error) {
+      console.error('Failed to delete payment', error);
+      toast.error(error.response?.data?.error || 'Failed to delete payment');
+    }
+  };
 
   const handleEditSubmit = async (e) => {
     e.preventDefault();
@@ -192,11 +235,12 @@ export default function ClientDetail() {
                   <th className="px-6 py-3 font-medium">Payment Method</th>
                   <th className="px-6 py-3 font-medium">Notes</th>
                   <th className="px-6 py-3 font-medium text-right">Amount</th>
+                  <th className="px-6 py-3 font-medium text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {(client.payment_history || []).length === 0 ? (
-                  <tr><td colSpan="5" className="px-6 py-8 text-center text-muted-foreground">No payment history found</td></tr>
+                  <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">No payment history found</td></tr>
                 ) : (
                   (client.payment_history || []).map(payment => (
                     <tr key={payment.id} className="bg-card hover:bg-muted/50 transition-colors">
@@ -211,6 +255,16 @@ export default function ClientDetail() {
                       </td>
                       <td className="px-6 py-4 text-muted-foreground">{payment.notes || '-'}</td>
                       <td className="px-6 py-4 text-right font-medium text-emerald-600">₹{payment.amount.toLocaleString('en-IN')}</td>
+                      <td className="px-6 py-4 text-right">
+                        <div className="flex justify-end gap-1">
+                          <Button variant="ghost" size="icon" onClick={() => openEditPayment(payment)} title="Edit Payment">
+                            <Pencil size={16} />
+                          </Button>
+                          <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-700 hover:bg-red-50" onClick={() => handleDeletePayment(payment.id)} title="Delete Payment">
+                            <Trash2 size={16} />
+                          </Button>
+                        </div>
+                      </td>
                     </tr>
                   ))
                 )}

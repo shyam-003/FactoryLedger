@@ -5,6 +5,7 @@ const { auth } = require('../middleware/auth');
 const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
 const { generateLedgerStatement } = require('../services/statementService');
 const { buildExportFilename } = require('../utils/exportFilename');
+const { buildPeriodLabel } = require('../utils/exportDates');
 const logger = require('../utils/logger');
 
 const router = express.Router();
@@ -105,11 +106,7 @@ router.get('/export', async (req, res) => {
       where: { id: req.user.company_id }
     });
 
-    let periodLabel = 'All Time';
-    if (period !== 'all') {
-      const fmt = (d) => format(d, 'dd MMM yyyy');
-      periodLabel = `${startDate ? fmt(startDate) : 'Beginning'} to ${endDate ? fmt(endDate) : 'Today'}`;
-    }
+    const periodLabel = buildPeriodLabel(period, startDate, endDate, tz);
 
     const workbook = generateLedgerStatement({
       company,

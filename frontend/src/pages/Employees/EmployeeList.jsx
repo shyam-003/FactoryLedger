@@ -1,17 +1,43 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
+import { Card, CardHeader, CardContent } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { Plus, Search, ChevronRight, Trash2 } from 'lucide-react';
-import toast from 'react-hot-toast';
 import api from '../../lib/api';
+import { Link } from 'react-router-dom';
+import toast from 'react-hot-toast';
+
+export const renderStatusBadge = (status) => {
+  const s = (status || 'ACTIVE').toUpperCase();
+  if (s === 'ACTIVE') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800">
+        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Active
+      </span>
+    );
+  }
+  if (s === 'ON_LEAVE') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800">
+        <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span> On Leave
+      </span>
+    );
+  }
+  if (s === 'TERMINATED') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-800 border border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-800">
+        <span className="w-1.5 h-1.5 rounded-full bg-red-500"></span> Terminated
+      </span>
+    );
+  }
+  return <span className="text-xs text-muted-foreground">{status}</span>;
+};
 
 export default function EmployeeList() {
   const [employees, setEmployees] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
@@ -57,8 +83,6 @@ export default function EmployeeList() {
     }
   };
 
-
-
   const confirmDeleteEmployee = (emp) => {
     setEmployeeToDelete(emp);
     setIsDeleteOpen(true);
@@ -102,6 +126,7 @@ export default function EmployeeList() {
                 <tr>
                   <th className="px-6 py-3 font-medium">Name</th>
                   <th className="px-6 py-3 font-medium">Role</th>
+                  <th className="px-6 py-3 font-medium">Status</th>
                   <th className="px-6 py-3 font-medium">Salary Type</th>
                   <th className="px-6 py-3 font-medium text-right">Base Salary</th>
                   <th className="px-6 py-3 font-medium text-right">Pending</th>
@@ -110,20 +135,20 @@ export default function EmployeeList() {
               </thead>
               <tbody className="divide-y divide-border">
                 {loading ? (
-                  <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">Loading…</td></tr>
+                  <tr><td colSpan="7" className="px-6 py-8 text-center text-muted-foreground">Loading…</td></tr>
                 ) : filtered.length===0 ? (
-                  <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">No employees</td></tr>
+                  <tr><td colSpan="7" className="px-6 py-8 text-center text-muted-foreground">No employees</td></tr>
                 ) : (
                   filtered.map(emp => (
                     <tr key={emp.id} className="hover:bg-muted/50 transition-colors">
                       <td className="px-6 py-4 font-medium">{emp.name}</td>
-                      <td className="px-6 py-4 text-muted-foreground">{emp.role}</td>
+                      <td className="px-6 py-4 text-muted-foreground">{emp.role || '—'}</td>
+                      <td className="px-6 py-4">{renderStatusBadge(emp.status)}</td>
                       <td className="px-6 py-4 text-muted-foreground">{emp.salary_type}</td>
                       <td className="px-6 py-4 text-right">₹{emp.base_salary?.toLocaleString('en-IN')||0}</td>
-                      <td className="px-6 py-4 text-right text-orange-600">₹{emp.pending_salary?.toLocaleString('en-IN')||0}</td>
+                      <td className="px-6 py-4 text-right text-orange-600 font-semibold">₹{emp.pending_salary?.toLocaleString('en-IN')||0}</td>
                       <td className="px-6 py-4 text-right">
                         <div className="flex justify-end gap-1">
-
                           <Button 
                             variant="ghost" 
                             size="icon" 
@@ -153,7 +178,7 @@ export default function EmployeeList() {
           <div className="space-y-2"><Label htmlFor="name">Name</Label><Input id="name" required value={formData.name} onChange={e=>setFormData({...formData, name:e.target.value})} /></div>
           <div className="space-y-2"><Label htmlFor="phone">Phone</Label><Input id="phone" value={formData.phone} onChange={e=>setFormData({...formData, phone:e.target.value})} /></div>
           <div className="space-y-2"><Label htmlFor="role">Role</Label><Input id="role" value={formData.role} onChange={e=>setFormData({...formData, role:e.target.value})} /></div>
-          <div className="space-y-2"><Label htmlFor="salary_type">Salary Type</Label><select id="salary_type" value={formData.salary_type} onChange={e=>setFormData({...formData, salary_type:e.target.value})} className="border rounded p-1"><option value="MONTHLY">Monthly</option><option value="DAILY">Daily</option></select></div>
+          <div className="space-y-2"><Label htmlFor="salary_type">Salary Type</Label><select id="salary_type" value={formData.salary_type} onChange={e=>setFormData({...formData, salary_type:e.target.value})} className="w-full border rounded-md px-3 py-2 text-sm bg-background"><option value="MONTHLY">Monthly</option><option value="DAILY">Daily</option></select></div>
           <div className="space-y-2"><Label htmlFor="base_salary">Base Salary (₹)</Label><Input id="base_salary" type="number" required value={formData.base_salary} onChange={e=>setFormData({...formData, base_salary:e.target.value})} /></div>
           <div className="space-y-2"><Label htmlFor="joining_date">Joining Date</Label><Input id="joining_date" type="date" value={formData.joining_date} onChange={e=>setFormData({...formData, joining_date:e.target.value})} /></div>
           <div className="space-y-2"><Label htmlFor="notes">Notes</Label><Input id="notes" value={formData.notes} onChange={e=>setFormData({...formData, notes:e.target.value})} /></div>

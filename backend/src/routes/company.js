@@ -8,9 +8,9 @@ router.use(auth);
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Fields the owner is allowed to update. Name and invite_code are
-// intentionally excluded — they must never change through this endpoint.
+// Fields the owner is allowed to update. invite_code is excluded.
 const EDITABLE_FIELDS = [
+  'name',
   'gst_number',
   'phone',
   'email',

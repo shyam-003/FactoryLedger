@@ -184,21 +184,35 @@ model VendorPaymentAllocation {
 }
 
 model Employee {
-  id              String          @id @default(uuid())
+  id              String                  @id @default(uuid())
   company_id      String
   name            String
   phone           String?
   role            String?
   salary_type     String
   base_salary     Float
+  status          String                  @default("ACTIVE")
   joining_date    DateTime?
   notes           String?
-  created_at      DateTime        @default(now())
-  updated_at      DateTime        @updatedAt
-  is_active       Boolean         @default(true)
+  created_at      DateTime                @default(now())
+  updated_at      DateTime                @updatedAt
+  is_active       Boolean                 @default(true)
   attendances     Attendance[]
-  company         Company         @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  company         Company                 @relation(fields: [company_id], references: [id], onDelete: Cascade)
   salary_payments SalaryPayment[]
+  status_history  EmployeeStatusHistory[]
+}
+
+model EmployeeStatusHistory {
+  id            String   @id @default(uuid())
+  employee_id   String
+  status        String
+  effectiveDate DateTime
+  reason        String?
+  created_at    DateTime @default(now())
+  employee      Employee @relation(fields: [employee_id], references: [id], onDelete: Cascade)
+
+  @@index([employee_id])
 }
 
 model Attendance {

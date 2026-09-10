@@ -91,4 +91,89 @@ router.post('/', async (req, res) => {
   }
 });
 
+// Update vendor payment details
+router.put('/:id', async (req, res) => {
+  const { id } = req.params;
+  const { payment_method, payment_date, notes } = req.body;
+  try {
+    const payment = await prisma.vendorPayment.findFirst({
+      where: { id, company_id: req.user.company_id }
+    });
+    if (!payment) return res.status(404).json({ error: 'Vendor payment record not found' });
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const p = await tx.vendorPayment.update({
+        where: { id },
+        data: {
+          payment_method: payment_method || payment.payment_method,
+          payment_date: payment_date ? new Date(payment_date) : payment.payment_date,
+          notes: notes !== undefined ? notes : payment.notes
+        }
+      });
+      await tx.ledgerEntry.updateMany({
+        where: { company_id: req.user.company_id, reference_type: { in: ['VendorPayment'] }, reference_id: id },
+        data: {
+          transaction_date: payment_date ? new Date(payment_date) : payment.payment_date,
+          description: `Vendor Payment made (${payment_method || payment.payment_method})`
+        }
+      });
+      return p;
+    });
+
+    res.json(updated);
+  } catch (error) {
+    logger.error('Failed to update vendor payment', error);
+    res.status(500).json({ error: 'Failed to update vendor payment' });
+  }
+});
+
+// Delete vendor payment and reverse allocations
+router.delete('/:id', async (req, res) => {
+  const { id } = req.params;
+  try {
+    const payment = await prisma.vendorPayment.findFirst({
+      where: { id, company_id: req.user.company_id },
+      include: { allocations: true }
+    });
+    if (!payment) return res.status(404).json({ error: 'Vendor payment record not found' });
+
+    await prisma.$transaction(async (tx) => {
+      // Revert allocated purchase amounts
+      for (const alloc of payment.allocations) {
+        const purchase = await tx.purchase.findUnique({ where: { id: alloc.purchase_id } });
+        if (purchase) {
+          const newPaid = Math.max(0, Math.round((purchase.paid_amount - alloc.allocated_amount) * 100) / 100);
+          const newPending = Math.round((purchase.total_amount - newPaid) * 100) / 100;
+          let newStatus = 'PENDING';
+          if (newPending <= 0.01) newStatus = 'PAID';
+          else if (newPaid > 0.01) newStatus = 'PARTIAL';
+
+          await tx.purchase.update({
+            where: { id: purchase.id },
+            data: {
+              paid_amount: newPaid,
+              pending_amount: newPending,
+              status: newStatus
+            }
+          });
+        }
+      }
+
+      // Delete allocations & payment
+      await tx.vendorPaymentAllocation.deleteMany({ where: { vendor_payment_id: id } });
+      await tx.vendorPayment.delete({ where: { id } });
+
+      // Deactivate/delete ledger entries
+      await tx.ledgerEntry.deleteMany({
+        where: { company_id: req.user.company_id, reference_type: { in: ['VendorPayment'] }, reference_id: id }
+      });
+    });
+
+    res.json({ message: 'Vendor payment deleted and allocations reversed' });
+  } catch (error) {
+    logger.error('Failed to delete vendor payment', error);
+    res.status(500).json({ error: 'Failed to delete vendor payment' });
+  }
+});
+
 module.exports = router;

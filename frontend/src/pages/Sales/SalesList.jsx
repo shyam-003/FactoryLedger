@@ -3,7 +3,7 @@ import { Card, CardContent, CardHeader } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
-import { Plus, Search, CheckCircle2, FileSpreadsheet, FileText, Banknote, Clock, Hash } from 'lucide-react';
+import { Plus, Search, CheckCircle2, FileSpreadsheet, FileText, Banknote, Clock, Hash, Pencil, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
 import api from '../../lib/api';
@@ -22,12 +22,21 @@ export default function SalesList() {
   
   // Modals state
   const [isSaleModalOpen, setIsSaleModalOpen] = useState(false);
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [editingSale, setEditingSale] = useState(null);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [selectedSale, setSelectedSale] = useState(null);
   const [isSaleSubmitting, setIsSaleSubmitting] = useState(false);
   const [isPaymentSubmitting, setIsPaymentSubmitting] = useState(false);
   const role = localStorage.getItem('role');
   const today = new Date().toISOString().split('T')[0];
+  
+  const [editSaleForm, setEditSaleForm] = useState({
+    work_description: '',
+    total_amount: '',
+    date: '',
+    notes: ''
+  });
   
   const [saleForm, setSaleForm] = useState({
     client_id: '',
@@ -113,7 +122,42 @@ export default function SalesList() {
     setIsPaymentModalOpen(true);
   };
 
+  const openEditModal = (sale) => {
+    setEditingSale(sale);
+    setEditSaleForm({
+      work_description: sale.work_description || '',
+      total_amount: sale.total_amount ? sale.total_amount.toString() : '',
+      date: sale.date ? new Date(sale.date).toISOString().split('T')[0] : '',
+      notes: sale.notes || ''
+    });
+    setIsEditModalOpen(true);
+  };
 
+  const handleEditSale = async (e) => {
+    e.preventDefault();
+    if (!editingSale) return;
+    try {
+      await api.put(`/sales/${editingSale.id}`, editSaleForm);
+      toast.success('Sale entry updated successfully');
+      setIsEditModalOpen(false);
+      fetchData();
+    } catch (error) {
+      console.error('Failed to edit sale:', error);
+      toast.error(error.response?.data?.error || 'Failed to update sale entry');
+    }
+  };
+
+  const handleDeleteSale = async (id) => {
+    if (!window.confirm('Are you sure you want to delete this sale entry?')) return;
+    try {
+      await api.delete(`/sales/${id}`);
+      toast.success('Sale entry deleted successfully');
+      fetchData();
+    } catch (error) {
+      console.error('Failed to delete sale:', error);
+      toast.error(error.response?.data?.error || 'Failed to delete sale entry');
+    }
+  };
 
   const filteredSales = sales.filter(s => {
     const clientName = s.client?.name || '';
@@ -221,16 +265,12 @@ export default function SalesList() {
                       </td>
                       <td className="px-6 py-4 text-right">
                         <div className="flex justify-end gap-1">
-
-                          {sale.pending_amount > 0 ? (
-                            <Button variant="outline" size="sm" onClick={() => openPaymentModal(sale)}>
-                              Receive ₹
-                            </Button>
-                          ) : (
-                            <span className="inline-flex items-center text-emerald-600 text-sm font-medium px-2">
-                              <CheckCircle2 size={16} className="mr-1"/> Paid
-                            </span>
-                          )}
+                          <Button variant="ghost" size="icon" onClick={() => openEditModal(sale)} title="Edit Entry">
+                            <Pencil size={16} />
+                          </Button>
+                          <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-700 hover:bg-red-50" onClick={() => handleDeleteSale(sale.id)} title="Delete Entry">
+                            <Trash2 size={16} />
+                          </Button>
                         </div>
                       </td>
                     </tr>
@@ -295,6 +335,34 @@ export default function SalesList() {
           <div className="flex justify-end pt-4 space-x-2">
             <Button type="button" variant="outline" onClick={() => setIsSaleModalOpen(false)}>Cancel</Button>
             <Button type="submit" disabled={isSaleSubmitting}>{isSaleSubmitting ? 'Saving...' : 'Save Entry'}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Sale Modal */}
+      <Modal isOpen={isEditModalOpen} onClose={() => setIsEditModalOpen(false)} title="Edit Sale Entry">
+        <form onSubmit={handleEditSale} className="space-y-4 pt-2">
+          <div className="space-y-2">
+            <Label htmlFor="edit_work_description">Work Description *</Label>
+            <Input id="edit_work_description" required value={editSaleForm.work_description} onChange={e => setEditSaleForm({...editSaleForm, work_description: e.target.value})} />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="edit_total_amount">Total Amount (₹) *</Label>
+              <Input id="edit_total_amount" type="number" min="1" required value={editSaleForm.total_amount} onChange={e => setEditSaleForm({...editSaleForm, total_amount: e.target.value})} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit_date">Date *</Label>
+              <Input id="edit_date" type="date" required max={today} value={editSaleForm.date} onChange={e => setEditSaleForm({...editSaleForm, date: e.target.value})} />
+            </div>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="edit_notes">Notes</Label>
+            <Input id="edit_notes" value={editSaleForm.notes} onChange={e => setEditSaleForm({...editSaleForm, notes: e.target.value})} />
+          </div>
+          <div className="flex justify-end pt-4 space-x-2">
+            <Button type="button" variant="outline" onClick={() => setIsEditModalOpen(false)}>Cancel</Button>
+            <Button type="submit">Save Changes</Button>
           </div>
         </form>
       </Modal>

@@ -1,4 +1,4 @@
-import { FileSpreadsheet, Hash, Plus, Receipt, Search } from 'lucide-react';
+import { FileSpreadsheet, Hash, Pencil, Plus, Receipt, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import DateRangeFilter from '../../components/DateRangeFilter';
@@ -20,6 +20,8 @@ export default function Expenses() {
   const [categoryFilter, setCategoryFilter] = useState('');
   const [filter, setFilter] = useState({ start: '', end: '' });
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isEditOpen, setIsEditOpen] = useState(false);
+  const [editingExp, setEditingExp] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const role = localStorage.getItem('role');
   const today = new Date().toISOString().split('T')[0];
@@ -27,6 +29,13 @@ export default function Expenses() {
     title: '',
     amount: '',
     date: new Date().toISOString().split('T')[0],
+    category: '',
+    notes: ''
+  });
+  const [editFormData, setEditFormData] = useState({
+    title: '',
+    amount: '',
+    date: '',
     category: '',
     notes: ''
   });
@@ -64,7 +73,43 @@ export default function Expenses() {
     }
   };
 
+  const openEdit = (exp) => {
+    setEditingExp(exp);
+    setEditFormData({
+      title: exp.title || '',
+      category: exp.category || '',
+      amount: exp.amount ? exp.amount.toString() : '',
+      date: exp.date ? new Date(exp.date).toISOString().split('T')[0] : '',
+      notes: exp.notes || ''
+    });
+    setIsEditOpen(true);
+  };
 
+  const handleEdit = async (e) => {
+    e.preventDefault();
+    if (!editingExp) return;
+    try {
+      await api.put(`/expenses/${editingExp.id}`, editFormData);
+      toast.success('Expense updated successfully');
+      setIsEditOpen(false);
+      fetchExpenses();
+    } catch (e) {
+      console.error('Failed to edit expense', e);
+      toast.error(e.response?.data?.error || 'Failed to update expense');
+    }
+  };
+
+  const handleDelete = async (id) => {
+    if (!window.confirm('Are you sure you want to delete this expense?')) return;
+    try {
+      await api.delete(`/expenses/${id}`);
+      toast.success('Expense deleted successfully');
+      fetchExpenses();
+    } catch (e) {
+      console.error('Failed to delete expense', e);
+      toast.error(e.response?.data?.error || 'Failed to delete expense');
+    }
+  };
 
   const filtered = expenses.filter(exp => {
     const matchesSearch =
@@ -148,13 +193,14 @@ export default function Expenses() {
                   <th className="px-6 py-3">Category</th>
                   <th className="px-6 py-3 text-right">Amount (₹)</th>
                   <th className="px-6 py-3">Notes</th>
+                  <th className="px-6 py-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
                 {loading ? (
-                  <tr><td colSpan="5" className="px-6 py-8 text-center text-muted-foreground">Loading…</td></tr>
+                  <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">Loading…</td></tr>
                 ) : filtered.length===0 ? (
-                  <tr><td colSpan="5" className="px-6 py-8 text-center text-muted-foreground">No expenses found</td></tr>
+                  <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">No expenses found</td></tr>
                 ) : (
                   filtered.map(exp => (
                     <tr key={exp.id} className="hover:bg-muted/50 transition-colors">
@@ -167,6 +213,16 @@ export default function Expenses() {
                       </td>
                       <td className="px-6 py-4 text-right font-medium">₹{exp.amount?.toLocaleString('en-IN')||0}</td>
                       <td className="px-6 py-4 text-muted-foreground">{exp.notes}</td>
+                      <td className="px-6 py-4 text-right">
+                        <div className="flex justify-end gap-1">
+                          <Button variant="ghost" size="icon" onClick={() => openEdit(exp)} title="Edit Expense">
+                            <Pencil size={16} />
+                          </Button>
+                          <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-700 hover:bg-red-50" onClick={() => handleDelete(exp.id)} title="Delete Expense">
+                            <Trash2 size={16} />
+                          </Button>
+                        </div>
+                      </td>
                     </tr>
                   ))
                 )}
@@ -212,6 +268,46 @@ export default function Expenses() {
           <div className="flex justify-end space-x-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setIsModalOpen(false)}>Cancel</Button>
             <Button type="submit" disabled={isSubmitting}>{isSubmitting ? 'Saving...' : 'Save'}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal isOpen={isEditOpen} onClose={() => setIsEditOpen(false)} title="Edit Expense">
+        <form onSubmit={handleEdit} className="space-y-4 pt-2">
+          <div className="space-y-2">
+            <Label htmlFor="edit_exp_date">Date</Label>
+            <Input id="edit_exp_date" type="date" required max={today} value={editFormData.date} onChange={e=>setEditFormData({...editFormData, date:e.target.value})} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="edit_exp_title">Title</Label>
+            <Input id="edit_exp_title" required value={editFormData.title} onChange={e=>setEditFormData({...editFormData, title:e.target.value})} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="edit_exp_category">Category</Label>
+            <select
+              id="edit_exp_category"
+              required
+              value={editFormData.category}
+              onChange={e=>setEditFormData({...editFormData, category:e.target.value})}
+              className="w-full border border-input rounded-md px-3 py-2 text-sm bg-background h-9 focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
+            >
+              <option value="">Select Category</option>
+              {CATEGORIES.map(c => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="edit_exp_amount">Amount (₹)</Label>
+            <Input id="edit_exp_amount" type="number" min="0" required value={editFormData.amount} onChange={e=>setEditFormData({...editFormData, amount:e.target.value})} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="edit_exp_notes">Notes</Label>
+            <Input id="edit_exp_notes" value={editFormData.notes} onChange={e=>setEditFormData({...editFormData, notes:e.target.value})} />
+          </div>
+          <div className="flex justify-end space-x-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setIsEditOpen(false)}>Cancel</Button>
+            <Button type="submit">Save Changes</Button>
           </div>
         </form>
       </Modal>

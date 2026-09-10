@@ -1,7 +1,6 @@
 const express = require('express');
 const prisma = require('../db');
 const { auth, isOwner } = require('../middleware/auth');
-const { sameOptionalText, sameText } = require('../utils/recordGuards');
 const { generateEmployeeStatement } = require('../services/statementService');
 const { buildExportFilename } = require('../utils/exportFilename');
 
@@ -11,8 +10,37 @@ const router = express.Router();
 router.use(auth);
 router.use(isOwner);
 
-const enrichEmployee = (emp) => {
-  let total_paid = emp.salary_payments.reduce((sum, p) => sum + p.amount_paid, 0);
+// Helper function to calculate fuzzy string equality (case-insensitive, trimmed)
+const sameText = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
+const sameOptionalText = (a, b) => {
+  if (!a && !b) return true;
+  return sameText(a, b);
+};
+
+const getEffectiveStatusAtDate = (statusHistory, targetDateStrOrObj) => {
+  if (!statusHistory || statusHistory.length === 0) return 'ACTIVE';
+  const targetDate = targetDateStrOrObj ? new Date(targetDateStrOrObj) : new Date();
+  const endOfTargetDate = new Date(targetDate);
+  endOfTargetDate.setHours(23, 59, 59, 999);
+
+  const validHistory = statusHistory.filter(h => new Date(h.effectiveDate) <= endOfTargetDate);
+  if (validHistory.length === 0) return 'ACTIVE';
+
+  validHistory.sort((a, b) => {
+    const dDiff = new Date(b.effectiveDate) - new Date(a.effectiveDate);
+    if (dDiff !== 0) return dDiff;
+    return new Date(b.created_at) - new Date(a.created_at);
+  });
+
+  return validHistory[0].status;
+};
+
+// Helper function to calculate earned salary and enrich employee details
+const enrichEmployee = (emp, targetDate) => {
+  const total_paid = emp.salary_payments
+    ? emp.salary_payments.reduce((acc, p) => acc + (p.amount_paid || 0), 0)
+    : 0;
+
   let total_earned = 0;
 
   if (emp.joining_date) {
@@ -22,7 +50,6 @@ const enrichEmployee = (emp) => {
     now.setHours(0, 0, 0, 0);
 
     if (emp.salary_type === 'MONTHLY') {
-      // Calculate months elapsed
       let months = (now.getFullYear() - start.getFullYear()) * 12 + (now.getMonth() - start.getMonth());
       if (now.getDate() >= start.getDate()) {
         months += (now.getDate() - start.getDate()) / 30.0;
@@ -37,7 +64,6 @@ const enrichEmployee = (emp) => {
       
       total_earned -= (emp.base_salary / 30.0) * (absentDays + 0.5 * halfDays);
     } else if (emp.salary_type === 'DAILY') {
-      // Create a map of existing attendance status by date string YYYY-MM-DD
       const attMap = {};
       if (emp.attendances) {
         emp.attendances.forEach(a => {
@@ -50,13 +76,13 @@ const enrichEmployee = (emp) => {
       let tempDate = new Date(start);
       while (tempDate <= now) {
         const dStr = tempDate.toISOString().split('T')[0];
-        const status = attMap[dStr] || 'PRESENT'; // default to PRESENT
+        const status = attMap[dStr] || 'PRESENT';
         
         if (status === 'PRESENT' || status === 'OVERTIME') {
           daysCount += 1.0;
         } else if (status === 'HALF_DAY') {
           daysCount += 0.5;
-        } // ABSENT counts as 0
+        }
 
         tempDate.setDate(tempDate.getDate() + 1);
       }
@@ -64,8 +90,11 @@ const enrichEmployee = (emp) => {
     }
   }
 
+  const effectiveStatus = getEffectiveStatusAtDate(emp.status_history, targetDate);
+
   return {
     ...emp,
+    status: effectiveStatus,
     total_earned: Math.round(total_earned),
     total_paid,
     pending_salary: Math.round(total_earned - total_paid)
@@ -74,16 +103,18 @@ const enrichEmployee = (emp) => {
 
 // Get all employees
 router.get('/', async (req, res) => {
+  const { date } = req.query;
   try {
     const employees = await prisma.employee.findMany({
       where: { company_id: req.user.company_id, is_active: true },
       include: {
         salary_payments: true,
-        attendances: true
+        attendances: true,
+        status_history: { orderBy: [{ effectiveDate: 'desc' }, { created_at: 'desc' }] }
       }
     });
     
-    const enriched = employees.map(enrichEmployee);
+    const enriched = employees.map(emp => enrichEmployee(emp, date));
     res.json(enriched);
   } catch (error) {
     console.error(error);
@@ -100,7 +131,8 @@ router.get('/:id/export', async (req, res) => {
       where: { id, company_id: req.user.company_id, is_active: true },
       include: { 
         attendances: { orderBy: { date: 'asc' } }, 
-        salary_payments: { orderBy: { payment_date: 'asc' } } 
+        salary_payments: { orderBy: { payment_date: 'asc' } },
+        status_history: { orderBy: [{ effectiveDate: 'desc' }, { created_at: 'desc' }] }
       }
     });
     if (!emp) return res.status(404).json({ error: 'Employee not found' });
@@ -120,7 +152,7 @@ router.get('/:id/export', async (req, res) => {
     const filename = buildExportFilename(company.name, emp.name);
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Disposition', );
     await workbook.xlsx.write(res);
     res.end();
   } catch (error) {
@@ -134,17 +166,19 @@ router.get('/:id/export', async (req, res) => {
 // Get employee by ID
 router.get('/:id', async (req, res) => {
   const { id } = req.params;
+  const { date } = req.query;
   try {
     const emp = await prisma.employee.findFirst({
       where: { id, company_id: req.user.company_id, is_active: true },
       include: { 
         attendances: { orderBy: { date: 'desc' } }, 
-        salary_payments: { orderBy: { payment_date: 'desc' } } 
+        salary_payments: { orderBy: { payment_date: 'desc' } },
+        status_history: { orderBy: [{ effectiveDate: 'desc' }, { created_at: 'desc' }] }
       }
     });
     if (!emp) return res.status(404).json({ error: 'Employee not found' });
     
-    res.json(enrichEmployee(emp));
+    res.json(enrichEmployee(emp, date));
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Failed to fetch employee' });
@@ -176,7 +210,18 @@ router.post('/', async (req, res) => {
         company_id: req.user.company_id,
         name: trimmedName, phone, role: trimmedRole || null, salary_type, notes,
         base_salary: parsedSalary, 
-        joining_date: parsedDate 
+        joining_date: parsedDate,
+        status: 'ACTIVE',
+        status_history: {
+          create: {
+            status: 'ACTIVE',
+            effectiveDate: parsedDate || new Date(),
+            reason: 'Joined Company'
+          }
+        }
+      },
+      include: {
+        status_history: true
       }
     });
     res.json(employee);
@@ -186,7 +231,82 @@ router.post('/', async (req, res) => {
   }
 });
 
-// Update employee
+// Update employee status
+router.post('/:id/status', async (req, res) => {
+  const { id } = req.params;
+  const { status, effectiveDate, reason } = req.body;
+  try {
+    const emp = await prisma.employee.findFirst({
+      where: { id, company_id: req.user.company_id, is_active: true },
+      include: { status_history: true }
+    });
+    if (!emp) return res.status(404).json({ error: 'Employee not found' });
+
+    const validStatuses = ['ACTIVE', 'ON_LEAVE', 'TERMINATED'];
+    if (!status || !validStatuses.includes(status)) {
+      return res.status(400).json({ error: 'Invalid status. Must be ACTIVE, ON_LEAVE, or TERMINATED' });
+    }
+
+    if (!effectiveDate) {
+      return res.status(400).json({ error: 'Effective date is required' });
+    }
+
+    const effDateObj = new Date(effectiveDate);
+    if (isNaN(effDateObj.getTime())) {
+      return res.status(400).json({ error: 'Invalid effective date' });
+    }
+
+    // Check if effective date is before joining date
+    if (emp.joining_date) {
+      const joinDateOnly = new Date(emp.joining_date);
+      joinDateOnly.setHours(0, 0, 0, 0);
+      const effDateOnly = new Date(effDateObj);
+      effDateOnly.setHours(0, 0, 0, 0);
+      if (effDateOnly < joinDateOnly) {
+        return res.status(400).json({ error: 'Effective date cannot be before joining date' });
+      }
+    }
+
+    // Create status history record
+    await prisma.employeeStatusHistory.create({
+      data: {
+        employee_id: id,
+        status,
+        effectiveDate: effDateObj,
+        reason: reason ? reason.trim() : null
+      }
+    });
+
+    // Re-fetch history to compute latest current status
+    const updatedHistory = await prisma.employeeStatusHistory.findMany({
+      where: { employee_id: id },
+      orderBy: [{ effectiveDate: 'desc' }, { created_at: 'desc' }]
+    });
+
+    const currentEffectiveStatus = getEffectiveStatusAtDate(updatedHistory, new Date());
+    await prisma.employee.update({
+      where: { id },
+      data: { status: currentEffectiveStatus }
+    });
+
+    // Fetch updated full employee record
+    const updatedEmp = await prisma.employee.findFirst({
+      where: { id, company_id: req.user.company_id, is_active: true },
+      include: {
+        attendances: { orderBy: { date: 'desc' } },
+        salary_payments: { orderBy: { payment_date: 'desc' } },
+        status_history: { orderBy: [{ effectiveDate: 'desc' }, { created_at: 'desc' }] }
+      }
+    });
+
+    res.json(enrichEmployee(updatedEmp));
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Failed to update employee status' });
+  }
+});
+
+// Update employee details
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
   const { name, phone, role, joining_date, notes } = req.body;

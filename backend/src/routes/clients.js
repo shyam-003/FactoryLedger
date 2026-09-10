@@ -6,6 +6,7 @@ const { buildDateRange } = require('../utils/dateFilter');
 const { requireOwner, sameOptionalText, sameText } = require('../utils/recordGuards');
 const { generateCustomerStatement } = require('../services/statementService');
 const { buildExportFilename } = require('../utils/exportFilename');
+const { buildPeriodLabel } = require('../utils/exportDates');
 const logger = require('../utils/logger');
 
 const router = express.Router();
@@ -344,11 +345,7 @@ router.get('/:id/export', async (req, res) => {
       where: { id: req.user.company_id }
     });
 
-    let periodLabel = PERIOD_LABELS[period];
-    if (period === 'custom') {
-      const fmt = (d) => format(d, 'dd MMM yyyy');
-      periodLabel = `${startDate ? fmt(startDate) : 'Beginning'} to ${endDate ? fmt(endDate) : 'Today'}`;
-    }
+    const periodLabel = buildPeriodLabel(period, startDate, endDate, tz);
 
     const workbook = generateCustomerStatement({
       company,

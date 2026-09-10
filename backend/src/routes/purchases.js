@@ -7,6 +7,7 @@ const { AllocationError, recordVendorPayment } = require('../services/allocation
 const { requireNotFutureDate, requireOwner, sameText, startOfDay } = require('../utils/recordGuards');
 const { generatePurchasesStatement } = require('../services/statementService');
 const { buildExportFilename } = require('../utils/exportFilename');
+const { buildPeriodLabel } = require('../utils/exportDates');
 
 const router = express.Router();
 router.use(auth);
@@ -84,11 +85,7 @@ router.get('/export', async (req, res) => {
       where: { id: req.user.company_id }
     });
 
-    let periodLabel = 'All Time';
-    if (period !== 'all') {
-      const fmt = (d) => format(d, 'dd MMM yyyy');
-      periodLabel = `${startDate ? fmt(startDate) : 'Beginning'} to ${endDate ? fmt(endDate) : 'Today'}`;
-    }
+    const periodLabel = buildPeriodLabel(period, startDate, endDate, tz);
 
     const workbook = generatePurchasesStatement({
       company,
@@ -117,7 +114,7 @@ router.post('/', async (req, res) => {
   // console.log('[BACKEND] POST /purchases called with body:', req.body);
   // console.log('[BACKEND] User details from token:', req.user);
 
-  const { vendor_id, category, description, total_amount, paid_amount, payment_method, date, notes } = req.body;
+  const { vendor_id, invoice_number, category, description, total_amount, paid_amount, payment_method, date, notes } = req.body;
 
   if (!vendor_id) {
     console.error('[BACKEND] Error: vendor_id is missing!');
@@ -139,10 +136,7 @@ router.post('/', async (req, res) => {
   if (pending_amount <= 0) status = 'PAID';
   else if (parsedPaid > 0) status = 'PARTIAL';
 
-  // console.log('[BACKEND] Computed purchase values:', { parsedTotal, parsedPaid, pending_amount, status });
-
   try {
-    // Verify vendor belongs to this company
     const vendor = await prisma.vendor.findFirst({
       where: { id: vendor_id, company_id: req.user.company_id, is_active: true }
     });
@@ -172,7 +166,6 @@ router.post('/', async (req, res) => {
     }
 
     const result = await prisma.$transaction(async (tx) => {
-      // console.log('[BACKEND] Starting transaction...');
       const newPurchase = await tx.purchase.create({
         data: {
           company_id: req.user.company_id,
@@ -263,31 +256,53 @@ router.post('/:id/payments', async (req, res) => {
 
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  const { description, notes } = req.body;
+  const { invoice_number, category, description, total_amount, date, notes } = req.body;
   try {
     const purchase = await prisma.purchase.findFirst({
       where: { id, company_id: req.user.company_id, is_active: true }
     });
     if (!purchase) return res.status(404).json({ error: 'Purchase not found' });
 
-    const trimmedDescription = (description || '').trim();
+    const trimmedDescription = description !== undefined ? (description || '').trim() : purchase.description;
     if (!trimmedDescription) {
       return res.status(400).json({ error: 'Purchase description is required' });
     }
 
-    const purchaseDate = startOfDay(purchase.date);
+    const newCategory = category !== undefined ? category : purchase.category;
+
+    let newTotal = purchase.total_amount;
+    if (total_amount !== undefined && total_amount !== null && total_amount !== '') {
+      newTotal = parseFloat(total_amount);
+      if (!Number.isFinite(newTotal) || newTotal <= 0) {
+        return res.status(400).json({ error: 'Total amount must be greater than zero' });
+      }
+      if (newTotal < purchase.paid_amount) {
+        return res.status(400).json({ error: `Total amount cannot be less than already paid amount (₹${purchase.paid_amount})` });
+      }
+    }
+
+    if (date !== undefined && date !== null) {
+      if (!requireNotFutureDate(res, date, 'Purchase date')) return;
+    }
+
+    const newPending = Math.max(0, Math.round((newTotal - purchase.paid_amount) * 100) / 100);
+    let newStatus = 'PENDING';
+    if (newPending <= 0.01) newStatus = 'PAID';
+    else if (purchase.paid_amount > 0.01) newStatus = 'PARTIAL';
+
+    const purchaseDate = date ? startOfDay(date) : startOfDay(purchase.date);
     const possibleMatches = await prisma.purchase.findMany({
       where: {
         company_id: req.user.company_id,
         vendor_id: purchase.vendor_id,
-        category: purchase.category,
+        category: newCategory,
         is_active: true,
         NOT: { id },
         date: {
           gte: purchaseDate,
           lt: new Date(purchaseDate.getTime() + 24 * 60 * 60 * 1000)
         },
-        total_amount: purchase.total_amount
+        total_amount: newTotal
       }
     });
     const duplicate = possibleMatches.find(existing => sameText(existing.description, trimmedDescription));
@@ -297,7 +312,15 @@ router.put('/:id', async (req, res) => {
 
     const updatedPurchase = await prisma.purchase.update({
       where: { id },
-      data: { description: trimmedDescription, notes }
+      data: {
+        category: newCategory,
+        description: trimmedDescription,
+        total_amount: newTotal,
+        pending_amount: newPending,
+        status: newStatus,
+        date: date ? new Date(date) : undefined,
+        notes: notes !== undefined ? notes : purchase.notes
+      }
     });
     res.json(updatedPurchase);
   } catch (error) {
@@ -315,25 +338,43 @@ router.delete('/:id', async (req, res) => {
     });
     if (!purchase) return res.status(404).json({ error: 'Purchase not found' });
 
-    // Purchases with allocated payments cannot be deleted — the money is
-    // already applied. Payments must be reversed first.
-    const allocationCount = await prisma.vendorPaymentAllocation.count({ where: { purchase_id: id } });
-    if (allocationCount > 0) {
-      return res.status(409).json({
-        error: 'This purchase has payments allocated to it and cannot be deleted. Reverse the payments first.'
-      });
-    }
-
     await prisma.$transaction(async (tx) => {
+      // 1. Mark purchase as inactive
       await tx.purchase.update({ where: { id }, data: { is_active: false } });
-      await tx.ledgerEntry.updateMany({
-        where: { company_id: req.user.company_id, reference_type: 'Purchase', reference_id: id },
-        data: { is_active: false }
+
+      // 2. Delete ledger entries for this purchase
+      await tx.ledgerEntry.deleteMany({
+        where: { company_id: req.user.company_id, reference_type: 'Purchase', reference_id: id }
       });
+
+      // 3. Find payment allocations associated with this purchase
+      const allocations = await tx.vendorPaymentAllocation.findMany({
+        where: { purchase_id: id }
+      });
+      const paymentIds = [...new Set(allocations.map(a => a.payment_id))];
+
+      // 4. Delete allocations for this purchase
+      await tx.vendorPaymentAllocation.deleteMany({
+        where: { purchase_id: id }
+      });
+
+      // 5. For payments that only served this purchase, delete the payment & its ledger entry
+      for (const paymentId of paymentIds) {
+        const remainingAllocations = await tx.vendorPaymentAllocation.count({
+          where: { payment_id: paymentId }
+        });
+        if (remainingAllocations === 0) {
+          await tx.vendorPayment.deleteMany({ where: { id: paymentId } });
+          await tx.ledgerEntry.deleteMany({
+            where: { company_id: req.user.company_id, reference_type: 'VendorPayment', reference_id: paymentId }
+          });
+        }
+      }
     });
-    res.json({ message: 'Purchase removed' });
+
+    res.json({ message: 'Purchase removed successfully' });
   } catch (error) {
-    console.error(error);
+    console.error('[BACKEND] Failed to delete purchase:', error);
     res.status(500).json({ error: 'Failed to remove purchase' });
   }
 });

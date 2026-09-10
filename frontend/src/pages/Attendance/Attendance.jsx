@@ -1,9 +1,10 @@
 import { addMonths, eachDayOfInterval, endOfMonth, endOfWeek, format, isSameDay, startOfMonth, startOfWeek, subMonths } from 'date-fns';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import api from '../../lib/api';
+import toast from 'react-hot-toast';
 
 export default function Attendance() {
   const [currentMonth, setCurrentMonth] = useState(new Date());
@@ -25,13 +26,13 @@ export default function Attendance() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      // Fetch all employees
-      const empResp = await api.get('/employees');
+      const dateString = format(selectedDate, 'yyyy-MM-dd');
+      // Fetch employees evaluated for the selectedDate status
+      const empResp = await api.get(`/employees?date=${dateString}`);
       const emps = empResp.data;
       setEmployees(emps);
 
       // Fetch attendance for the specific selected date
-      const dateString = format(selectedDate, 'yyyy-MM-dd');
       const dateResp = await api.get(`/attendance?date=${dateString}`);
 
       const dateMap = {};
@@ -39,12 +40,40 @@ export default function Attendance() {
         dateMap[record.employee_id] = record.status;
       });
 
-      // Default to PRESENT for all joined employees if not explicitly set
+      const startOfSelected = new Date(selectedDate);
+      startOfSelected.setHours(0, 0, 0, 0);
+
+      const getJoinedStart = (emp) => {
+        if (!emp.joining_date) return null;
+        const d = new Date(emp.joining_date);
+        d.setHours(0, 0, 0, 0);
+        return d;
+      };
+
+      const getEffectiveStatusAtDate = (statusHistory, targetDateObj) => {
+        if (!statusHistory || statusHistory.length === 0) return 'ACTIVE';
+        const endOfTargetDate = new Date(targetDateObj);
+        endOfTargetDate.setHours(23, 59, 59, 999);
+
+        const validHistory = statusHistory.filter(h => new Date(h.effectiveDate) <= endOfTargetDate);
+        if (validHistory.length === 0) return 'ACTIVE';
+
+        validHistory.sort((a, b) => {
+          const dDiff = new Date(b.effectiveDate) - new Date(a.effectiveDate);
+          if (dDiff !== 0) return dDiff;
+          return new Date(b.created_at || b.effectiveDate) - new Date(a.created_at || a.effectiveDate);
+        });
+
+        return validHistory[0].status;
+      };
+
+      // Default to PRESENT for active joined employees if not explicitly set
       emps.forEach(emp => {
-        const joinedDate = emp.joining_date ? new Date(emp.joining_date) : null;
-        const isBeforeJoining = joinedDate && selectedDate < new Date(joinedDate.setHours(0,0,0,0));
-        
-        if (!isBeforeJoining && !dateMap[emp.id]) {
+        const joinedStart = getJoinedStart(emp);
+        const isBeforeJoining = joinedStart && startOfSelected < joinedStart;
+        const isActiveOnDate = (emp.status || 'ACTIVE') === 'ACTIVE';
+
+        if (!isBeforeJoining && isActiveOnDate && !dateMap[emp.id]) {
           dateMap[emp.id] = 'PRESENT';
         }
       });
@@ -84,21 +113,26 @@ export default function Attendance() {
 
       const stats = {};
       emps.forEach(emp => {
-        const empJoinedDate = emp.joining_date ? new Date(emp.joining_date) : null;
+        const joinedStart = getJoinedStart(emp);
         let present = 0, absent = 0, half = 0, leave = 0;
 
         daysInMonthList.forEach(day => {
-          const isBeforeJoining = empJoinedDate && day < new Date(empJoinedDate.getFullYear(), empJoinedDate.getMonth(), empJoinedDate.getDate());
+          const dayStart = new Date(day);
+          dayStart.setHours(0, 0, 0, 0);
+          const isBeforeJoining = joinedStart && dayStart < joinedStart;
           const isFuture = day > today;
+          const statusOnDay = getEffectiveStatusAtDate(emp.status_history, day);
 
-          if (!isBeforeJoining && !isFuture) {
+          // Only count attendance if employee was ACTIVE on that date
+          if (!isBeforeJoining && !isFuture && statusOnDay === 'ACTIVE') {
             const dStr = format(day, 'yyyy-MM-dd');
-            const status = recordsMap[emp.id]?.[dStr] || 'PRESENT'; // default to PRESENT
+            const status = recordsMap[emp.id]?.[dStr];
             
             if (status === 'PRESENT') present++;
-            if (status === 'ABSENT') absent++;
-            if (status === 'HALF_DAY') half++;
-            if (status === 'OVERTIME') leave++;
+            else if (status === 'ABSENT') absent++;
+            else if (status === 'HALF_DAY') half++;
+            else if (status === 'OVERTIME') leave++;
+            else if (!status) present++; // default active present
           }
         });
 
@@ -107,9 +141,9 @@ export default function Attendance() {
       setMonthlyStats(stats);
 
     } catch (e) {
-      console.error(e);
+      console.error('fetch attendance error', e);
     } finally {
-      loading && setLoading(false);
+      setLoading(false);
     }
   };
 
@@ -121,44 +155,69 @@ export default function Attendance() {
   };
 
   const handleMarkAll = (status) => {
-    const newMap = {};
+    const nextMap = { ...attendanceForDate };
+    const startOfSelected = new Date(selectedDate);
+    startOfSelected.setHours(0, 0, 0, 0);
+
     employees.forEach(emp => {
       const joinedDate = emp.joining_date ? new Date(emp.joining_date) : null;
-      const isBeforeJoining = joinedDate && selectedDate < new Date(joinedDate.setHours(0,0,0,0));
-      if (!isBeforeJoining) {
-        newMap[emp.id] = status;
+      if (joinedDate) joinedDate.setHours(0,0,0,0);
+      const isBeforeJoining = joinedDate && startOfSelected < joinedDate;
+      const isActiveOnDate = (emp.status || 'ACTIVE') === 'ACTIVE';
+
+      if (!isBeforeJoining && isActiveOnDate) {
+        if (status === 'CLEAR') {
+          delete nextMap[emp.id];
+        } else {
+          nextMap[emp.id] = status;
+        }
       }
     });
-    setAttendanceForDate(newMap);
+    setAttendanceForDate(nextMap);
   };
 
   const handleSave = async () => {
-    if (selectedDate > todayEnd) return;
     setSaving(true);
     try {
       const dateString = format(selectedDate, 'yyyy-MM-dd');
-      const records = Object.entries(attendanceForDate)
-        .filter(([_, status]) => status) // only marked
-        .map(([empId, status]) => ({
-          employee_id: empId,
-          status,
-          overtime_hours: 0,
-          notes: ''
-        }));
+      const startOfSelected = new Date(selectedDate);
+      startOfSelected.setHours(0, 0, 0, 0);
+      const records = [];
+
+      employees.forEach(emp => {
+        const joinedDate = emp.joining_date ? new Date(emp.joining_date) : null;
+        if (joinedDate) joinedDate.setHours(0,0,0,0);
+        const isBeforeJoining = joinedDate && startOfSelected < joinedDate;
+        const isActiveOnDate = (emp.status || 'ACTIVE') === 'ACTIVE';
+
+        if (!isBeforeJoining && isActiveOnDate) {
+          const status = attendanceForDate[emp.id] || 'CLEAR';
+          records.push({
+            employee_id: emp.id,
+            status,
+            overtime_hours: 0,
+            notes: ''
+          });
+        }
+      });
 
       await api.post('/attendance/bulk', {
         date: dateString,
         records
       });
 
-      // Refetch to update monthly stats
+      toast.success('Attendance saved successfully');
       fetchData();
     } catch (e) {
       console.error(e);
+      toast.error(e.response?.data?.error || 'Failed to save attendance');
     } finally {
       setSaving(false);
     }
   };
+
+  const nextMonth = () => setCurrentMonth(addMonths(currentMonth, 1));
+  const prevMonth = () => setCurrentMonth(subMonths(currentMonth, 1));
 
   const renderCalendar = () => {
     const monthStart = startOfMonth(currentMonth);
@@ -167,50 +226,35 @@ export default function Attendance() {
     const endDate = endOfWeek(monthEnd);
 
     const days = eachDayOfInterval({ start: startDate, end: endDate });
-    const weekDays = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
     return (
-      <div className="w-full max-w-sm">
-        <div className="flex justify-between items-center mb-4">
-          <div className="flex space-x-2">
-            <Button variant="outline" size="icon" onClick={() => setCurrentMonth(subMonths(currentMonth, 1))}>
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <Button variant="outline" size="icon" onClick={() => setCurrentMonth(addMonths(currentMonth, 1))}>
-              <ChevronRight className="h-4 w-4" />
-            </Button>
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="font-semibold text-lg">{format(currentMonth, 'MMMM yyyy')}</h2>
+          <div className="flex gap-1">
+            <Button variant="ghost" size="icon" onClick={prevMonth}><ChevronLeft size={18} /></Button>
+            <Button variant="ghost" size="icon" onClick={nextMonth}><ChevronRight size={18} /></Button>
           </div>
-          <span className="font-semibold text-lg">{format(currentMonth, 'MMMM yyyy')}</span>
         </div>
 
-        <div 
-          className="text-center text-sm mb-2 text-muted-foreground font-medium"
-          style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))' }}
-        >
-          {weekDays.map(d => <div key={d}>{d}</div>)}
+        <div className="grid grid-cols-7 text-center text-xs font-semibold text-muted-foreground uppercase py-2 border-b">
+          <div>Su</div><div>Mo</div><div>Tu</div><div>We</div><div>Th</div><div>Fr</div><div>Sa</div>
         </div>
 
-        <div 
-          className="gap-1"
-          style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))' }}
-        >
-          {days.map(day => {
+        <div className="grid grid-cols-7 gap-1 text-center text-sm">
+          {days.map((day, idx) => {
+            const isCurrentMonth = isSameDay(day, currentMonth) || day.getMonth() === currentMonth.getMonth();
             const isSelected = isSameDay(day, selectedDate);
-            const isCurrentMonth = day.getMonth() === currentMonth.getMonth();
             const isFuture = day > todayEnd;
-            
+
             return (
               <div
-                key={day.toISOString()}
-                onClick={() => {
-                  if (isFuture) return;
-                  setSelectedDate(day);
-                  if (!isCurrentMonth) setCurrentMonth(day);
-                }}
+                key={idx}
+                onClick={() => !isFuture && setSelectedDate(day)}
                 className={`
-                  aspect-square flex items-center justify-center rounded-full text-sm cursor-pointer transition-colors
-                  ${isSelected ? 'font-bold text-white' : ''}
-                  ${isFuture ? 'cursor-not-allowed opacity-20 text-muted-foreground' : (!isSelected && isCurrentMonth ? 'hover:bg-muted' : '')}
+                  p-2 rounded-md cursor-pointer transition-colors flex items-center justify-center font-medium
+                  ${isSelected ? 'bg-primary text-primary-foreground font-bold shadow-sm' : 'hover:bg-muted'}
+                  ${isFuture ? 'opacity-40 cursor-not-allowed' : ''}
                   ${!isCurrentMonth && !isFuture ? 'text-muted-foreground opacity-50' : ''}
                 `}
                 style={isSelected ? { backgroundColor: 'hsl(var(--primary))' } : {}}
@@ -276,6 +320,7 @@ export default function Attendance() {
                     const status = attendanceForDate[emp.id];
                     const joinedDate = emp.joining_date ? new Date(emp.joining_date) : null;
                     const isBeforeJoining = joinedDate && selectedDate < new Date(joinedDate.setHours(0,0,0,0));
+                    const empStatus = (emp.status || 'ACTIVE').toUpperCase();
 
                     return (
                       <div key={emp.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border last:border-0">
@@ -285,8 +330,16 @@ export default function Attendance() {
                         </div>
 
                         {isBeforeJoining ? (
-                          <div className="text-sm text-muted-foreground italic bg-slate-100 px-3 py-1 rounded-full border border-slate-200 w-fit">
+                          <div className="text-sm text-muted-foreground italic bg-slate-100 dark:bg-slate-900 px-3 py-1 rounded-full border border-slate-200 dark:border-slate-800 w-fit">
                             Joined on {format(new Date(emp.joining_date), 'dd MMM yyyy')}
+                          </div>
+                        ) : empStatus === 'TERMINATED' ? (
+                          <div className="text-xs text-red-700 font-semibold bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 px-3 py-1.5 rounded-full flex items-center gap-1.5 w-fit">
+                            <span className="w-2 h-2 rounded-full bg-red-500"></span> Employee Terminated
+                          </div>
+                        ) : empStatus === 'ON_LEAVE' ? (
+                          <div className="text-xs text-amber-800 font-semibold bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-3 py-1.5 rounded-full flex items-center gap-1.5 w-fit">
+                            <span className="w-2 h-2 rounded-full bg-amber-500"></span> Employee on Leave
                           </div>
                         ) : (
                           <div className="flex flex-wrap gap-2">
@@ -349,7 +402,15 @@ export default function Attendance() {
                       const stats = monthlyStats[emp.id] || { present: 0, absent: 0, half: 0, leave: 0 };
                       return (
                         <tr key={emp.id} className="hover:bg-muted/50 transition-colors">
-                          <td className="px-4 py-3 font-medium">{emp.name}</td>
+                          <td className="px-4 py-3 font-medium flex items-center gap-2">
+                            {emp.name}
+                            {(emp.status || 'ACTIVE') === 'TERMINATED' && (
+                              <span className="text-[10px] bg-red-100 text-red-800 px-1.5 py-0.5 rounded font-normal">Terminated</span>
+                            )}
+                            {(emp.status || 'ACTIVE') === 'ON_LEAVE' && (
+                              <span className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-normal">On Leave</span>
+                            )}
+                          </td>
                           <td className="px-4 py-3 text-emerald-600 font-medium">{stats.present}</td>
                           <td className="px-4 py-3 text-red-600 font-medium">{stats.absent}</td>
                           <td className="px-4 py-3 text-orange-600 font-medium">{stats.half}</td>

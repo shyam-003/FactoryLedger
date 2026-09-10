@@ -7,6 +7,7 @@ import { Input, Label } from '../components/ui/Input';
 import api from '../lib/api';
 
 const EMPTY_FORM = {
+  name: '',
   gst_number: '',
   phone: '',
   email: '',
@@ -95,38 +96,45 @@ export default function CompanyProfile() {
         </p>
       </div>
 
-      {/* Company Information (read-only) */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-lg">
-            <Building2 size={18} className="text-accent" /> Company Information
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="space-y-2">
-              <Label className="flex items-center gap-1.5 text-muted-foreground">
-                <Lock size={12} /> Company Name
-              </Label>
-              <Input value={profile.name} disabled className="bg-muted/50" />
-            </div>
-            <div className="space-y-2">
-              <Label className="flex items-center gap-1.5 text-muted-foreground">
-                <Lock size={12} /> Company Code
-              </Label>
-              <Input value={profile.invite_code} disabled className="bg-muted/50 font-mono" />
-            </div>
-            <div className="space-y-2">
-              <Label className="flex items-center gap-1.5 text-muted-foreground">
-                <Lock size={12} /> Your Role
-              </Label>
-              <Input value={profile.role} disabled className="bg-muted/50" />
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
       <form onSubmit={handleSave} className="space-y-6">
+        {/* Company Information */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-lg">
+              <Building2 size={18} className="text-accent" /> Company Information
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="name" className="flex items-center gap-1.5 font-medium">
+                  Company Name * {!isOwner && <Lock size={12} className="text-muted-foreground" />}
+                </Label>
+                <Input
+                  id="name"
+                  value={form.name}
+                  onChange={setField('name')}
+                  disabled={!isOwner}
+                  className={!isOwner ? 'bg-muted/50' : ''}
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label className="flex items-center gap-1.5 text-muted-foreground">
+                  <Lock size={12} /> Company Code
+                </Label>
+                <Input value={profile.invite_code} disabled className="bg-muted/50 font-mono" />
+              </div>
+              <div className="space-y-2">
+                <Label className="flex items-center gap-1.5 text-muted-foreground">
+                  <Lock size={12} /> Your Role
+                </Label>
+                <Input value={profile.role} disabled className="bg-muted/50" />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
         {/* Business details */}
         <Card>
           <CardHeader>

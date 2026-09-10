@@ -142,14 +142,19 @@ router.post('/bulk', async (req, res) => {
       }
     }
 
+    const startOfTarget = new Date(date);
+    startOfTarget.setHours(0, 0, 0, 0);
+    const endOfTarget = new Date(date);
+    endOfTarget.setHours(23, 59, 59, 999);
+
     // Process each record
     for (const record of records) {
       const existing = await prisma.attendance.findFirst({
         where: {
           employee_id: record.employee_id,
           date: {
-            gte: new Date(targetDate.setHours(0, 0, 0, 0)),
-            lte: new Date(targetDate.setHours(23, 59, 59, 999))
+            gte: startOfTarget,
+            lte: endOfTarget
           }
         }
       });

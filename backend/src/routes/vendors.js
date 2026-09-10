@@ -6,6 +6,7 @@ const { buildDateRange } = require('../utils/dateFilter');
 const { requireOwner, sameOptionalText, sameText } = require('../utils/recordGuards');
 const { generateVendorStatement } = require('../services/statementService');
 const { buildExportFilename } = require('../utils/exportFilename');
+const { buildPeriodLabel } = require('../utils/exportDates');
 const logger = require('../utils/logger');
 
 const router = express.Router();
@@ -347,11 +348,7 @@ router.get('/:id/export', async (req, res) => {
       where: { id: req.user.company_id }
     });
 
-    let periodLabel = PERIOD_LABELS[period];
-    if (period === 'custom') {
-      const fmt = (d) => format(d, 'dd MMM yyyy');
-      periodLabel = `${startDate ? fmt(startDate) : 'Beginning'} to ${endDate ? fmt(endDate) : 'Today'}`;
-    }
+    const periodLabel = buildPeriodLabel(period, startDate, endDate, tz);
 
     const workbook = generateVendorStatement({
       company,
@@ -491,6 +488,17 @@ router.delete('/:id', async (req, res) => {
         });
         await tx.ledgerEntry.updateMany({
           where: { company_id: req.user.company_id, reference_type: 'Purchase', reference_id: { in: purchaseIds } },
+          data: { is_active: false }
+        });
+      }
+
+      const payments = await tx.vendorPayment.findMany({
+        where: { vendor_id: id, company_id: req.user.company_id },
+        select: { id: true }
+      });
+      if (payments.length) {
+        await tx.ledgerEntry.updateMany({
+          where: { company_id: req.user.company_id, reference_type: 'VendorPayment', reference_id: { in: payments.map(p => p.id) } },
           data: { is_active: false }
         });
       }

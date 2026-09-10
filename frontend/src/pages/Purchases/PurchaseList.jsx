@@ -3,7 +3,7 @@ import { Card, CardContent, CardHeader } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
-import { Plus, Search, CheckCircle2, FileSpreadsheet, ShoppingCart, Banknote, Clock, Hash } from 'lucide-react';
+import { Plus, Search, CheckCircle2, FileSpreadsheet, ShoppingCart, Banknote, Clock, Hash, Pencil, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
 import api from '../../lib/api';
@@ -32,12 +32,22 @@ export default function PurchaseList() {
   const [isExportOpen, setIsExportOpen] = useState(false);
   
   const [isPurchaseModalOpen, setIsPurchaseModalOpen] = useState(false);
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [editingPurchase, setEditingPurchase] = useState(null);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [selectedPurchase, setSelectedPurchase] = useState(null);
   const [isPurchaseSubmitting, setIsPurchaseSubmitting] = useState(false);
   const [isPaymentSubmitting, setIsPaymentSubmitting] = useState(false);
   const role = localStorage.getItem('role');
   const today = new Date().toISOString().split('T')[0];
+
+  const [editPurchaseForm, setEditPurchaseForm] = useState({
+    category: 'Raw Material',
+    description: '',
+    total_amount: '',
+    date: '',
+    notes: ''
+  });
   
   const [purchaseForm, setPurchaseForm] = useState({
     vendor_id: '',
@@ -124,7 +134,43 @@ export default function PurchaseList() {
     setIsPaymentModalOpen(true);
   };
 
+  const openEditModal = (purchase) => {
+    setEditingPurchase(purchase);
+    setEditPurchaseForm({
+      category: purchase.category || 'Raw Material',
+      description: purchase.description || '',
+      total_amount: purchase.total_amount ? purchase.total_amount.toString() : '',
+      date: purchase.date ? new Date(purchase.date).toISOString().split('T')[0] : '',
+      notes: purchase.notes || ''
+    });
+    setIsEditModalOpen(true);
+  };
 
+  const handleEditPurchase = async (e) => {
+    e.preventDefault();
+    if (!editingPurchase) return;
+    try {
+      await api.put(`/purchases/${editingPurchase.id}`, editPurchaseForm);
+      toast.success('Purchase entry updated successfully');
+      setIsEditModalOpen(false);
+      fetchData();
+    } catch (error) {
+      console.error('Failed to edit purchase:', error);
+      toast.error(error.response?.data?.error || 'Failed to update purchase entry');
+    }
+  };
+
+  const handleDeletePurchase = async (id) => {
+    if (!window.confirm('Are you sure you want to delete this purchase entry?')) return;
+    try {
+      await api.delete(`/purchases/${id}`);
+      toast.success('Purchase entry deleted successfully');
+      fetchData();
+    } catch (error) {
+      console.error('Failed to delete purchase:', error);
+      toast.error(error.response?.data?.error || 'Failed to delete purchase entry');
+    }
+  };
 
   const filteredPurchases = purchases.filter(p => {
     const vendorName = p.vendor?.name || '';
@@ -245,16 +291,12 @@ export default function PurchaseList() {
                       </td>
                       <td className="px-6 py-4 text-right">
                         <div className="flex justify-end gap-1">
-
-                          {purchase.pending_amount > 0 ? (
-                            <Button variant="outline" size="sm" onClick={() => openPaymentModal(purchase)}>
-                              Pay ₹
-                            </Button>
-                          ) : (
-                            <span className="inline-flex items-center text-emerald-600 text-sm font-medium px-2">
-                              <CheckCircle2 size={16} className="mr-1"/> Paid
-                            </span>
-                          )}
+                          <Button variant="ghost" size="icon" onClick={() => openEditModal(purchase)} title="Edit Entry">
+                            <Pencil size={16} />
+                          </Button>
+                          <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-700 hover:bg-red-50" onClick={() => handleDeletePurchase(purchase.id)} title="Delete Entry">
+                            <Trash2 size={16} />
+                          </Button>
                         </div>
                       </td>
                     </tr>
@@ -333,6 +375,45 @@ export default function PurchaseList() {
           <div className="flex justify-end pt-4 space-x-2">
             <Button type="button" variant="outline" onClick={() => setIsPurchaseModalOpen(false)}>Cancel</Button>
             <Button type="submit" disabled={isPurchaseSubmitting}>{isPurchaseSubmitting ? 'Saving...' : 'Save Purchase'}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Purchase Modal */}
+      <Modal isOpen={isEditModalOpen} onClose={() => setIsEditModalOpen(false)} title="Edit Purchase Entry">
+        <form onSubmit={handleEditPurchase} className="space-y-4 pt-2">
+          <div className="space-y-2">
+            <Label htmlFor="edit_category">Category *</Label>
+            <select 
+              id="edit_category"
+              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+              value={editPurchaseForm.category}
+              onChange={e => setEditPurchaseForm({...editPurchaseForm, category: e.target.value})}
+            >
+              {PURCHASE_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="edit_description">Description *</Label>
+            <Input id="edit_description" required value={editPurchaseForm.description} onChange={e => setEditPurchaseForm({...editPurchaseForm, description: e.target.value})} />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="edit_total_amount">Total Amount (₹) *</Label>
+              <Input id="edit_total_amount" type="number" min="1" required value={editPurchaseForm.total_amount} onChange={e => setEditPurchaseForm({...editPurchaseForm, total_amount: e.target.value})} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit_date">Date *</Label>
+              <Input id="edit_date" type="date" required max={today} value={editPurchaseForm.date} onChange={e => setEditPurchaseForm({...editPurchaseForm, date: e.target.value})} />
+            </div>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="edit_notes">Notes</Label>
+            <Input id="edit_notes" value={editPurchaseForm.notes} onChange={e => setEditPurchaseForm({...editPurchaseForm, notes: e.target.value})} />
+          </div>
+          <div className="flex justify-end pt-4 space-x-2">
+            <Button type="button" variant="outline" onClick={() => setIsEditModalOpen(false)}>Cancel</Button>
+            <Button type="submit">Save Changes</Button>
           </div>
         </form>
       </Modal>

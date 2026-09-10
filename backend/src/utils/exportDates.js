@@ -77,4 +77,25 @@ function formatExcelDateTime(value, timeZone) {
   return `${get('day')} ${get('month')} ${get('year')}, ${get('hour')}:${get('minute')} ${get('dayPeriod').toUpperCase()}`;
 }
 
-module.exports = { toExcelDate, formatExcelDate, formatExcelDateTime };
+// Format period label like "23 Jul 2026 – 17 Aug 2026" or "All Time"
+function buildPeriodLabel(period, startDate, endDate, timeZone) {
+  if (period === 'all' && !startDate && !endDate) {
+    return 'All Time';
+  }
+  if (startDate && endDate) {
+    const s = formatExcelDate(startDate, timeZone);
+    const e = formatExcelDate(endDate, timeZone);
+    if (s === e) return s;
+    return `${s} – ${e}`;
+  }
+  if (startDate) {
+    return `From ${formatExcelDate(startDate, timeZone)}`;
+  }
+  if (endDate) {
+    return `Up to ${formatExcelDate(endDate, timeZone)}`;
+  }
+  return 'All Time';
+}
+
+module.exports = { toExcelDate, formatExcelDate, formatExcelDateTime, buildPeriodLabel };
+

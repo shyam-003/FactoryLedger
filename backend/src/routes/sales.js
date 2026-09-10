@@ -7,6 +7,7 @@ const { AllocationError, receivePayment } = require('../services/allocationServi
 const { requireNotFutureDate, requireOwner, sameText, startOfDay } = require('../utils/recordGuards');
 const { generateSalesStatement } = require('../services/statementService');
 const { buildExportFilename } = require('../utils/exportFilename');
+const { buildPeriodLabel } = require('../utils/exportDates');
 
 const router = express.Router();
 router.use(auth);
@@ -84,11 +85,7 @@ router.get('/export', async (req, res) => {
       where: { id: req.user.company_id }
     });
 
-    let periodLabel = 'All Time';
-    if (period !== 'all') {
-      const fmt = (d) => format(d, 'dd MMM yyyy');
-      periodLabel = `${startDate ? fmt(startDate) : 'Beginning'} to ${endDate ? fmt(endDate) : 'Today'}`;
-    }
+    const periodLabel = buildPeriodLabel(period, startDate, endDate, tz);
 
     const workbook = generateSalesStatement({
       company,
@@ -254,19 +251,39 @@ router.post('/:id/payments', async (req, res) => {
 
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  const { work_description, notes } = req.body;
+  const { invoice_number, work_description, total_amount, date, notes } = req.body;
   try {
     const sale = await prisma.sale.findFirst({
       where: { id, company_id: req.user.company_id, is_active: true }
     });
     if (!sale) return res.status(404).json({ error: 'Sale not found' });
 
-    const trimmedDescription = (work_description || '').trim();
+    const trimmedDescription = work_description !== undefined ? (work_description || '').trim() : sale.work_description;
     if (!trimmedDescription) {
       return res.status(400).json({ error: 'Work description is required' });
     }
 
-    const saleDate = startOfDay(sale.date);
+    let newTotal = sale.total_amount;
+    if (total_amount !== undefined && total_amount !== null && total_amount !== '') {
+      newTotal = parseFloat(total_amount);
+      if (!Number.isFinite(newTotal) || newTotal <= 0) {
+        return res.status(400).json({ error: 'Total amount must be greater than zero' });
+      }
+      if (newTotal < sale.received_amount) {
+        return res.status(400).json({ error: `Total amount cannot be less than already received amount (₹${sale.received_amount})` });
+      }
+    }
+
+    if (date !== undefined && date !== null) {
+      if (!requireNotFutureDate(res, date, 'Sale date')) return;
+    }
+
+    const newPending = Math.max(0, Math.round((newTotal - sale.received_amount) * 100) / 100);
+    let newStatus = 'PENDING';
+    if (newPending <= 0.01) newStatus = 'PAID';
+    else if (sale.received_amount > 0.01) newStatus = 'PARTIAL';
+
+    const saleDate = date ? startOfDay(date) : startOfDay(sale.date);
     const possibleMatches = await prisma.sale.findMany({
       where: {
         company_id: req.user.company_id,
@@ -277,7 +294,7 @@ router.put('/:id', async (req, res) => {
           gte: saleDate,
           lt: new Date(saleDate.getTime() + 24 * 60 * 60 * 1000)
         },
-        total_amount: sale.total_amount
+        total_amount: newTotal
       }
     });
     const duplicate = possibleMatches.find(existing => sameText(existing.work_description, trimmedDescription));
@@ -287,7 +304,14 @@ router.put('/:id', async (req, res) => {
 
     const updatedSale = await prisma.sale.update({
       where: { id },
-      data: { work_description: trimmedDescription, notes }
+      data: {
+        work_description: trimmedDescription,
+        total_amount: newTotal,
+        pending_amount: newPending,
+        status: newStatus,
+        date: date ? new Date(date) : undefined,
+        notes: notes !== undefined ? notes : sale.notes
+      }
     });
     res.json(updatedSale);
   } catch (error) {
@@ -305,25 +329,43 @@ router.delete('/:id', async (req, res) => {
     });
     if (!sale) return res.status(404).json({ error: 'Sale not found' });
 
-    // Invoices with allocated payments cannot be deleted — the money is
-    // already applied. Payments must be reversed first (future feature).
-    const allocationCount = await prisma.paymentAllocation.count({ where: { sale_id: id } });
-    if (allocationCount > 0) {
-      return res.status(409).json({
-        error: 'This invoice has payments allocated to it and cannot be deleted. Reverse the payments first.'
-      });
-    }
-
     await prisma.$transaction(async (tx) => {
+      // 1. Mark sale as inactive
       await tx.sale.update({ where: { id }, data: { is_active: false } });
-      await tx.ledgerEntry.updateMany({
-        where: { company_id: req.user.company_id, reference_type: 'Sale', reference_id: id },
-        data: { is_active: false }
+
+      // 2. Delete ledger entries for this sale
+      await tx.ledgerEntry.deleteMany({
+        where: { company_id: req.user.company_id, reference_type: 'Sale', reference_id: id }
       });
+
+      // 3. Find payment allocations associated with this sale
+      const allocations = await tx.paymentAllocation.findMany({
+        where: { sale_id: id }
+      });
+      const paymentIds = [...new Set(allocations.map(a => a.payment_id))];
+
+      // 4. Delete allocations for this sale
+      await tx.paymentAllocation.deleteMany({
+        where: { sale_id: id }
+      });
+
+      // 5. For payments that only served this sale, delete the payment & its ledger entry
+      for (const paymentId of paymentIds) {
+        const remainingAllocations = await tx.paymentAllocation.count({
+          where: { payment_id: paymentId }
+        });
+        if (remainingAllocations === 0) {
+          await tx.payment.deleteMany({ where: { id: paymentId } });
+          await tx.ledgerEntry.deleteMany({
+            where: { company_id: req.user.company_id, reference_type: 'Payment', reference_id: paymentId }
+          });
+        }
+      }
     });
-    res.json({ message: 'Sale removed' });
+
+    res.json({ message: 'Sale removed successfully' });
   } catch (error) {
-    console.error(error);
+    console.error('[BACKEND] Failed to delete sale:', error);
     res.status(500).json({ error: 'Failed to remove sale' });
   }
 });

@@ -118,45 +118,47 @@ router.post('/', async (req, res) => {
 
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  const { title, notes } = req.body;
+  const { title, category, amount, date, notes } = req.body;
   try {
     const expense = await prisma.expense.findFirst({
       where: { id, company_id: req.user.company_id, is_active: true }
     });
     if (!expense) return res.status(404).json({ error: 'Expense not found' });
 
-    const trimmedTitle = (title || '').trim();
+    const trimmedTitle = title !== undefined ? (title || '').trim() : expense.title;
     if (!trimmedTitle) return res.status(400).json({ error: 'Expense title is required' });
 
-    const expenseDate = startOfDay(expense.date);
-    const possibleMatches = await prisma.expense.findMany({
-      where: {
-        company_id: req.user.company_id,
-        category: expense.category,
-        is_active: true,
-        NOT: { id },
-        date: {
-          gte: expenseDate,
-          lt: new Date(expenseDate.getTime() + 24 * 60 * 60 * 1000)
-        },
-        amount: expense.amount
+    const newCategory = category !== undefined ? category : expense.category;
+    let newAmount = expense.amount;
+    if (amount !== undefined && amount !== null && amount !== '') {
+      newAmount = parseFloat(amount);
+      if (!Number.isFinite(newAmount) || newAmount <= 0) {
+        return res.status(400).json({ error: 'Expense amount must be greater than zero' });
       }
-    });
-    const duplicate = possibleMatches.find(existing =>
-      sameText(existing.title, trimmedTitle) && sameOptionalText(existing.notes, notes)
-    );
-    if (duplicate) {
-      return res.status(409).json({ error: 'Expense already exists for this date, title, category, notes, and amount' });
+    }
+
+    if (date !== undefined && date !== null) {
+      if (!requireNotFutureDate(res, date, 'Expense date')) return;
     }
 
     const updatedExpense = await prisma.$transaction(async (tx) => {
       const updated = await tx.expense.update({
         where: { id },
-        data: { title: trimmedTitle, notes }
+        data: {
+          title: trimmedTitle,
+          category: newCategory,
+          amount: newAmount,
+          date: date ? new Date(date) : undefined,
+          notes: notes !== undefined ? notes : expense.notes
+        }
       });
       await tx.ledgerEntry.updateMany({
         where: { company_id: req.user.company_id, reference_type: 'Expense', reference_id: id },
-        data: { description: `Expense: ${trimmedTitle} (${expense.category})` }
+        data: {
+          amount: newAmount,
+          transaction_date: date ? new Date(date) : undefined,
+          description: `Expense: ${trimmedTitle} (${newCategory})`
+        }
       });
       return updated;
     });

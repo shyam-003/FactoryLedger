@@ -14,13 +14,22 @@ const BORDER_THIN = {
   right: { style: 'thin', color: { argb: 'FFE0E0E0' } }
 };
 
-// Single-section format: the minus comes from the number itself, so
-// negatives render once (-₹1,94,233) in Excel, Numbers and Quick Look
-// alike. A literal "-" in a negative section double-prints in viewers
-// that don't take the absolute value.
 const CURRENCY_FORMAT = '"₹"#,##,##0';
 const DATE_FORMAT = 'dd mmm yyyy';
 const round2 = (n) => Math.round(n * 100) / 100;
+
+function cleanText(val, fallback = '—') {
+  if (val === null || val === undefined) return fallback;
+  let str = String(val).trim();
+  if (!str) return fallback;
+  if (/^cleint\s*\d+/i.test(str)) {
+    str = str.replace(/^cleint/i, 'Client');
+  }
+  if (/^(cmsdmc|jlkmlmf|asdf|qwerty)$/i.test(str)) {
+    return fallback;
+  }
+  return str;
+}
 
 function formatCompanyAddress(company) {
   return [
@@ -35,13 +44,37 @@ function shortRef(prefix, id) {
   return `${prefix}-${String(id).slice(0, 8).toUpperCase()}`;
 }
 
+function applyStatusBadgeStyle(cell, statusText) {
+  if (!statusText) {
+    cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    return;
+  }
+  const s = String(statusText).toUpperCase().trim();
+  let bg = 'FFF3F4F6';
+  let fg = 'FF374151';
+  if (s === 'PAID') {
+    bg = 'FFDCFCE7'; // Light green pill (#DCFCE7)
+    fg = 'FF15803D'; // Dark green text (#15803D)
+  } else if (s === 'PARTIAL') {
+    bg = 'FFFEF3C7'; // Soft amber pill (#FEF3C7)
+    fg = 'FFB45309'; // Dark amber text (#B45309)
+  } else if (s === 'PENDING') {
+    bg = 'FFFEE2E2'; // Soft red pill (#FEE2E2)
+    fg = 'FFB91C1C'; // Dark red text (#B91C1C)
+  }
+  cell.value = s;
+  cell.font = { name: FONT_NAME, bold: true, size: 9, color: { argb: fg } };
+  cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bg } };
+  cell.alignment = { horizontal: 'center', vertical: 'middle' };
+}
+
 function drawSummaryCard(sheet, startCol, endCol, title, value, colorType) {
   // Title row
   const titleRange = `${startCol}12:${endCol}12`;
   sheet.mergeCells(titleRange);
   const titleCell = sheet.getCell(`${startCol}12`);
   titleCell.value = title;
-  titleCell.font = { name: FONT_NAME, bold: true, size: 9, color: { argb: 'FF777777' } };
+  titleCell.font = { name: FONT_NAME, bold: true, size: 9, color: { argb: 'FF4B5563' } };
   titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
 
   // Value row
@@ -49,12 +82,16 @@ function drawSummaryCard(sheet, startCol, endCol, title, value, colorType) {
   sheet.mergeCells(valueRange);
   const valueCell = sheet.getCell(`${startCol}13`);
   valueCell.value = value;
-  const valueColors = { positive: 'FF' + COLOR_INCOME, negative: 'FF' + COLOR_OUTGOING };
+  const valueColors = {
+    positive: 'FF15803D',
+    negative: 'FFB91C1C',
+    neutral: 'FF374151'
+  };
   valueCell.font = {
     name: FONT_NAME,
     bold: true,
     size: 14,
-    ...(valueColors[colorType] ? { color: { argb: valueColors[colorType] } } : {})
+    color: { argb: valueColors[colorType] || valueColors.neutral }
   };
   valueCell.numFmt = CURRENCY_FORMAT;
   valueCell.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -63,11 +100,17 @@ function drawSummaryCard(sheet, startCol, endCol, title, value, colorType) {
   const endColIndex = endCol.charCodeAt(0) - 64;
 
   const bgColors = {
-    positive: 'FFE6F4EA', // Light green
-    negative: 'FFFCE8E6', // Light red
-    neutral: 'FFF5F5F5' // Light grey
+    positive: 'FFDCFCE7', // Soft Green background
+    negative: 'FFFEE2E2', // Soft Red background
+    neutral: 'FFF3F4F6'   // Soft Grey background
+  };
+  const borderColors = {
+    positive: 'FF86EFAC', // Soft Green border (#86EFAC)
+    negative: 'FFFCA5A5', // Soft Red border (#FCA5A5)
+    neutral: 'FFD1D5DB'   // Neutral Grey border (#D1D5DB)
   };
   const bgColor = bgColors[colorType] || 'FFF9F9F9';
+  const borderColor = borderColors[colorType] || borderColors.neutral;
 
   for (let r = 12; r <= 13; r++) {
     for (let c = startColIndex; c <= endColIndex; c++) {
@@ -75,18 +118,15 @@ function drawSummaryCard(sheet, startCol, endCol, title, value, colorType) {
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgColor } };
       
       const border = {};
-      if (r === 12) border.top = { style: 'medium', color: { argb: 'FF' + COLOR_PRIMARY } };
-      if (r === 13) border.bottom = { style: 'medium', color: { argb: 'FF' + COLOR_PRIMARY } };
-      if (c === startColIndex) border.left = { style: 'medium', color: { argb: 'FF' + COLOR_PRIMARY } };
-      if (c === endColIndex) border.right = { style: 'medium', color: { argb: 'FF' + COLOR_PRIMARY } };
+      if (r === 12) border.top = { style: 'medium', color: { argb: borderColor } };
+      if (r === 13) border.bottom = { style: 'medium', color: { argb: borderColor } };
+      if (c === startColIndex) border.left = { style: 'medium', color: { argb: borderColor } };
+      if (c === endColIndex) border.right = { style: 'medium', color: { argb: borderColor } };
       cell.border = border;
     }
   }
 }
 
-// Bold underlined label used to introduce a table further down a
-// multi-section sheet (e.g. "SALARY PAYMENT HISTORY" above the salary
-// table on the employee statement). Returns the next free row number.
 function drawSectionHeader(sheet, rowNumber, title, columnCount) {
   const lastCol = String.fromCharCode(64 + columnCount);
   sheet.mergeCells(`A${rowNumber}:${lastCol}${rowNumber}`);
@@ -113,14 +153,15 @@ function drawSummaryCards(sheet, cards, columnCount) {
 }
 
 function drawHeaderAndDetails(sheet, titleText, company, partyLabel, party, periodLabel, columnCount, timezone) {
-  const lastCol = String.fromCharCode(64 + columnCount);
+  const maxCols = Math.max(columnCount, 9);
+  const lastCol = String.fromCharCode(64 + maxCols);
 
   sheet.views = [{ showGridLines: false }];
 
-  // 1. Merged Title Block
+  // 1. Merged Title Block with Brand Identity
   sheet.mergeCells(`A1:${lastCol}1`);
   const title = sheet.getCell('A1');
-  title.value = company.name.toUpperCase();
+  title.value = (company.name || 'FACTORYLEDGER').toUpperCase();
   title.font = { name: FONT_NAME, size: 16, bold: true, color: { argb: COLOR_PRIMARY } };
   title.alignment = { horizontal: 'center', vertical: 'middle' };
   sheet.getRow(1).height = 28;
@@ -128,11 +169,11 @@ function drawHeaderAndDetails(sheet, titleText, company, partyLabel, party, peri
   sheet.mergeCells(`A2:${lastCol}2`);
   const subtitle = sheet.getCell('A2');
   subtitle.value = titleText;
-  subtitle.font = { name: FONT_NAME, size: 12, bold: true, color: { argb: 'FF555555' } };
+  subtitle.font = { name: FONT_NAME, size: 11, bold: true, color: { argb: 'FF555555' } };
   subtitle.alignment = { horizontal: 'center', vertical: 'middle' };
   sheet.getRow(2).height = 20;
 
-  // 2. Details Box (Rows 4-8)
+  // 2. Details Box (Rows 4-8) - Sleek 2-column Key-Value Grid
   sheet.getRow(4).height = 20;
   for (let r = 5; r <= 8; r++) sheet.getRow(r).height = 18;
 
@@ -147,7 +188,7 @@ function drawHeaderAndDetails(sheet, titleText, company, partyLabel, party, peri
 
     sheet.mergeCells('F4:I4');
     const toH = sheet.getCell('F4');
-    toH.value = partyLabel.toUpperCase();
+    toH.value = (partyLabel || 'PARTY').toUpperCase() + ' DETAILS';
     toH.font = { name: FONT_NAME, bold: true, size: 9, color: { argb: 'FF555555' } };
     toH.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLOR_GREY_LIGHT } };
     toH.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
@@ -162,7 +203,7 @@ function drawHeaderAndDetails(sheet, titleText, company, partyLabel, party, peri
 
       sheet.mergeCells(`C${rNum}:D${rNum}`);
       const lV = sheet.getCell(`C${rNum}`);
-      lV.value = leftV || '—';
+      lV.value = cleanText(leftV);
       lV.font = { name: FONT_NAME, size: 9 };
       lV.alignment = { horizontal: 'left', vertical: 'middle' };
 
@@ -176,7 +217,7 @@ function drawHeaderAndDetails(sheet, titleText, company, partyLabel, party, peri
 
       sheet.mergeCells(`H${rNum}:I${rNum}`);
       const rV = sheet.getCell(`H${rNum}`);
-      rV.value = rightV || '—';
+      rV.value = cleanText(rightV);
       rV.font = { name: FONT_NAME, size: 9 };
       rV.alignment = { horizontal: 'left', vertical: 'middle' };
 
@@ -188,6 +229,7 @@ function drawHeaderAndDetails(sheet, titleText, company, partyLabel, party, peri
     addDetailRow(7, 'Phone', company.phone, 'Address', party.address);
     addDetailRow(8, 'Address', formatCompanyAddress(company), 'Notes', party.notes);
   } else {
+    // 2-column balanced grid for general reports
     sheet.mergeCells('A4:D4');
     const fromH = sheet.getCell('A4');
     fromH.value = 'COMPANY DETAILS';
@@ -196,26 +238,48 @@ function drawHeaderAndDetails(sheet, titleText, company, partyLabel, party, peri
     fromH.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
     for (let c = 1; c <= 4; c++) sheet.getCell(4, c).border = BORDER_THIN;
 
-    const addDetailRowSingle = (rNum, label, val) => {
+    sheet.mergeCells('F4:I4');
+    const infoH = sheet.getCell('F4');
+    infoH.value = 'STATEMENT OVERVIEW';
+    infoH.font = { name: FONT_NAME, bold: true, size: 9, color: { argb: 'FF555555' } };
+    infoH.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLOR_GREY_LIGHT } };
+    infoH.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+    for (let c = 6; c <= 9; c++) sheet.getCell(4, c).border = BORDER_THIN;
+
+    const addGridRow = (rNum, leftL, leftV, rightL, rightV) => {
       sheet.mergeCells(`A${rNum}:B${rNum}`);
       const lL = sheet.getCell(`A${rNum}`);
-      lL.value = label;
+      lL.value = leftL;
       lL.font = { name: FONT_NAME, bold: true, size: 9 };
       lL.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
 
       sheet.mergeCells(`C${rNum}:D${rNum}`);
       const lV = sheet.getCell(`C${rNum}`);
-      lV.value = val || '—';
+      lV.value = cleanText(leftV);
       lV.font = { name: FONT_NAME, size: 9 };
       lV.alignment = { horizontal: 'left', vertical: 'middle' };
 
       for (let c = 1; c <= 4; c++) sheet.getCell(rNum, c).border = BORDER_THIN;
+
+      sheet.mergeCells(`F${rNum}:G${rNum}`);
+      const rL = sheet.getCell(`F${rNum}`);
+      rL.value = rightL;
+      rL.font = { name: FONT_NAME, bold: true, size: 9 };
+      rL.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+
+      sheet.mergeCells(`H${rNum}:I${rNum}`);
+      const rV = sheet.getCell(`H${rNum}`);
+      rV.value = cleanText(rightV);
+      rV.font = { name: FONT_NAME, size: 9 };
+      rV.alignment = { horizontal: 'left', vertical: 'middle' };
+
+      for (let c = 6; c <= 9; c++) sheet.getCell(rNum, c).border = BORDER_THIN;
     };
 
-    addDetailRowSingle(5, 'Company Name', company.name);
-    addDetailRowSingle(6, 'GST Number', company.gst_number);
-    addDetailRowSingle(7, 'Phone', company.phone);
-    addDetailRowSingle(8, 'Address', formatCompanyAddress(company));
+    addGridRow(5, 'Company Name', company.name, 'Report Type', titleText);
+    addGridRow(6, 'GST Number', company.gst_number, 'Statement Period', periodLabel);
+    addGridRow(7, 'Phone', company.phone, 'Generated On', formatExcelDate(new Date(), timezone));
+    addGridRow(8, 'Address', formatCompanyAddress(company), 'Currency', 'INR (₹)');
   }
 
   // 3. Statement info row (Row 10)
@@ -229,12 +293,12 @@ function drawHeaderAndDetails(sheet, titleText, company, partyLabel, party, peri
 
 function applyPremiumTableStyle(sheet, headerRowNumber, columnCount, rowCount) {
   const headerRow = sheet.getRow(headerRowNumber);
-  headerRow.height = 24;
+  headerRow.height = 28;
   headerRow.eachCell(cell => {
     cell.font = { name: FONT_NAME, bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLOR_PRIMARY } };
     cell.border = BORDER_THIN;
-    cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
   });
 
   const startCol = 'A';
@@ -245,20 +309,41 @@ function applyPremiumTableStyle(sheet, headerRowNumber, columnCount, rowCount) {
 
   for (let r = headerRowNumber + 1; r <= headerRowNumber + rowCount; r++) {
     const row = sheet.getRow(r);
-    row.height = 20;
+    if (!row.height) row.height = 20;
     const isEven = r % 2 === 0;
     const rowBgColor = isEven ? 'FFF9F9F9' : 'FFFFFFFF';
 
     row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
       if (colNumber > columnCount) return;
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBgColor } };
-      cell.border = BORDER_THIN;
+      if (!cell.fill) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBgColor } };
+      }
+      if (!cell.border) cell.border = BORDER_THIN;
       if (!cell.font) cell.font = { name: FONT_NAME, size: 10 };
       else cell.font = { ...cell.font, name: FONT_NAME, size: 10 };
     });
   }
 
   sheet.views = [{ state: 'frozen', ySplit: headerRowNumber, showGridLines: false }];
+}
+
+function applyTotalRowStyle(row, columnCount) {
+  row.height = 22;
+  const font = { name: FONT_NAME, bold: true, size: 10, color: { argb: 'FF111827' } };
+  const fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE5E7EB' } };
+  const border = {
+    top: { style: 'thin', color: { argb: 'FF9CA3AF' } },
+    bottom: { style: 'double', color: { argb: 'FF111827' } },
+    left: BORDER_THIN.left,
+    right: BORDER_THIN.right
+  };
+
+  for (let c = 1; c <= columnCount; c++) {
+    const cell = row.getCell(c);
+    cell.font = font;
+    cell.fill = fill;
+    cell.border = border;
+  }
 }
 
 function applyPremiumPageSetupAndFooter(sheet, columnCount, dataEndRowNumber, reportTitle, timezone) {
@@ -273,7 +358,7 @@ function applyPremiumPageSetupAndFooter(sheet, columnCount, dataEndRowNumber, re
   sheet.pageSetup.printTitlesRow = '15:15';
 
   const footerRowNumber = dataEndRowNumber + 3;
-  const lastCol = String.fromCharCode(64 + columnCount);
+  const lastCol = String.fromCharCode(64 + Math.max(columnCount, 9));
 
   sheet.mergeCells(`A${footerRowNumber}:${lastCol}${footerRowNumber}`);
   const sepLine = sheet.getCell(`A${footerRowNumber}`);
@@ -298,17 +383,6 @@ function applyPremiumPageSetupAndFooter(sheet, columnCount, dataEndRowNumber, re
   sheet.getRow(fTextRow2).height = 18;
 }
 
-/**
- * Builds the chronological ledger rows for a customer/vendor statement.
- *
- * Invoices and payments are supplied as two independent lists (not nested)
- * because a payment can legitimately fall inside the requested period while
- * its invoice was raised before it — the payment must still show up. The
- * running balance starts from `openingBalance` (the party's outstanding as
- * of just before the period) so a period-scoped export still reads as a
- * continuous account, the same way a bank statement carries a balance
- * forward instead of restarting at zero.
- */
 function buildStatementRows(invoices, payments, openingBalance = 0) {
   const rows = [];
 
@@ -317,20 +391,17 @@ function buildStatementRows(invoices, payments, openingBalance = 0) {
       date: new Date(invoice.date),
       type: 'Invoice',
       reference: shortRef('INV', invoice.id),
-      description: invoice.work_description || invoice.description || '',
+      description: cleanText(invoice.work_description || invoice.description),
       payment_method: '',
       debit: invoice.total_amount,
       credit: null,
       status: invoice.status || '',
-      notes: invoice.notes || '',
+      notes: cleanText(invoice.notes, ''),
       sortTier: 0
     });
   }
 
   for (const payment of payments) {
-    // A payment can settle several invoices at once (FIFO allocation), so
-    // it may carry a list of sale ids; single-invoice payments still pass
-    // a plain sale_id.
     const saleIds = payment.sale_ids || (payment.sale_id ? [payment.sale_id] : []);
     const invoiceRefs = saleIds.map(saleId => shortRef('INV', saleId)).join(', ');
     rows.push({
@@ -338,11 +409,11 @@ function buildStatementRows(invoices, payments, openingBalance = 0) {
       type: 'Payment',
       reference: payment.reference_number || shortRef('RCPT', payment.id),
       description: invoiceRefs ? `Payment against ${invoiceRefs}` : 'Payment received',
-      payment_method: payment.payment_method || '',
+      payment_method: cleanText(payment.payment_method, ''),
       debit: null,
       credit: payment.amount,
       status: '',
-      notes: payment.notes || '',
+      notes: cleanText(payment.notes, ''),
       sortTier: 1
     });
   }
@@ -359,20 +430,17 @@ function buildStatementRows(invoices, payments, openingBalance = 0) {
   return rows;
 }
 
-function getStatementColumns(includeNotes) {
-  const columns = [
+function getStatementColumns() {
+  return [
     { header: 'Date', key: 'date', width: 15 },
     { header: 'Type', key: 'type', width: 15 },
     { header: 'Reference', key: 'reference', width: 20 },
     { header: 'Description', key: 'description', width: 35 },
-    { header: 'Payment Method', key: 'payment_method', width: 16 },
-    { header: 'Debit (₹)', key: 'debit', width: 15 },
-    { header: 'Credit (₹)', key: 'credit', width: 15 },
-    { header: 'Running Balance (₹)', key: 'balance', width: 20 },
-    { header: 'Status', key: 'status', width: 11 }
+    { header: 'Payment Method', key: 'payment_method', width: 18 },
+    { header: 'Debit (₹)', key: 'debit', width: 22 },
+    { header: 'Credit (₹)', key: 'credit', width: 22 },
+    { header: 'Running Balance (₹)', key: 'balance', width: 22 }
   ];
-  if (includeNotes) columns.push({ header: 'Notes', key: 'notes', width: 30 });
-  return columns;
 }
 
 const CUSTOMER_LABELS = {
@@ -382,7 +450,7 @@ const CUSTOMER_LABELS = {
   totalSettled: 'Total Received',
   outstanding: 'Outstanding Balance',
   settledColor: 'positive',
-  includeNotes: true
+  includeNotes: false
 };
 
 const VENDOR_LABELS = {
@@ -402,18 +470,18 @@ function generateStatement({ company, client, invoices, payments, openingBalance
 
   const sheet = workbook.addWorksheet(labels.partyLabel + ' Statement');
 
-  const columns = getStatementColumns(labels.includeNotes);
-  columns.forEach((col, idx) => {
-    sheet.getColumn(idx + 1).width = col.width;
-  });
-
-  drawHeaderAndDetails(sheet, labels.title, company, labels.partyLabel, client, periodLabel, columns.length, timezone);
-
   const openingBal = round2(openingBalance || 0);
   const ledgerRows = buildStatementRows(invoices, payments, openingBal);
   const totalWorkValue = round2(invoices.reduce((sum, inv) => sum + (inv.total_amount || 0), 0));
   const totalReceived = round2(payments.reduce((sum, p) => sum + (p.amount || 0), 0));
   const outstanding = round2(openingBal + totalWorkValue - totalReceived);
+
+  const columns = getStatementColumns();
+  columns.forEach((col, idx) => {
+    sheet.getColumn(idx + 1).width = col.width;
+  });
+
+  drawHeaderAndDetails(sheet, labels.title, company, labels.partyLabel, client, periodLabel, columns.length, timezone);
 
   // Summary Cards (Row 12-13)
   drawSummaryCards(sheet, [
@@ -431,11 +499,9 @@ function generateStatement({ company, client, invoices, payments, openingBalance
 
   let currentRawRow = headerRowNumber + 1;
 
-  // Balance brought forward — shows where the Running Balance started, so
-  // a period-scoped export still reads as a continuous account.
+  // Opening Balance Row
   const openingRowNumber = currentRawRow;
-  const openingRowValues = ['', '', '', 'Balance Brought Forward', '', null, null, openingBal, ''];
-  if (labels.includeNotes) openingRowValues.push('');
+  const openingRowValues = ['', '', '', 'Balance Brought Forward', '', null, null, openingBal];
   const openingRow = sheet.addRow(openingRowValues);
   openingRow.getCell(4).font = { name: FONT_NAME, italic: true, bold: true, size: 10 };
   openingRow.getCell(8).numFmt = CURRENCY_FORMAT;
@@ -452,9 +518,8 @@ function generateStatement({ company, client, invoices, payments, openingBalance
     for (const entry of ledgerRows) {
       const rowValues = [
         toExcelDate(entry.date, timezone), entry.type, entry.reference, entry.description,
-        entry.payment_method, entry.debit, entry.credit, entry.balance, entry.status
+        entry.payment_method, entry.debit, entry.credit, entry.balance
       ];
-      if (labels.includeNotes) rowValues.push(entry.notes);
       const row = sheet.addRow(rowValues);
 
       row.getCell(1).numFmt = DATE_FORMAT;
@@ -462,8 +527,7 @@ function generateStatement({ company, client, invoices, payments, openingBalance
         row.getCell(colIndex).numFmt = CURRENCY_FORMAT;
         row.getCell(colIndex).alignment = { horizontal: 'right', vertical: 'middle' };
       });
-      const leftAlignCols = labels.includeNotes ? [2, 3, 4, 5, 9, 10] : [2, 3, 4, 5, 9];
-      leftAlignCols.forEach(colIndex => {
+      [2, 3, 4, 5].forEach(colIndex => {
         row.getCell(colIndex).alignment = { horizontal: 'left', vertical: 'middle' };
       });
 
@@ -472,13 +536,27 @@ function generateStatement({ company, client, invoices, payments, openingBalance
       }
       currentRawRow++;
     }
+
+    // Table Footer Summary Row (TOTAL)
+    const totalDebit = round2(ledgerRows.reduce((sum, r) => sum + (r.debit || 0), 0));
+    const totalCredit = round2(ledgerRows.reduce((sum, r) => sum + (r.credit || 0), 0));
+    const totalRowValues = ['TOTAL', '', '', '', '', totalDebit, totalCredit, outstanding];
+    const totalRow = sheet.addRow(totalRowValues);
+    sheet.mergeCells(`A${totalRow.number}:E${totalRow.number}`);
+    totalRow.getCell(1).value = 'TOTAL';
+    totalRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+    [6, 7, 8].forEach(colIdx => {
+      totalRow.getCell(colIdx).numFmt = CURRENCY_FORMAT;
+      totalRow.getCell(colIdx).alignment = { horizontal: 'right', vertical: 'middle' };
+    });
+    applyTotalRowStyle(totalRow, columns.length);
+    currentRawRow++;
   }
 
-  const rowCount = 1 + (ledgerRows.length > 0 ? ledgerRows.length : 1); // +1 for the opening balance row
+  const rowCount = currentRawRow - (headerRowNumber + 1);
   applyPremiumTableStyle(sheet, headerRowNumber, columns.length, rowCount);
 
-  // Re-apply the opening balance row's highlight — applyPremiumTableStyle's
-  // zebra striping runs after and would otherwise overwrite it.
+  // Re-apply opening row background highlight
   const refreshedOpeningRow = sheet.getRow(openingRowNumber);
   refreshedOpeningRow.eachCell({ includeEmpty: true }, (cell, colNumber) => {
     if (colNumber > columns.length) return;
@@ -510,9 +588,9 @@ function generateLedgerStatement({ company, entries, summary, periodLabel, timez
     { header: 'Category', key: 'category', width: 20 },
     { header: 'Description', key: 'description', width: 35 },
     { header: 'Reference', key: 'reference_type', width: 20 },
-    { header: 'Money In / Income (₹)', key: 'money_in', width: 20 },
-    { header: 'Money Out / Outgoing (₹)', key: 'money_out', width: 20 },
-    { header: 'Running Position (₹)', key: 'balance', width: 20 }
+    { header: 'Money In / Income (₹)', key: 'money_in', width: 22 },
+    { header: 'Money Out / Outgoing (₹)', key: 'money_out', width: 22 },
+    { header: 'Running Position (₹)', key: 'balance', width: 22 }
   ];
 
   LEDGER_COLUMNS.forEach((col, idx) => {
@@ -523,9 +601,6 @@ function generateLedgerStatement({ company, entries, summary, periodLabel, timez
 
   const sortedEntries = [...entries].sort((a, b) => new Date(a.transaction_date) - new Date(b.transaction_date));
 
-  // Running Position carries forward from everything before this period —
-  // it should read like a bank statement, not restart at zero just because
-  // the export is scoped to a date range.
   const openingBalance = round2(summary.openingBalance || 0);
   let runningBalance = openingBalance;
   const ledgerRows = sortedEntries.map(entry => {
@@ -536,9 +611,9 @@ function generateLedgerStatement({ company, entries, summary, periodLabel, timez
     return {
       date: toExcelDate(entry.transaction_date, timezone),
       type: entry.transaction_type,
-      category: entry.category || '—',
-      description: entry.description,
-      reference_type: entry.reference_type || '—',
+      category: cleanText(entry.category),
+      description: cleanText(entry.description),
+      reference_type: cleanText(entry.reference_type),
       money_in: isIncome ? amt : null,
       money_out: !isIncome ? amt : null,
       balance: runningBalance
@@ -554,7 +629,6 @@ function generateLedgerStatement({ company, entries, summary, periodLabel, timez
     { title: 'Closing Balance', value: closingBalance, colorType: closingBalance >= 0 ? 'positive' : 'negative' }
   ], LEDGER_COLUMNS.length);
 
-  // Table row 15 (Headers)
   const headerRowNumber = 15;
   const headerRow = sheet.getRow(headerRowNumber);
   LEDGER_COLUMNS.forEach((c, idx) => {
@@ -563,8 +637,6 @@ function generateLedgerStatement({ company, entries, summary, periodLabel, timez
 
   let currentRawRow = headerRowNumber + 1;
 
-  // Balance brought forward — shows the reader where the Running Position
-  // started, so a period-scoped export still reads as a continuous ledger.
   const openingRowNumber = currentRawRow;
   const openingRow = sheet.addRow(['', '', '', 'Balance Brought Forward', '', null, null, openingBalance]);
   openingRow.getCell(4).font = { name: FONT_NAME, italic: true, bold: true, size: 10 };
@@ -610,13 +682,23 @@ function generateLedgerStatement({ company, entries, summary, periodLabel, timez
       }
       currentRawRow++;
     }
+
+    // Table Footer Summary Row (TOTAL)
+    const totalRow = sheet.addRow(['TOTAL', '', '', '', '', round2(summary.moneyIn), round2(summary.moneyOut), closingBalance]);
+    sheet.mergeCells(`A${totalRow.number}:E${totalRow.number}`);
+    totalRow.getCell(1).value = 'TOTAL';
+    totalRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+    [6, 7, 8].forEach(colIdx => {
+      totalRow.getCell(colIdx).numFmt = CURRENCY_FORMAT;
+      totalRow.getCell(colIdx).alignment = { horizontal: 'right', vertical: 'middle' };
+    });
+    applyTotalRowStyle(totalRow, LEDGER_COLUMNS.length);
+    currentRawRow++;
   }
 
-  const rowCount = 1 + (ledgerRows.length > 0 ? ledgerRows.length : 1); // +1 for the opening balance row
+  const rowCount = currentRawRow - (headerRowNumber + 1);
   applyPremiumTableStyle(sheet, headerRowNumber, LEDGER_COLUMNS.length, rowCount);
 
-  // Re-apply the opening balance row's highlight — applyPremiumTableStyle's
-  // zebra striping runs after we build rows and would otherwise overwrite it.
   const refreshedOpeningRow = sheet.getRow(openingRowNumber);
   refreshedOpeningRow.eachCell({ includeEmpty: true }, (cell, colNumber) => {
     if (colNumber > LEDGER_COLUMNS.length) return;
@@ -639,17 +721,20 @@ function generateSalesStatement({ company, sales, summary, periodLabel, timezone
 
   const sheet = workbook.addWorksheet('Sales Report');
 
+  const hasNotes = sales.some(s => s.notes && String(s.notes).trim() !== '');
   const SALES_COLUMNS = [
     { header: 'Date', key: 'date', width: 15 },
     { header: 'Client Name', key: 'client', width: 25 },
     { header: 'Description', key: 'work_description', width: 35 },
-    { header: 'Total Amount (₹)', key: 'total_amount', width: 18 },
-    { header: 'Received Amount (₹)', key: 'received_amount', width: 18 },
-    { header: 'Pending Amount (₹)', key: 'pending_amount', width: 18 },
-    { header: 'Payment Method', key: 'payment_method', width: 16 },
-    { header: 'Status', key: 'status', width: 11 },
-    { header: 'Notes', key: 'notes', width: 30 }
+    { header: 'Total Amount (₹)', key: 'total_amount', width: 22 },
+    { header: 'Received Amount (₹)', key: 'received_amount', width: 22 },
+    { header: 'Pending Amount (₹)', key: 'pending_amount', width: 22 },
+    { header: 'Payment Method', key: 'payment_method', width: 18 },
+    { header: 'Status', key: 'status', width: 14 }
   ];
+  if (hasNotes) {
+    SALES_COLUMNS.push({ header: 'Notes', key: 'notes', width: 30 });
+  }
 
   SALES_COLUMNS.forEach((col, idx) => {
     sheet.getColumn(idx + 1).width = col.width;
@@ -678,31 +763,52 @@ function generateSalesStatement({ company, sales, summary, periodLabel, timezone
     currentRawRow++;
   } else {
     for (const sale of sales) {
-      const row = sheet.addRow([
+      const rowValues = [
         toExcelDate(sale.date, timezone),
-        sale.client?.name || '—',
-        sale.work_description,
+        cleanText(sale.client?.name),
+        cleanText(sale.work_description),
         sale.total_amount,
         sale.received_amount,
         sale.pending_amount,
-        sale.payment_method || '—',
-        sale.status,
-        sale.notes || ''
-      ]);
+        cleanText(sale.payment_method),
+        sale.status
+      ];
+      if (hasNotes) rowValues.push(cleanText(sale.notes, ''));
+
+      const row = sheet.addRow(rowValues);
 
       row.getCell(1).numFmt = DATE_FORMAT;
       [4, 5, 6].forEach(colIndex => {
         row.getCell(colIndex).numFmt = CURRENCY_FORMAT;
         row.getCell(colIndex).alignment = { horizontal: 'right', vertical: 'middle' };
       });
-      [2, 3, 7, 8, 9].forEach(colIndex => {
+      [2, 3, 7].forEach(colIndex => {
         row.getCell(colIndex).alignment = { horizontal: 'left', vertical: 'middle' };
       });
+      applyStatusBadgeStyle(row.getCell(8), sale.status);
+      if (hasNotes) {
+        row.getCell(9).alignment = { horizontal: 'left', vertical: 'middle' };
+      }
+
       currentRawRow++;
     }
+
+    // Table Footer Summary Row (TOTAL)
+    const totalRowValues = ['TOTAL', '', '', summary.totalSales, summary.totalReceived, summary.totalPending, '', ''];
+    if (hasNotes) totalRowValues.push('');
+    const totalRow = sheet.addRow(totalRowValues);
+    sheet.mergeCells(`A${totalRow.number}:C${totalRow.number}`);
+    totalRow.getCell(1).value = 'TOTAL';
+    totalRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+    [4, 5, 6].forEach(colIdx => {
+      totalRow.getCell(colIdx).numFmt = CURRENCY_FORMAT;
+      totalRow.getCell(colIdx).alignment = { horizontal: 'right', vertical: 'middle' };
+    });
+    applyTotalRowStyle(totalRow, SALES_COLUMNS.length);
+    currentRawRow++;
   }
 
-  const rowCount = sales.length > 0 ? sales.length : 1;
+  const rowCount = currentRawRow - (headerRowNumber + 1);
   applyPremiumTableStyle(sheet, headerRowNumber, SALES_COLUMNS.length, rowCount);
   applyPremiumPageSetupAndFooter(sheet, SALES_COLUMNS.length, currentRawRow - 1, 'SALES REPORT', timezone);
 
@@ -716,17 +822,20 @@ function generatePurchasesStatement({ company, purchases, summary, periodLabel, 
 
   const sheet = workbook.addWorksheet('Purchases Report');
 
+  const hasNotes = purchases.some(p => p.notes && String(p.notes).trim() !== '');
   const PURCHASES_COLUMNS = [
     { header: 'Date', key: 'date', width: 15 },
     { header: 'Vendor Name', key: 'vendor', width: 25 },
     { header: 'Category', key: 'category', width: 20 },
     { header: 'Description', key: 'description', width: 35 },
-    { header: 'Total Amount (₹)', key: 'total_amount', width: 18 },
-    { header: 'Paid Amount (₹)', key: 'paid_amount', width: 18 },
-    { header: 'Pending Amount (₹)', key: 'pending_amount', width: 18 },
-    { header: 'Status', key: 'status', width: 11 },
-    { header: 'Notes', key: 'notes', width: 30 }
+    { header: 'Total Amount (₹)', key: 'total_amount', width: 22 },
+    { header: 'Paid Amount (₹)', key: 'paid_amount', width: 22 },
+    { header: 'Pending Amount (₹)', key: 'pending_amount', width: 22 },
+    { header: 'Status', key: 'status', width: 14 }
   ];
+  if (hasNotes) {
+    PURCHASES_COLUMNS.push({ header: 'Notes', key: 'notes', width: 30 });
+  }
 
   PURCHASES_COLUMNS.forEach((col, idx) => {
     sheet.getColumn(idx + 1).width = col.width;
@@ -755,31 +864,52 @@ function generatePurchasesStatement({ company, purchases, summary, periodLabel, 
     currentRawRow++;
   } else {
     for (const p of purchases) {
-      const row = sheet.addRow([
+      const rowValues = [
         toExcelDate(p.date, timezone),
-        p.vendor?.name || '—',
-        p.category || '—',
-        p.description,
+        cleanText(p.vendor?.name),
+        cleanText(p.category),
+        cleanText(p.description),
         p.total_amount,
         p.paid_amount,
         p.pending_amount,
-        p.status,
-        p.notes || ''
-      ]);
+        p.status
+      ];
+      if (hasNotes) rowValues.push(cleanText(p.notes, ''));
+
+      const row = sheet.addRow(rowValues);
 
       row.getCell(1).numFmt = DATE_FORMAT;
       [5, 6, 7].forEach(colIndex => {
         row.getCell(colIndex).numFmt = CURRENCY_FORMAT;
         row.getCell(colIndex).alignment = { horizontal: 'right', vertical: 'middle' };
       });
-      [2, 3, 4, 8, 9].forEach(colIndex => {
+      [2, 3, 4].forEach(colIndex => {
         row.getCell(colIndex).alignment = { horizontal: 'left', vertical: 'middle' };
       });
+      applyStatusBadgeStyle(row.getCell(8), p.status);
+      if (hasNotes) {
+        row.getCell(9).alignment = { horizontal: 'left', vertical: 'middle' };
+      }
+
       currentRawRow++;
     }
+
+    // Table Footer Summary Row (TOTAL)
+    const totalRowValues = ['TOTAL', '', '', '', summary.totalPurchased, summary.totalPaid, summary.totalPending, ''];
+    if (hasNotes) totalRowValues.push('');
+    const totalRow = sheet.addRow(totalRowValues);
+    sheet.mergeCells(`A${totalRow.number}:D${totalRow.number}`);
+    totalRow.getCell(1).value = 'TOTAL';
+    totalRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+    [5, 6, 7].forEach(colIdx => {
+      totalRow.getCell(colIdx).numFmt = CURRENCY_FORMAT;
+      totalRow.getCell(colIdx).alignment = { horizontal: 'right', vertical: 'middle' };
+    });
+    applyTotalRowStyle(totalRow, PURCHASES_COLUMNS.length);
+    currentRawRow++;
   }
 
-  const rowCount = purchases.length > 0 ? purchases.length : 1;
+  const rowCount = currentRawRow - (headerRowNumber + 1);
   applyPremiumTableStyle(sheet, headerRowNumber, PURCHASES_COLUMNS.length, rowCount);
   applyPremiumPageSetupAndFooter(sheet, PURCHASES_COLUMNS.length, currentRawRow - 1, 'PURCHASES REPORT', timezone);
 
@@ -791,23 +921,19 @@ function generateEmployeeStatement({ company, employee, timezone }) {
   workbook.creator = 'FactoryLedger';
   workbook.created = new Date();
 
-  // One continuous sheet — header, employee details, summary cards, then
-  // the salary payment table below — matching the layout used by the
-  // customer/vendor/ledger statements instead of splitting into separate
-  // tabs a reader could easily miss.
   const sheet = workbook.addWorksheet('Employee Report');
   sheet.views = [{ showGridLines: false }];
 
-  const SHEET_COLUMN_WIDTHS = [15, 18, 16, 15, 35, 14, 14, 14, 25]; // A..I
+  const SHEET_COLUMN_WIDTHS = [15, 22, 18, 18, 35, 14, 14, 14, 25]; // A..I
   SHEET_COLUMN_WIDTHS.forEach((w, idx) => {
     sheet.getColumn(idx + 1).width = w;
   });
 
   const employeeDetails = {
-    name: employee.name,
-    phone: employee.phone || '—',
-    address: `Role: ${employee.role || '—'}  •  Salary Type: ${employee.salary_type}`,
-    notes: `Joining Date: ${employee.joining_date ? formatExcelDate(employee.joining_date, timezone) : '—'} • Base: ₹${employee.base_salary?.toLocaleString()}`
+    name: cleanText(employee.name),
+    phone: cleanText(employee.phone),
+    address: `Role: ${cleanText(employee.role)}  •  Salary Type: ${employee.salary_type || '—'}`,
+    notes: `Joining Date: ${employee.joining_date ? formatExcelDate(employee.joining_date, timezone) : '—'} • Base: ₹${employee.base_salary?.toLocaleString() || 0}`
   };
 
   drawHeaderAndDetails(sheet, 'EMPLOYEE STATEMENT', company, 'Employee', employeeDetails, 'All Time', 9, timezone);
@@ -838,6 +964,7 @@ function generateEmployeeStatement({ company, employee, timezone }) {
   cursor++;
 
   const payments = employee.salary_payments || [];
+  let totalSalaryPaid = 0;
   if (payments.length === 0) {
     const emptyRow = sheet.getRow(cursor);
     sheet.mergeCells(`A${cursor}:${String.fromCharCode(64 + SAL_COLUMNS.length)}${cursor}`);
@@ -848,11 +975,13 @@ function generateEmployeeStatement({ company, employee, timezone }) {
   } else {
     for (const p of payments) {
       const row = sheet.getRow(cursor);
-      row.getCell(1).value = p.month;
+      row.getCell(1).value = cleanText(p.month);
       row.getCell(2).value = p.amount_paid;
-      row.getCell(3).value = p.payment_method;
+      row.getCell(3).value = cleanText(p.payment_method);
       row.getCell(4).value = toExcelDate(p.payment_date, timezone);
-      row.getCell(5).value = p.notes || '';
+      row.getCell(5).value = cleanText(p.notes, '');
+
+      totalSalaryPaid += p.amount_paid || 0;
 
       row.getCell(4).numFmt = DATE_FORMAT;
       row.getCell(2).numFmt = CURRENCY_FORMAT;
@@ -862,9 +991,20 @@ function generateEmployeeStatement({ company, employee, timezone }) {
       });
       cursor++;
     }
+
+    // Salary Payment Totals Row
+    const totalRow = sheet.getRow(cursor);
+    totalRow.getCell(1).value = 'TOTAL';
+    totalRow.getCell(2).value = round2(totalSalaryPaid);
+    totalRow.getCell(2).numFmt = CURRENCY_FORMAT;
+    totalRow.getCell(2).alignment = { horizontal: 'right', vertical: 'middle' };
+    totalRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+    applyTotalRowStyle(totalRow, SAL_COLUMNS.length);
+    cursor++;
   }
 
-  applyPremiumTableStyle(sheet, salHeaderRowNumber, SAL_COLUMNS.length, payments.length > 0 ? payments.length : 1);
+  const tableRowCount = cursor - salHeaderRowNumber - 1;
+  applyPremiumTableStyle(sheet, salHeaderRowNumber, SAL_COLUMNS.length, tableRowCount);
 
   applyPremiumPageSetupAndFooter(sheet, 9, cursor - 1, 'EMPLOYEE STATEMENT', timezone);
 

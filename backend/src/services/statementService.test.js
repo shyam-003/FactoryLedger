@@ -83,11 +83,11 @@ describe('generateCustomerStatement', () => {
   const company = { name: 'Test Factory', phone: '123', gst_number: 'GST123', city: 'Jodhpur' };
   const client = { name: 'Acme Co', phone: '456', address: 'MG Road' };
 
-  test('builds a workbook with the Customer Statement sheet, including a Notes column', async () => {
+  test('builds a workbook with the Customer Statement sheet, omitting Status and Notes columns', async () => {
     const workbook = generateCustomerStatement({
       company,
       client,
-      invoices: [invoice()],
+      invoices: [invoice({ notes: 'Test note' })],
       payments: [],
       periodLabel: 'All Time'
     });
@@ -97,7 +97,9 @@ describe('generateCustomerStatement', () => {
     expect(sheet.getCell('A2').value).toBe('CUSTOMER ACCOUNT STATEMENT');
 
     const headerRow = sheet.getRow(15).values.filter(Boolean);
-    expect(headerRow).toContain('Notes');
+    expect(headerRow).not.toContain('Notes');
+    expect(headerRow).not.toContain('Status');
+    expect(headerRow).toEqual(['Date', 'Type', 'Reference', 'Description', 'Payment Method', 'Debit (₹)', 'Credit (₹)', 'Running Balance (₹)']);
   });
 
   test('handles an empty dataset without throwing', () => {
@@ -128,7 +130,7 @@ describe('generateVendorStatement', () => {
   const company = { name: 'Test Factory', phone: '123', gst_number: 'GST123', city: 'Jodhpur' };
   const vendor = { name: 'Acme Supplies', phone: '456', address: 'MG Road' };
 
-  test('omits the Notes column', () => {
+  test('omits the Status and Notes columns', () => {
     const workbook = generateVendorStatement({
       company,
       client: vendor,
@@ -139,6 +141,6 @@ describe('generateVendorStatement', () => {
     const sheet = workbook.getWorksheet('Vendor Statement');
     const headerRow = sheet.getRow(15).values.filter(Boolean);
     expect(headerRow).not.toContain('Notes');
-    expect(headerRow).toContain('Status');
+    expect(headerRow).not.toContain('Status');
   });
 });
