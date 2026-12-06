@@ -6,6 +6,7 @@ import { Button } from './ui/Button';
 import { Input, Label } from './ui/Input';
 import { Modal } from './ui/Modal';
 import api from '../lib/api';
+import { AMOUNT_EPSILON, formatINR as inr, hasAtMostTwoDecimals, isValidDecimalInput, round2 } from '../utils/amount';
 
 const PAYMENT_METHODS = ['Cash', 'UPI', 'Cheque', 'Bank Transfer', 'Other'];
 
@@ -16,8 +17,6 @@ const emptyForm = () => ({
   reference_number: '',
   notes: ''
 });
-
-const inr = (n) => `₹${(n || 0).toLocaleString('en-IN')}`;
 
 /**
  * Receive Payment workflow: records a customer-level payment and settles it
@@ -36,7 +35,7 @@ export default function ReceivePaymentDialog({ isOpen, onClose, clientId, client
   const [saving, setSaving] = useState(false);
 
   const today = new Date().toISOString().split('T')[0];
-  const amount = parseFloat(form.amount) || 0;
+  const amount = round2(parseFloat(form.amount) || 0);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -63,31 +62,37 @@ export default function ReceivePaymentDialog({ isOpen, onClose, clientId, client
   }, [isOpen, clientId]);
 
   const manualTotal = useMemo(
-    () => Object.values(manualAllocations).reduce((sum, v) => sum + (parseFloat(v) || 0), 0),
+    () => round2(Object.values(manualAllocations).reduce((sum, v) => sum + (parseFloat(v) || 0), 0)),
     [manualAllocations]
   );
-  const remainingToAllocate = Math.round((amount - manualTotal) * 100) / 100;
+  const remainingToAllocate = round2(amount - manualTotal);
 
   const manualErrors = useMemo(() => {
     const errors = [];
     for (const sale of pendingSales) {
-      const allocated = parseFloat(manualAllocations[sale.id]) || 0;
-      if (allocated < 0) errors.push(`Allocation for "${sale.work_description}" cannot be negative`);
-      if (allocated > sale.pending_amount) {
-        errors.push(`Allocation for "${sale.work_description}" exceeds its pending amount ${inr(sale.pending_amount)}`);
+      const label = sale.work_description || 'Sales invoice';
+      const raw = manualAllocations[sale.id];
+      if (raw !== undefined && raw !== '' && !hasAtMostTwoDecimals(raw)) {
+        errors.push(`Allocation for "${label}" can have at most 2 decimal places`);
+        continue;
+      }
+      const allocated = round2(parseFloat(raw) || 0);
+      if (allocated < 0) errors.push(`Allocation for "${label}" cannot be negative`);
+      if (allocated > round2(sale.pending_amount) + AMOUNT_EPSILON) {
+        errors.push(`Allocation for "${label}" exceeds its pending amount ${inr(sale.pending_amount)}`);
       }
     }
-    if (amount > 0 && manualTotal > amount) errors.push('Allocated total cannot exceed the payment amount');
+    if (amount > 0 && manualTotal > amount + AMOUNT_EPSILON) errors.push('Allocated total cannot exceed the payment amount');
     return errors;
   }, [pendingSales, manualAllocations, manualTotal, amount]);
 
   const validateForm = () => {
-    if (!amount || amount <= 0) {
-      toast.error('Please enter a payment amount greater than zero');
+    if (!form.amount || !hasAtMostTwoDecimals(form.amount)) {
+      toast.error('Please enter a valid payment amount with at most 2 decimal places');
       return false;
     }
-    if (amount > outstanding) {
-      toast.error(`Payment exceeds outstanding balance of ${inr(outstanding)}`);
+    if (!amount || amount <= 0) {
+      toast.error('Please enter a payment amount greater than zero');
       return false;
     }
     return true;
@@ -101,8 +106,8 @@ export default function ReceivePaymentDialog({ isOpen, onClose, clientId, client
         toast.error(manualErrors[0]);
         return;
       }
-      if (Math.abs(remainingToAllocate) > 0.01) {
-        toast.error(`Payment must be fully allocated — ${inr(remainingToAllocate)} remaining`);
+      if (remainingToAllocate < -AMOUNT_EPSILON) {
+        toast.error('Allocated total cannot exceed the payment amount');
         return;
       }
       await handleSave();
@@ -141,7 +146,16 @@ export default function ReceivePaymentDialog({ isOpen, onClose, clientId, client
       }
       const response = await api.post('/payments', payload);
       const count = response.data.allocations.length;
-      toast.success(`Payment of ${inr(amount)} recorded across ${count} invoice${count === 1 ? '' : 's'}`);
+      const unallocated = response.data.unallocated || 0;
+      if (count === 0) {
+        toast.success(`Advance payment of ${inr(amount)} recorded`);
+      } else if (unallocated > AMOUNT_EPSILON) {
+        toast.success(
+          `Payment of ${inr(amount)} recorded across ${count} invoice${count === 1 ? '' : 's'} (${inr(unallocated)} advance)`
+        );
+      } else {
+        toast.success(`Payment of ${inr(amount)} recorded across ${count} invoice${count === 1 ? '' : 's'}`);
+      }
       onSaved?.();
       onClose();
     } catch (error) {
@@ -169,10 +183,11 @@ export default function ReceivePaymentDialog({ isOpen, onClose, clientId, client
               <Input
                 id="rp-amount"
                 type="number"
-                min="1"
+                step="0.01"
+                min="0.01"
                 required
                 value={form.amount}
-                onChange={e => setForm({ ...form, amount: e.target.value })}
+                onChange={e => isValidDecimalInput(e.target.value) && setForm({ ...form, amount: e.target.value })}
               />
             </div>
             <div className="space-y-2">
@@ -262,7 +277,7 @@ export default function ReceivePaymentDialog({ isOpen, onClose, clientId, client
                     {pendingSales.map(sale => (
                       <div key={sale.id} className="flex items-center gap-3 bg-card border border-border rounded-lg px-3 py-2">
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium truncate">{sale.work_description}</p>
+                          <p className="text-sm font-medium truncate">{sale.work_description || 'Sales invoice'}</p>
                           <p className="text-xs text-muted-foreground">
                             {format(new Date(sale.date), 'dd MMM yyyy')} · Total {inr(sale.total_amount)} · Pending <span className="text-orange-600 font-semibold">{inr(sale.pending_amount)}</span>
                           </p>
@@ -270,12 +285,13 @@ export default function ReceivePaymentDialog({ isOpen, onClose, clientId, client
                         <div className="w-28 shrink-0">
                           <Input
                             type="number"
+                            step="0.01"
                             min="0"
                             max={sale.pending_amount}
                             placeholder="0"
                             className="h-8 text-right text-sm"
                             value={manualAllocations[sale.id] ?? ''}
-                            onChange={e => setManualAllocations({ ...manualAllocations, [sale.id]: e.target.value })}
+                            onChange={e => isValidDecimalInput(e.target.value) && setManualAllocations({ ...manualAllocations, [sale.id]: e.target.value })}
                           />
                         </div>
                       </div>
@@ -291,9 +307,9 @@ export default function ReceivePaymentDialog({ isOpen, onClose, clientId, client
                       <p className="font-bold text-emerald-600">{inr(manualTotal)}</p>
                     </div>
                     <div>
-                      <p className="text-xs text-muted-foreground">Remaining to Allocate</p>
-                      <p className={`font-bold ${Math.abs(remainingToAllocate) > 0.01 ? 'text-orange-600' : 'text-emerald-600'}`}>
-                        {inr(remainingToAllocate)}
+                      <p className="text-xs text-muted-foreground">Advance / Unallocated</p>
+                      <p className={`font-bold ${remainingToAllocate < -AMOUNT_EPSILON ? 'text-red-600' : 'text-primary'}`}>
+                        {inr(Math.max(0, remainingToAllocate))}
                       </p>
                     </div>
                   </div>
@@ -317,15 +333,26 @@ export default function ReceivePaymentDialog({ isOpen, onClose, clientId, client
         /* FIFO preview step */
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            {inr(amount)} from <strong className="text-foreground">{clientName}</strong> will be settled against
-            the oldest pending invoices first:
+            {preview?.allocations?.length > 0
+              ? (
+                <>
+                  {inr(amount)} from <strong className="text-foreground">{clientName}</strong> will be settled against
+                  the oldest pending invoices first:
+                </>
+              )
+              : (
+                <>
+                  <strong className="text-foreground">{clientName}</strong> has no pending invoices — the full{' '}
+                  <strong className="text-foreground">{inr(amount)}</strong> will be recorded as Advance / On Account credit.
+                </>
+              )}
           </p>
           <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
             {preview?.allocations.map(a => (
               <div key={a.sale_id} className="flex items-center gap-3 bg-card border border-border rounded-lg px-3 py-2.5">
                 <CheckCircle2 size={18} className={a.will_be_paid ? 'text-emerald-500 shrink-0' : 'text-blue-500 shrink-0'} />
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium truncate">{a.work_description}</p>
+                  <p className="text-sm font-medium truncate">{a.work_description || 'Sales invoice'}</p>
                   <p className="text-xs text-muted-foreground">
                     {format(new Date(a.date), 'dd MMM yyyy')} · {a.will_be_paid ? 'Fully paid' : `Partial — ${inr(a.pending_amount - a.allocated_amount)} will remain`}
                   </p>
@@ -333,6 +360,18 @@ export default function ReceivePaymentDialog({ isOpen, onClose, clientId, client
                 <span className="text-sm font-semibold shrink-0">{inr(a.allocated_amount)}</span>
               </div>
             ))}
+            {(preview?.unallocated || 0) > AMOUNT_EPSILON && (
+              <div className="flex items-center gap-3 bg-muted/50 border border-border rounded-lg px-3 py-2.5">
+                <CheckCircle2 size={18} className="text-primary shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-medium">Advance / On Account Credit</p>
+                  <p className="text-xs text-muted-foreground">
+                    Excess amount recorded as client advance balance
+                  </p>
+                </div>
+                <span className="text-sm font-semibold text-primary shrink-0">{inr(preview.unallocated)}</span>
+              </div>
+            )}
           </div>
           <div className="flex items-center justify-between border-t border-border pt-3">
             <span className="text-sm font-semibold">Total Allocation</span>

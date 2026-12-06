@@ -20,20 +20,22 @@ model Company {
   state           String?
   country         String?
   pincode         String?
-  website         String?
-  logo_url        String?
-  created_at      DateTime        @default(now())
-  updated_at      DateTime        @updatedAt
-  attendances     Attendance[]
-  clients         Client[]
-  employees       Employee[]
-  expenses        Expense[]
-  ledger_entries  LedgerEntry[]
-  purchases       Purchase[]
-  salary_payments SalaryPayment[]
-  sales           Sale[]
-  users           User[]
-  vendors         Vendor[]
+  website              String?
+  logo_url             String?
+  opening_bank_balance Float             @default(0)
+  created_at           DateTime          @default(now())
+  updated_at           DateTime          @updatedAt
+  attendances          Attendance[]
+  bank_transactions    BankTransaction[]
+  clients              Client[]
+  employees            Employee[]
+  expenses             Expense[]
+  ledger_entries       LedgerEntry[]
+  purchases            Purchase[]
+  salary_payments      SalaryPayment[]
+  sales                Sale[]
+  users                User[]
+  vendors              Vendor[]
 }
 
 model User {
@@ -65,18 +67,29 @@ model Client {
 }
 
 model Sale {
-  id               String    @id @default(uuid())
+  id               String              @id @default(uuid())
   company_id       String
   client_id        String
+  document_type    String              @default("INVOICE")
+  invoice_number   String?
   work_description String
+  taxable_amount   Float               @default(0)
+  cgst_rate        Float               @default(0)
+  cgst_amount      Float               @default(0)
+  sgst_rate        Float               @default(0)
+  sgst_amount      Float               @default(0)
+  igst_rate        Float               @default(0)
+  igst_amount      Float               @default(0)
+  transport_amount Float               @default(0)
+  round_off        Float               @default(0)
   total_amount     Float
-  received_amount  Float     @default(0)
+  received_amount  Float               @default(0)
   pending_amount   Float
   payment_method   String?
-  date             DateTime  @default(now())
+  date             DateTime            @default(now())
   notes            String?
-  created_at       DateTime  @default(now())
-  updated_at       DateTime  @updatedAt
+  created_at       DateTime            @default(now())
+  updated_at       DateTime            @updatedAt
   is_active        Boolean             @default(true)
   status           String
   payments         Payment[]
@@ -132,25 +145,36 @@ model Vendor {
 }
 
 model Purchase {
-  id             String                    @id @default(uuid())
-  company_id     String
-  vendor_id      String
-  category       String
-  description    String
-  total_amount   Float
-  paid_amount    Float                     @default(0)
-  pending_amount Float
-  payment_method String?
-  status         String
-  date           DateTime                  @default(now())
-  notes          String?
-  created_at     DateTime                  @default(now())
-  updated_at     DateTime                  @updatedAt
-  is_active      Boolean                   @default(true)
-  company        Company                   @relation(fields: [company_id], references: [id], onDelete: Cascade)
-  vendor         Vendor                    @relation(fields: [vendor_id], references: [id], onDelete: Cascade)
-  payments       VendorPayment[]
-  allocations    VendorPaymentAllocation[]
+  id               String                    @id @default(uuid())
+  company_id       String
+  vendor_id        String
+  document_type    String                    @default("INVOICE")
+  invoice_number   String?
+  category         String
+  description      String
+  taxable_amount   Float                     @default(0)
+  cgst_rate        Float                     @default(0)
+  cgst_amount      Float                     @default(0)
+  sgst_rate        Float                     @default(0)
+  sgst_amount      Float                     @default(0)
+  igst_rate        Float                     @default(0)
+  igst_amount      Float                     @default(0)
+  transport_amount Float                     @default(0)
+  round_off        Float                     @default(0)
+  total_amount     Float
+  paid_amount      Float                     @default(0)
+  pending_amount   Float
+  payment_method   String?
+  status           String
+  date             DateTime                  @default(now())
+  notes            String?
+  created_at       DateTime                  @default(now())
+  updated_at       DateTime                  @updatedAt
+  is_active        Boolean                   @default(true)
+  company          Company                   @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  vendor           Vendor                    @relation(fields: [vendor_id], references: [id], onDelete: Cascade)
+  payments         VendorPayment[]
+  allocations      VendorPaymentAllocation[]
 }
 
 model VendorPayment {
@@ -229,16 +253,17 @@ model Attendance {
 }
 
 model SalaryPayment {
-  id           String   @id @default(uuid())
-  company_id   String
-  employee_id  String
-  month        String
-  amount_paid  Float
-  payment_date DateTime @default(now())
-  notes        String?
-  created_at   DateTime @default(now())
-  company      Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
-  employee     Employee @relation(fields: [employee_id], references: [id], onDelete: Cascade)
+  id             String   @id @default(uuid())
+  company_id     String
+  employee_id    String
+  month          String
+  amount_paid    Float
+  payment_method String?  @default("BANK")
+  payment_date   DateTime @default(now())
+  notes          String?
+  created_at     DateTime @default(now())
+  company        Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  employee       Employee @relation(fields: [employee_id], references: [id], onDelete: Cascade)
 }
 
 model Expense {
@@ -269,4 +294,23 @@ model LedgerEntry {
   created_at       DateTime @default(now())
   is_active        Boolean  @default(true)
   company          Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
+}
+
+model BankTransaction {
+  id               String   @id @default(uuid())
+  company_id       String
+  transaction_type String
+  category         String
+  amount           Float
+  payment_method   String?
+  reference_number String?
+  description      String
+  transaction_date DateTime @default(now())
+  notes            String?
+  is_active        Boolean  @default(true)
+  created_at       DateTime @default(now())
+  updated_at       DateTime @updatedAt
+  company          Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id, transaction_date])
 }

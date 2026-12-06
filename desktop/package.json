@@ -1,0 +1,79 @@
+{
+  "name": "factoryledger-desktop",
+  "version": "1.0.0",
+  "description": "FactoryLedger standalone macOS desktop application",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "prepare-bundle": "node scripts/prepare-bundle.js",
+    "build:mac": "npm run prepare-bundle && electron-builder --mac dmg dir --arm64",
+    "install:mac": "npm run build:mac && rm -rf /Applications/FactoryLedger.app && cp -R dist/mac-arm64/FactoryLedger.app /Applications/FactoryLedger.app"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.factoryledger.desktop",
+    "productName": "FactoryLedger",
+    "copyright": "Copyright © FactoryLedger",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "afterPack": "scripts/after-pack.js",
+    "files": [
+      "main.js",
+      "preload.js",
+      "splash.html",
+      "build/mac-app-logo.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "staging/backend",
+        "to": "backend"
+      },
+      {
+        "from": "staging/frontend-dist",
+        "to": "frontend-dist"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.finance",
+      "icon": "build/mac-app-logo.png",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "dir",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ]
+    },
+    "dmg": {
+      "title": "FactoryLedger",
+      "contents": [
+        {
+          "x": 130,
+          "y": 220
+        },
+        {
+          "x": 410,
+          "y": 220,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    }
+  }
+}

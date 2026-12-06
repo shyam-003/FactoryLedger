@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -12,7 +14,10 @@ if (!process.env.JWT_SECRET) {
 }
 
 const app = express();
-const PORT = process.env.PORT || 5001; // default to 5001 as seen in .env
+const PORT = Number(process.env.PORT) || 5001; // default to 5001 as seen in .env
+const HOST = process.env.HOST || undefined;
+const STATIC_DIR = process.env.STATIC_DIR ? path.resolve(process.env.STATIC_DIR) : null;
+const hasStaticDir = Boolean(STATIC_DIR && fs.existsSync(STATIC_DIR));
 
 // Behind Render's proxy in production; needed so rate limiting sees real IPs
 if (process.env.NODE_ENV === 'production') {
@@ -23,10 +28,18 @@ const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173')
   .split(',')
   .map((origin) => origin.trim());
 
-app.use(helmet());
+if (hasStaticDir) {
+  allowedOrigins.push(`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`);
+}
+
+app.use(hasStaticDir ? helmet({ contentSecurityPolicy: false }) : helmet());
 app.use(cors({ origin: allowedOrigins }));
 app.use(express.json());
 app.use(requestLogger);
+
+app.get('/api/health', (req, res) => {
+  res.json({ status: 'ok' });
+});
 
 // Brute-force protection: strict cap on auth attempts per IP
 const authLimiter = rateLimit({
@@ -64,6 +77,7 @@ const ledgerRouter = require('./routes/ledger');
 const companyRoutes = require('./routes/company');
 const paymentsRoutes = require('./routes/payments');
 const vendorPaymentsRoutes = require('./routes/vendorPayments');
+const bankBookRoutes = require('./routes/bankBook');
 
 app.use('/api/auth', authRoutes);
 app.use('/api/clients', clientsRoutes);
@@ -79,11 +93,25 @@ app.use('/api/ledger', ledgerRouter);
 app.use('/api/company', companyRoutes);
 app.use('/api/payments', paymentsRoutes);
 app.use('/api/vendor-payments', vendorPaymentsRoutes);
+app.use('/api/bank-book', bankBookRoutes);
 
-app.get('/', (req, res) => {
-  res.send('FactoryLedger API is running');
-});
+if (hasStaticDir) {
+  app.use(express.static(STATIC_DIR));
+  app.get(/^(?!\/api).*/, (req, res) => {
+    res.sendFile(path.join(STATIC_DIR, 'index.html'));
+  });
+} else {
+  app.get('/', (req, res) => {
+    res.send('FactoryLedger API is running');
+  });
+}
 
-app.listen(PORT, () => {
-  console.log(`Server is running on port ${PORT}`);
-});
+const onListen = () => {
+  console.log(`Server is running on ${HOST ? `${HOST}:` : 'port '}${PORT}`);
+};
+
+if (HOST) {
+  app.listen(PORT, HOST, onListen);
+} else {
+  app.listen(PORT, onListen);
+}

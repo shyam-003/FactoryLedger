@@ -3,6 +3,7 @@ const prisma = require('../db');
 const { auth, isOwner } = require('../middleware/auth');
 const { generateEmployeeStatement } = require('../services/statementService');
 const { buildExportFilename } = require('../utils/exportFilename');
+const { parseAmount, round2 } = require('../utils/amount');
 
 const router = express.Router();
 
@@ -35,69 +36,18 @@ const getEffectiveStatusAtDate = (statusHistory, targetDateStrOrObj) => {
   return validHistory[0].status;
 };
 
-// Helper function to calculate earned salary and enrich employee details
+// Helper function to enrich employee details
 const enrichEmployee = (emp, targetDate) => {
   const total_paid = emp.salary_payments
-    ? emp.salary_payments.reduce((acc, p) => acc + (p.amount_paid || 0), 0)
+    ? round2(emp.salary_payments.reduce((acc, p) => acc + (p.amount_paid || 0), 0))
     : 0;
-
-  let total_earned = 0;
-
-  if (emp.joining_date) {
-    const start = new Date(emp.joining_date);
-    start.setHours(0, 0, 0, 0);
-    const now = new Date();
-    now.setHours(0, 0, 0, 0);
-
-    if (emp.salary_type === 'MONTHLY') {
-      let months = (now.getFullYear() - start.getFullYear()) * 12 + (now.getMonth() - start.getMonth());
-      if (now.getDate() >= start.getDate()) {
-        months += (now.getDate() - start.getDate()) / 30.0;
-      } else {
-        months -= 1;
-        months += (30 - start.getDate() + now.getDate()) / 30.0;
-      }
-      total_earned = (Math.max(0, months)) * emp.base_salary;
-      
-      const absentDays = emp.attendances ? emp.attendances.filter(a => a.status === 'ABSENT').length : 0;
-      const halfDays = emp.attendances ? emp.attendances.filter(a => a.status === 'HALF_DAY').length : 0;
-      
-      total_earned -= (emp.base_salary / 30.0) * (absentDays + 0.5 * halfDays);
-    } else if (emp.salary_type === 'DAILY') {
-      const attMap = {};
-      if (emp.attendances) {
-        emp.attendances.forEach(a => {
-          const dStr = new Date(a.date).toISOString().split('T')[0];
-          attMap[dStr] = a.status;
-        });
-      }
-
-      let daysCount = 0;
-      let tempDate = new Date(start);
-      while (tempDate <= now) {
-        const dStr = tempDate.toISOString().split('T')[0];
-        const status = attMap[dStr] || 'PRESENT';
-        
-        if (status === 'PRESENT' || status === 'OVERTIME') {
-          daysCount += 1.0;
-        } else if (status === 'HALF_DAY') {
-          daysCount += 0.5;
-        }
-
-        tempDate.setDate(tempDate.getDate() + 1);
-      }
-      total_earned = daysCount * emp.base_salary;
-    }
-  }
 
   const effectiveStatus = getEffectiveStatusAtDate(emp.status_history, targetDate);
 
   return {
     ...emp,
     status: effectiveStatus,
-    total_earned: Math.round(total_earned),
-    total_paid,
-    pending_salary: Math.round(total_earned - total_paid)
+    total_paid
   };
 };
 
@@ -146,13 +96,14 @@ router.get('/:id/export', async (req, res) => {
     const workbook = generateEmployeeStatement({
       company,
       employee: enriched,
-      timezone: tz
+      timezone: tz,
+      columns: req.query.columns
     });
 
     const filename = buildExportFilename(company.name, emp.name);
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', );
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     await workbook.xlsx.write(res);
     res.end();
   } catch (error) {
@@ -203,7 +154,12 @@ router.post('/', async (req, res) => {
       return res.status(409).json({ error: 'Employee already exists with this name and role' });
     }
 
-    const parsedSalary = parseFloat(base_salary) || 0;
+    const salaryInput = base_salary === undefined || base_salary === null || base_salary === '' ? 0 : base_salary;
+    const salaryResult = parseAmount(salaryInput, { allowZero: true, fieldName: 'Base salary' });
+    if (salaryResult.error) {
+      return res.status(400).json({ error: salaryResult.error });
+    }
+    const parsedSalary = salaryResult.value;
     const parsedDate = joining_date ? new Date(joining_date) : null;
     const employee = await prisma.employee.create({
       data: { 

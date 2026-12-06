@@ -3,6 +3,7 @@ const prisma = require('../db');
 const { auth, isOwner } = require('../middleware/auth');
 const { createOutgoingEntry } = require('../services/ledgerService');
 const { requireNotFutureDate } = require('../utils/recordGuards');
+const { parseAmount } = require('../utils/amount');
 
 const router = express.Router();
 
@@ -12,9 +13,14 @@ router.use(isOwner);
 
 // Record salary payment
 router.post('/', async (req, res) => {
-  const { employee_id, month, amount_paid, payment_date, notes } = req.body;
+  const { employee_id, month, amount_paid, payment_method, payment_date, notes } = req.body;
   try {
     if (!requireNotFutureDate(res, payment_date, 'Payment date')) return;
+    const amountResult = parseAmount(amount_paid, { fieldName: 'Salary amount' });
+    if (amountResult.error) {
+      return res.status(400).json({ error: amountResult.error });
+    }
+    const parsedAmount = amountResult.value;
     // Verify employee belongs to this company
     const employee = await prisma.employee.findFirst({
       where: { id: employee_id, company_id: req.user.company_id, is_active: true }
@@ -23,13 +29,15 @@ router.post('/', async (req, res) => {
       return res.status(404).json({ error: 'Employee not found in your company.' });
     }
 
+    const trimmedMonth = (month || '').trim();
     const result = await prisma.$transaction(async (tx) => {
       const newPayment = await tx.salaryPayment.create({
         data: {
           company_id: req.user.company_id,
           employee_id,
-          month,
-          amount_paid: parseFloat(amount_paid),
+          month: trimmedMonth,
+          amount_paid: parsedAmount,
+          payment_method: payment_method || 'BANK',
           payment_date: payment_date ? new Date(payment_date) : undefined,
           notes
         }
@@ -37,10 +45,12 @@ router.post('/', async (req, res) => {
 
       await createOutgoingEntry(tx, {
         company_id: req.user.company_id,
-        amount: parseFloat(amount_paid),
+        amount: parsedAmount,
         reference_type: 'Salary',
         reference_id: newPayment.id,
-        description: `Salary paid to ${employee.name} for ${month}`,
+        description: trimmedMonth
+          ? `Salary paid to ${employee.name} for ${trimmedMonth}`
+          : `Salary paid to ${employee.name}`,
         transaction_date: payment_date ? new Date(payment_date) : undefined,
       });
 
@@ -64,7 +74,14 @@ router.put('/:id', async (req, res) => {
     });
     if (!payment) return res.status(404).json({ error: 'Salary payment not found' });
 
-    const newAmount = amount_paid !== undefined ? parseFloat(amount_paid) : payment.amount_paid;
+    let newAmount = payment.amount_paid;
+    if (amount_paid !== undefined && amount_paid !== null && amount_paid !== '') {
+      const amountResult = parseAmount(amount_paid, { fieldName: 'Salary amount' });
+      if (amountResult.error) {
+        return res.status(400).json({ error: amountResult.error });
+      }
+      newAmount = amountResult.value;
+    }
     const newMonth = month !== undefined ? month : payment.month;
     const newDate = payment_date ? new Date(payment_date) : payment.payment_date;
 

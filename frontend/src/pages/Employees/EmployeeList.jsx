@@ -3,8 +3,9 @@ import { Card, CardHeader, CardContent } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
-import { Plus, Search, ChevronRight, Trash2 } from 'lucide-react';
+import { Plus, Search, ChevronRight } from 'lucide-react';
 import api from '../../lib/api';
+import { isValidDecimalInput } from '../../utils/amount';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
@@ -12,8 +13,8 @@ export const renderStatusBadge = (status) => {
   const s = (status || 'ACTIVE').toUpperCase();
   if (s === 'ACTIVE') {
     return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800">
-        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Active
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-900 border border-emerald-200">
+        <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span> Active
       </span>
     );
   }
@@ -37,11 +38,10 @@ export const renderStatusBadge = (status) => {
 export default function EmployeeList() {
   const [employees, setEmployees] = useState([]);
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
-  const [employeeToDelete, setEmployeeToDelete] = useState(null);
   const [formData, setFormData] = useState({
     name: '',
     phone: '',
@@ -83,28 +83,13 @@ export default function EmployeeList() {
     }
   };
 
-  const confirmDeleteEmployee = (emp) => {
-    setEmployeeToDelete(emp);
-    setIsDeleteOpen(true);
-  };
-
-  const handleRemoveEmployee = async () => {
-    if (!employeeToDelete) return;
-    try {
-      await api.delete(`/employees/${employeeToDelete.id}`);
-      toast.success('Employee removed.');
-      setIsDeleteOpen(false);
-      setEmployeeToDelete(null);
-      fetchEmployees();
-    } catch (e) {
-      toast.error(e.response?.data?.error || 'Failed to remove employee');
-    }
-  };
-
-  const filtered = employees.filter(emp =>
-    emp.name.toLowerCase().includes(search.toLowerCase()) ||
-    (emp.role && emp.role.toLowerCase().includes(search.toLowerCase()))
-  );
+  const searchTerm = search.toLowerCase();
+  const filtered = employees.filter(emp => {
+    const matchesSearch = emp.name.toLowerCase().includes(searchTerm) ||
+      emp.role?.toLowerCase().includes(searchTerm);
+    const matchesStatus = !statusFilter || (emp.status || 'ACTIVE').toUpperCase() === statusFilter;
+    return matchesSearch && matchesStatus;
+  });
 
   return (
     <div className="space-y-6">
@@ -113,58 +98,63 @@ export default function EmployeeList() {
         <Button onClick={() => setIsModalOpen(true)}><Plus size={16} className="mr-2"/>Add Employee</Button>
       </div>
       <Card>
-        <CardHeader className="pb-3">
+        <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-center">
           <div className="relative w-full max-w-sm">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input type="search" placeholder="Search employees..." className="pl-9" value={search} onChange={e=>setSearch(e.target.value)} />
+            <Search aria-hidden="true" className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="search"
+              aria-label="Search employees"
+              placeholder="Search employees..."
+              className="pl-9"
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+            />
           </div>
+          <select
+            aria-label="Filter employees by status"
+            value={statusFilter}
+            onChange={e => setStatusFilter(e.target.value)}
+            className="h-10 w-full max-w-sm rounded-lg border border-border bg-card px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 sm:w-auto"
+          >
+            <option value="">All statuses</option>
+            <option value="ACTIVE">Active</option>
+            <option value="ON_LEAVE">On leave</option>
+            <option value="TERMINATED">Terminated</option>
+          </select>
         </CardHeader>
         <CardContent>
           <div className="overflow-x-auto rounded-md border border-border w-full">
-            <table className="w-full text-sm text-left min-w-[700px] sm:min-w-0">
+            <table className="w-full text-sm text-left">
               <thead className="bg-muted/50 text-xs uppercase border-b border-border">
                 <tr>
                   <th className="px-6 py-3 font-medium">Name</th>
                   <th className="px-6 py-3 font-medium">Role</th>
                   <th className="px-6 py-3 font-medium">Status</th>
-                  <th className="px-6 py-3 font-medium">Salary Type</th>
-                  <th className="px-6 py-3 font-medium text-right">Base Salary</th>
-                  <th className="px-6 py-3 font-medium text-right">Pending</th>
-                  <th className="px-6 py-3 font-medium"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {loading ? (
-                  <tr><td colSpan="7" className="px-6 py-8 text-center text-muted-foreground">Loading…</td></tr>
-                ) : filtered.length===0 ? (
-                  <tr><td colSpan="7" className="px-6 py-8 text-center text-muted-foreground">No employees</td></tr>
+                  <tr><td colSpan="3" className="px-6 py-8 text-center text-muted-foreground">Loading…</td></tr>
+                ) : filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan="3" className="px-6 py-8 text-center text-muted-foreground">
+                      {search || statusFilter ? 'No employees match your filters' : 'No employees'}
+                    </td>
+                  </tr>
                 ) : (
                   filtered.map(emp => (
                     <tr key={emp.id} className="hover:bg-muted/50 transition-colors">
-                      <td className="px-6 py-4 font-medium">{emp.name}</td>
+                      <td className="px-6 py-4 font-medium">
+                        <Link
+                          to={`/employees/${emp.id}`}
+                          className="inline-flex items-center gap-1 rounded-sm text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+                        >
+                          {emp.name}
+                          <ChevronRight size={15} aria-hidden="true" className="shrink-0" />
+                        </Link>
+                      </td>
                       <td className="px-6 py-4 text-muted-foreground">{emp.role || '—'}</td>
                       <td className="px-6 py-4">{renderStatusBadge(emp.status)}</td>
-                      <td className="px-6 py-4 text-muted-foreground">{emp.salary_type}</td>
-                      <td className="px-6 py-4 text-right">₹{emp.base_salary?.toLocaleString('en-IN')||0}</td>
-                      <td className="px-6 py-4 text-right text-orange-600 font-semibold">₹{emp.pending_salary?.toLocaleString('en-IN')||0}</td>
-                      <td className="px-6 py-4 text-right">
-                        <div className="flex justify-end gap-1">
-                          <Button 
-                            variant="ghost" 
-                            size="icon" 
-                            title="Remove employee" 
-                            onClick={() => confirmDeleteEmployee(emp)}
-                            className="text-danger hover:text-danger hover:bg-danger/10 transition-colors"
-                          >
-                            <Trash2 size={15} />
-                          </Button>
-                          <Link to={`/employees/${emp.id}`}>
-                            <Button variant="ghost" size="icon" title="View employee">
-                              <ChevronRight size={16} />
-                            </Button>
-                          </Link>
-                        </div>
-                      </td>
                     </tr>
                   ))
                 )}
@@ -179,25 +169,13 @@ export default function EmployeeList() {
           <div className="space-y-2"><Label htmlFor="phone">Phone</Label><Input id="phone" value={formData.phone} onChange={e=>setFormData({...formData, phone:e.target.value})} /></div>
           <div className="space-y-2"><Label htmlFor="role">Role</Label><Input id="role" value={formData.role} onChange={e=>setFormData({...formData, role:e.target.value})} /></div>
           <div className="space-y-2"><Label htmlFor="salary_type">Salary Type</Label><select id="salary_type" value={formData.salary_type} onChange={e=>setFormData({...formData, salary_type:e.target.value})} className="w-full border rounded-md px-3 py-2 text-sm bg-background"><option value="MONTHLY">Monthly</option><option value="DAILY">Daily</option></select></div>
-          <div className="space-y-2"><Label htmlFor="base_salary">Base Salary (₹)</Label><Input id="base_salary" type="number" required value={formData.base_salary} onChange={e=>setFormData({...formData, base_salary:e.target.value})} /></div>
+          <div className="space-y-2"><Label htmlFor="base_salary">Base Salary (₹)</Label><Input id="base_salary" type="number" step="0.01" min="0" placeholder="Optional" value={formData.base_salary} onChange={e=>isValidDecimalInput(e.target.value) && setFormData({...formData, base_salary:e.target.value})} /></div>
           <div className="space-y-2"><Label htmlFor="joining_date">Joining Date</Label><Input id="joining_date" type="date" value={formData.joining_date} onChange={e=>setFormData({...formData, joining_date:e.target.value})} /></div>
           <div className="space-y-2"><Label htmlFor="notes">Notes</Label><Input id="notes" value={formData.notes} onChange={e=>setFormData({...formData, notes:e.target.value})} /></div>
           <div className="flex justify-end space-x-2"><Button type="button" variant="outline" onClick={()=>setIsModalOpen(false)}>Cancel</Button><Button type="submit" disabled={isSubmitting}>{isSubmitting ? 'Saving...' : 'Save'}</Button></div>
         </form>
       </Modal>
 
-      {/* Delete Employee Confirmation Modal */}
-      <Modal isOpen={isDeleteOpen} onClose={() => setIsDeleteOpen(false)} title="Remove Employee">
-        <div className="space-y-4 pt-2">
-          <p className="text-sm text-muted-foreground">
-            Are you sure you want to remove employee <strong className="text-foreground">{employeeToDelete?.name}</strong>? This will hide the employee without deleting database history.
-          </p>
-          <div className="flex justify-end space-x-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setIsDeleteOpen(false)}>Cancel</Button>
-            <Button type="button" variant="destructive" onClick={handleRemoveEmployee}>Remove Employee</Button>
-          </div>
-        </div>
-      </Modal>
     </div>
   );
 }

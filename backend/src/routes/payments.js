@@ -5,9 +5,12 @@ const {
   AllocationError,
   planFifoAllocation,
   getPendingSales,
-  receivePayment
+  getClientCreditNotesTotal,
+  receivePayment,
+  reallocateClientUnallocatedPayments
 } = require('../services/allocationService');
 const logger = require('../utils/logger');
+const { AMOUNT_EPSILON, parseAmount, round2 } = require('../utils/amount');
 
 const router = express.Router();
 router.use(auth);
@@ -37,15 +40,26 @@ router.get('/preview', async (req, res) => {
       return res.status(404).json({ error: 'Client not found' });
     }
 
-    const pendingSales = await getPendingSales(prisma, {
-      company_id: req.user.company_id,
-      client_id
-    });
-    const outstanding = Math.round(pendingSales.reduce((s, sale) => s + sale.pending_amount, 0) * 100) / 100;
+    const [pendingSales, creditNotesTotal] = await Promise.all([
+      getPendingSales(prisma, {
+        company_id: req.user.company_id,
+        client_id
+      }),
+      getClientCreditNotesTotal(prisma, {
+        company_id: req.user.company_id,
+        client_id
+      })
+    ]);
+    const invoicePending = round2(pendingSales.reduce((s, sale) => s + sale.pending_amount, 0));
+    const outstanding = Math.max(0, round2(invoicePending - creditNotesTotal));
 
     let preview = null;
-    const parsedAmount = parseFloat(amount);
-    if (Number.isFinite(parsedAmount) && parsedAmount > 0) {
+    if (amount !== undefined && amount !== null && String(amount).trim() !== '') {
+      const amountResult = parseAmount(amount, { fieldName: 'Payment amount' });
+      if (amountResult.error) {
+        return res.status(400).json({ error: amountResult.error });
+      }
+      const parsedAmount = amountResult.value;
       const { allocations, unallocated } = planFifoAllocation(pendingSales, parsedAmount);
       const saleById = new Map(pendingSales.map(s => [s.id, s]));
       preview = {
@@ -54,7 +68,7 @@ router.get('/preview', async (req, res) => {
           work_description: saleById.get(a.sale_id)?.work_description,
           date: saleById.get(a.sale_id)?.date,
           pending_amount: saleById.get(a.sale_id)?.pending_amount,
-          will_be_paid: Math.abs(saleById.get(a.sale_id)?.pending_amount - a.allocated_amount) <= 0.01
+          will_be_paid: Math.abs(saleById.get(a.sale_id)?.pending_amount - a.allocated_amount) <= AMOUNT_EPSILON
         })),
         unallocated
       };
@@ -97,7 +111,10 @@ router.put('/:id', async (req, res) => {
   const { payment_method, payment_date, notes } = req.body;
   try {
     const payment = await prisma.payment.findFirst({
-      where: { id, company_id: req.user.company_id }
+      where: {
+        id,
+        OR: [{ company_id: req.user.company_id }, { client: { company_id: req.user.company_id } }]
+      }
     });
     if (!payment) return res.status(404).json({ error: 'Payment record not found' });
 
@@ -132,7 +149,10 @@ router.delete('/:id', async (req, res) => {
   const { id } = req.params;
   try {
     const payment = await prisma.payment.findFirst({
-      where: { id, company_id: req.user.company_id },
+      where: {
+        id,
+        OR: [{ company_id: req.user.company_id }, { client: { company_id: req.user.company_id } }]
+      },
       include: { allocations: true }
     });
     if (!payment) return res.status(404).json({ error: 'Payment record not found' });
@@ -142,11 +162,11 @@ router.delete('/:id', async (req, res) => {
       for (const alloc of payment.allocations) {
         const sale = await tx.sale.findUnique({ where: { id: alloc.sale_id } });
         if (sale) {
-          const newReceived = Math.max(0, Math.round((sale.received_amount - alloc.allocated_amount) * 100) / 100);
-          const newPending = Math.round((sale.total_amount - newReceived) * 100) / 100;
+          const newReceived = Math.max(0, round2(sale.received_amount - alloc.allocated_amount));
+          const newPending = Math.max(0, round2(sale.total_amount - newReceived));
           let newStatus = 'PENDING';
-          if (newPending <= 0.01) newStatus = 'PAID';
-          else if (newReceived > 0.01) newStatus = 'PARTIAL';
+          if (newPending <= AMOUNT_EPSILON) newStatus = 'PAID';
+          else if (newReceived > AMOUNT_EPSILON) newStatus = 'PARTIAL';
 
           await tx.sale.update({
             where: { id: sale.id },
@@ -167,6 +187,14 @@ router.delete('/:id', async (req, res) => {
       await tx.ledgerEntry.deleteMany({
         where: { company_id: req.user.company_id, reference_type: { in: ['CustomerPayment', 'Payment'] }, reference_id: id }
       });
+
+      // Reallocate any other unallocated/advance customer payments FIFO onto reopened invoices
+      if (payment.client_id) {
+        await reallocateClientUnallocatedPayments(tx, {
+          company_id: req.user.company_id,
+          client_id: payment.client_id
+        });
+      }
     });
 
     res.json({ message: 'Payment deleted and allocations reversed' });

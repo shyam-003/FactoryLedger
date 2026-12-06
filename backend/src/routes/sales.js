@@ -3,11 +3,55 @@ const { format } = require('date-fns');
 const prisma = require('../db');
 const { auth } = require('../middleware/auth');
 const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
-const { AllocationError, receivePayment } = require('../services/allocationService');
-const { requireNotFutureDate, requireOwner, sameText, startOfDay } = require('../utils/recordGuards');
+const {
+  AllocationError,
+  receivePayment,
+  reallocateClientUnallocatedPayments,
+  trimSaleAllocationsToCap
+} = require('../services/allocationService');
+const { requireNotFutureDate, requireOwner, sameOptionalText, sameText, startOfDay } = require('../utils/recordGuards');
 const { generateSalesStatement } = require('../services/statementService');
 const { buildExportFilename } = require('../utils/exportFilename');
 const { buildPeriodLabel } = require('../utils/exportDates');
+const { AMOUNT_EPSILON, parseAmount, round2 } = require('../utils/amount');
+const { calculateTaxBreakdown } = require('../utils/tax');
+const { sortInvoices } = require('../utils/invoiceSort');
+
+const buildSalesSummary = (sales) => {
+  const summary = sales.reduce((acc, sale) => {
+    const isCN = sale.document_type === 'CREDIT_NOTE';
+    const sign = isCN ? -1 : 1;
+    const taxable = sale.taxable_amount || sale.total_amount || 0;
+    const cgst = sale.cgst_amount || 0;
+    const sgst = sale.sgst_amount || 0;
+    const igst = sale.igst_amount || 0;
+    acc.totalTaxable = round2(acc.totalTaxable + sign * taxable);
+    acc.totalCgst = round2(acc.totalCgst + sign * cgst);
+    acc.totalSgst = round2(acc.totalSgst + sign * sgst);
+    acc.totalIgst = round2(acc.totalIgst + sign * igst);
+    acc.totalGst = round2(acc.totalGst + sign * (cgst + sgst + igst));
+    acc.totalTransport = round2(acc.totalTransport + sign * (sale.transport_amount || 0));
+    acc.totalRoundOff = round2(acc.totalRoundOff + sign * (sale.round_off || 0));
+    acc.totalSales = round2(acc.totalSales + sign * (sale.total_amount || 0));
+    acc.totalReceived = round2(acc.totalReceived + (isCN ? 0 : (sale.received_amount || 0)));
+    acc.totalPending = round2(acc.totalPending + (isCN ? -(sale.total_amount || 0) : (sale.pending_amount || 0)));
+    return acc;
+  }, {
+    totalTaxable: 0,
+    totalCgst: 0,
+    totalSgst: 0,
+    totalIgst: 0,
+    totalGst: 0,
+    totalTransport: 0,
+    totalRoundOff: 0,
+    totalSales: 0,
+    totalReceived: 0,
+    totalPending: 0,
+    count: sales.length
+  });
+  summary.totalPending = Math.max(0, summary.totalPending);
+  return summary;
+};
 
 const router = express.Router();
 router.use(auth);
@@ -25,24 +69,20 @@ router.get('/', async (req, res) => {
     const filteredQuery = applyDateFilter(query, startDate, endDate, 'date');
     // console.log('[BACKEND] Prisma query for sales:', JSON.stringify(filteredQuery, null, 2));
 
-    const sales = await prisma.sale.findMany({
+    const rawSales = await prisma.sale.findMany({
       ...filteredQuery,
-      orderBy: { date: 'desc' },
+      orderBy: [{ date: 'desc' }, { created_at: 'desc' }],
       include: {
         client: {
           select: { name: true, company_name: true }
         }
       }
     });
+    const sales = sortInvoices(rawSales, 'desc');
     // console.log(`[BACKEND] Found ${sales.length} sales in database for company:`, req.user.company_id);
 
     // Calculate summary
-    const summary = sales.reduce((acc, sale) => {
-      acc.totalSales += sale.total_amount || 0;
-      acc.totalReceived += sale.received_amount || 0;
-      acc.totalPending += sale.pending_amount || 0;
-      return acc;
-    }, { totalSales: 0, totalReceived: 0, totalPending: 0, count: sales.length });
+    const summary = buildSalesSummary(sales);
 
     // console.log('[BACKEND] Calculated sales summary:', summary);
 
@@ -64,22 +104,18 @@ router.get('/export', async (req, res) => {
     const query = { where: { company_id: req.user.company_id, is_active: true, client: { is: { is_active: true } } } };
     const filteredQuery = applyDateFilter(query, startDate, endDate, 'date');
 
-    const sales = await prisma.sale.findMany({
+    const rawSales = await prisma.sale.findMany({
       ...filteredQuery,
-      orderBy: { date: 'asc' }, // chronological for statement
+      orderBy: [{ date: 'asc' }, { created_at: 'asc' }], // chronological for statement
       include: {
         client: {
           select: { name: true }
         }
       }
     });
+    const sales = sortInvoices(rawSales, 'asc');
 
-    const summary = sales.reduce((acc, sale) => {
-      acc.totalSales += sale.total_amount || 0;
-      acc.totalReceived += sale.received_amount || 0;
-      acc.totalPending += sale.pending_amount || 0;
-      return acc;
-    }, { totalSales: 0, totalReceived: 0, totalPending: 0, count: sales.length });
+    const summary = buildSalesSummary(sales);
 
     const company = await prisma.company.findUnique({
       where: { id: req.user.company_id }
@@ -92,7 +128,8 @@ router.get('/export', async (req, res) => {
       sales,
       summary,
       periodLabel,
-      timezone: tz
+      timezone: tz,
+      columns: req.query.columns
     });
 
     const filename = buildExportFilename(company.name, 'Sales Report');
@@ -114,7 +151,31 @@ router.post('/', async (req, res) => {
   // console.log('[BACKEND] POST /sales called with body:', req.body);
   // console.log('[BACKEND] User details from token:', req.user);
 
-  const { client_id, work_description, total_amount, received_amount, payment_method, date, notes } = req.body;
+  const {
+    client_id,
+    document_type,
+    invoice_number,
+    work_description,
+    taxable_amount,
+    cgst_rate,
+    cgst_amount,
+    sgst_rate,
+    sgst_amount,
+    igst_rate,
+    igst_amount,
+    transport_amount,
+    gst_on_transport,
+    round_off,
+    auto_round_off,
+    total_amount,
+    received_amount,
+    payment_method,
+    date,
+    notes
+  } = req.body;
+
+  const docType = String(document_type || 'INVOICE').toUpperCase() === 'CREDIT_NOTE' ? 'CREDIT_NOTE' : 'INVOICE';
+  const isCreditNote = docType === 'CREDIT_NOTE';
 
   if (!client_id) {
     console.error('[BACKEND] Error: client_id is missing!');
@@ -122,12 +183,33 @@ router.post('/', async (req, res) => {
   }
   if (!requireNotFutureDate(res, date, 'Sale date')) return;
 
-  const parsedTotal = parseFloat(total_amount);
-  const parsedReceived = parseFloat(received_amount || 0);
-  if (!Number.isFinite(parsedTotal) || parsedTotal <= 0) {
-    return res.status(400).json({ error: 'Total amount must be greater than zero' });
+  const breakdownResult = calculateTaxBreakdown({
+    taxable_amount,
+    cgst_rate,
+    cgst_amount,
+    sgst_rate,
+    sgst_amount,
+    igst_rate,
+    igst_amount,
+    transport_amount,
+    gst_on_transport,
+    round_off,
+    auto_round_off,
+    total_amount
+  });
+  if (breakdownResult.error) {
+    return res.status(400).json({ error: breakdownResult.error });
   }
-  if (!Number.isFinite(parsedReceived) || parsedReceived < 0 || parsedReceived > parsedTotal) {
+  const breakdown = breakdownResult.value;
+
+  const receivedInput = isCreditNote || received_amount === undefined || received_amount === null || received_amount === '' ? 0 : received_amount;
+  const receivedResult = parseAmount(receivedInput, { allowZero: true, fieldName: 'Received amount' });
+  if (receivedResult.error) {
+    return res.status(400).json({ error: receivedResult.error });
+  }
+  const parsedTotal = breakdown.total_amount;
+  const parsedReceived = isCreditNote ? 0 : receivedResult.value;
+  if (parsedReceived > parsedTotal) {
     return res.status(400).json({ error: 'Received amount must be between zero and total amount' });
   }
   try {
@@ -139,6 +221,23 @@ router.post('/', async (req, res) => {
     if (!client) {
       console.error(`[BACKEND] Error: Client ID ${client_id} not found for Company ID ${req.user.company_id}`);
       return res.status(404).json({ error: 'Client not found for this company' });
+    }
+
+    const trimmedDescription = (work_description || '').trim();
+    const trimmedInvoiceNumber = invoice_number ? String(invoice_number).trim() || null : null;
+
+    if (trimmedInvoiceNumber) {
+      const existingInvoice = await prisma.sale.findFirst({
+        where: {
+          company_id: req.user.company_id,
+          is_active: true,
+          invoice_number: { equals: trimmedInvoiceNumber, mode: 'insensitive' }
+        },
+        select: { id: true }
+      });
+      if (existingInvoice) {
+        return res.status(409).json({ error: `Invoice number "${trimmedInvoiceNumber}" already exists in sales` });
+      }
     }
 
     const saleDate = date ? startOfDay(date) : startOfDay();
@@ -154,7 +253,10 @@ router.post('/', async (req, res) => {
         total_amount: parsedTotal
       }
     });
-    const duplicate = possibleMatches.find(sale => sameText(sale.work_description, work_description));
+    const duplicate = possibleMatches.find(sale =>
+      sameText(sale.work_description, trimmedDescription) &&
+      sameOptionalText(sale.invoice_number, trimmedInvoiceNumber)
+    );
     if (duplicate) {
       return res.status(409).json({ error: 'Sale entry already exists for this client, date, description, and amount' });
     }
@@ -166,19 +268,30 @@ router.post('/', async (req, res) => {
         data: {
           company_id: req.user.company_id,
           client_id,
-          work_description,
+          document_type: docType,
+          invoice_number: trimmedInvoiceNumber,
+          work_description: trimmedDescription,
+          taxable_amount: breakdown.taxable_amount,
+          cgst_rate: breakdown.cgst_rate,
+          cgst_amount: breakdown.cgst_amount,
+          sgst_rate: breakdown.sgst_rate,
+          sgst_amount: breakdown.sgst_amount,
+          igst_rate: breakdown.igst_rate,
+          igst_amount: breakdown.igst_amount,
+          transport_amount: breakdown.transport_amount,
+          round_off: breakdown.round_off,
           total_amount: parsedTotal,
           received_amount: 0,
-          pending_amount: parsedTotal,
-          payment_method,
-          status: 'PENDING',
+          pending_amount: isCreditNote ? 0 : parsedTotal,
+          payment_method: isCreditNote ? null : payment_method,
+          status: isCreditNote ? 'CREDIT_NOTE' : 'PENDING',
           date: date ? new Date(date) : undefined,
           notes
         }
       });
 
-      if (parsedReceived > 0) {
-        const { updatedSales } = await receivePayment({
+      if (!isCreditNote && parsedReceived > 0) {
+        await receivePayment({
           company_id: req.user.company_id,
           client_id,
           amount: parsedReceived,
@@ -188,10 +301,17 @@ router.post('/', async (req, res) => {
           mode: 'manual',
           allocations: [{ sale_id: newSale.id, allocated_amount: parsedReceived }]
         }, tx);
-        return updatedSales[0];
       }
 
-      return newSale;
+      if (!isCreditNote) {
+        // Automatically apply any existing unallocated advance credit to pending sales (including this new one)
+        await reallocateClientUnallocatedPayments(tx, {
+          company_id: req.user.company_id,
+          client_id
+        });
+      }
+
+      return tx.sale.findUnique({ where: { id: newSale.id } });
     });
 
     res.status(201).json(result);
@@ -209,10 +329,11 @@ router.post('/:id/payments', async (req, res) => {
   const { id } = req.params;
   const { amount, payment_method, payment_date, notes } = req.body;
 
-  const parsedAmount = parseFloat(amount);
-  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-    return res.status(400).json({ error: 'Payment amount must be greater than zero' });
+  const amountResult = parseAmount(amount, { fieldName: 'Payment amount' });
+  if (amountResult.error) {
+    return res.status(400).json({ error: amountResult.error });
   }
+  const parsedAmount = amountResult.value;
   if (!requireNotFutureDate(res, payment_date, 'Payment date')) return;
 
   try {
@@ -221,6 +342,9 @@ router.post('/:id/payments', async (req, res) => {
       include: { client: { select: { id: true, is_active: true } } }
     });
     if (!sale) return res.status(404).json({ error: 'Sale not found' });
+    if (sale.document_type === 'CREDIT_NOTE') {
+      return res.status(400).json({ error: 'Cannot record a payment against a Credit Note' });
+    }
     if (!sale.client?.is_active) return res.status(400).json({ error: 'Client is not active' });
     if (payment_date && startOfDay(payment_date) < startOfDay(sale.date)) {
       return res.status(400).json({ error: 'Payment date cannot be before the sale date' });
@@ -251,7 +375,24 @@ router.post('/:id/payments', async (req, res) => {
 
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  const { invoice_number, work_description, total_amount, date, notes } = req.body;
+  const {
+    invoice_number,
+    work_description,
+    taxable_amount,
+    cgst_rate,
+    cgst_amount,
+    sgst_rate,
+    sgst_amount,
+    igst_rate,
+    igst_amount,
+    transport_amount,
+    gst_on_transport,
+    round_off,
+    auto_round_off,
+    total_amount,
+    date,
+    notes
+  } = req.body;
   try {
     const sale = await prisma.sale.findFirst({
       where: { id, company_id: req.user.company_id, is_active: true }
@@ -259,29 +400,86 @@ router.put('/:id', async (req, res) => {
     if (!sale) return res.status(404).json({ error: 'Sale not found' });
 
     const trimmedDescription = work_description !== undefined ? (work_description || '').trim() : sale.work_description;
-    if (!trimmedDescription) {
-      return res.status(400).json({ error: 'Work description is required' });
+    const trimmedInvoiceNumber = invoice_number !== undefined
+      ? (invoice_number ? String(invoice_number).trim() || null : null)
+      : sale.invoice_number;
+
+    const hasAmountUpdate = [
+      taxable_amount,
+      cgst_rate,
+      cgst_amount,
+      sgst_rate,
+      sgst_amount,
+      igst_rate,
+      igst_amount,
+      transport_amount,
+      round_off,
+      total_amount
+    ].some(v => v !== undefined && v !== null && v !== '') || auto_round_off !== undefined;
+
+    let breakdown = {
+      taxable_amount: sale.taxable_amount || sale.total_amount,
+      cgst_rate: sale.cgst_rate || 0,
+      cgst_amount: sale.cgst_amount || 0,
+      sgst_rate: sale.sgst_rate || 0,
+      sgst_amount: sale.sgst_amount || 0,
+      igst_rate: sale.igst_rate || 0,
+      igst_amount: sale.igst_amount || 0,
+      transport_amount: sale.transport_amount || 0,
+      round_off: sale.round_off || 0,
+      total_amount: sale.total_amount
+    };
+
+    if (hasAmountUpdate) {
+      const breakdownResult = calculateTaxBreakdown({
+        taxable_amount,
+        cgst_rate,
+        cgst_amount,
+        sgst_rate,
+        sgst_amount,
+        igst_rate,
+        igst_amount,
+        transport_amount,
+        gst_on_transport,
+        round_off,
+        auto_round_off,
+        total_amount
+      });
+      if (breakdownResult.error) {
+        return res.status(400).json({ error: breakdownResult.error });
+      }
+      breakdown = breakdownResult.value;
     }
 
-    let newTotal = sale.total_amount;
-    if (total_amount !== undefined && total_amount !== null && total_amount !== '') {
-      newTotal = parseFloat(total_amount);
-      if (!Number.isFinite(newTotal) || newTotal <= 0) {
-        return res.status(400).json({ error: 'Total amount must be greater than zero' });
-      }
-      if (newTotal < sale.received_amount) {
-        return res.status(400).json({ error: `Total amount cannot be less than already received amount (₹${sale.received_amount})` });
-      }
-    }
+    const newTotal = breakdown.total_amount;
 
     if (date !== undefined && date !== null) {
       if (!requireNotFutureDate(res, date, 'Sale date')) return;
     }
 
-    const newPending = Math.max(0, Math.round((newTotal - sale.received_amount) * 100) / 100);
-    let newStatus = 'PENDING';
-    if (newPending <= 0.01) newStatus = 'PAID';
-    else if (sale.received_amount > 0.01) newStatus = 'PARTIAL';
+    const isCreditNote = sale.document_type === 'CREDIT_NOTE';
+    const needsAllocationTrim = !isCreditNote && newTotal < round2(sale.received_amount) - AMOUNT_EPSILON;
+    const newPending = isCreditNote ? 0 : Math.max(0, round2(newTotal - sale.received_amount));
+    let newStatus = isCreditNote ? 'CREDIT_NOTE' : 'PENDING';
+    if (!isCreditNote) {
+      if (newPending <= AMOUNT_EPSILON) newStatus = 'PAID';
+      else if (sale.received_amount > AMOUNT_EPSILON) newStatus = 'PARTIAL';
+    }
+
+    if (trimmedInvoiceNumber) {
+      const existingInvoice = await prisma.sale.findFirst({
+        where: {
+          company_id: req.user.company_id,
+          is_active: true,
+          NOT: { id },
+          invoice_number: { equals: trimmedInvoiceNumber, mode: 'insensitive' }
+        },
+        select: { id: true }
+      });
+      if (existingInvoice) {
+        return res.status(409).json({ error: `Invoice number "${trimmedInvoiceNumber}" already exists in sales` });
+      }
+    }
 
     const saleDate = date ? startOfDay(date) : startOfDay(sale.date);
     const possibleMatches = await prisma.sale.findMany({
@@ -297,21 +495,52 @@ router.put('/:id', async (req, res) => {
         total_amount: newTotal
       }
     });
-    const duplicate = possibleMatches.find(existing => sameText(existing.work_description, trimmedDescription));
+    const duplicate = possibleMatches.find(existing =>
+      sameText(existing.work_description, trimmedDescription) &&
+      sameOptionalText(existing.invoice_number, trimmedInvoiceNumber)
+    );
     if (duplicate) {
       return res.status(409).json({ error: 'Sale entry already exists for this client, date, description, and amount' });
     }
 
-    const updatedSale = await prisma.sale.update({
-      where: { id },
-      data: {
-        work_description: trimmedDescription,
-        total_amount: newTotal,
-        pending_amount: newPending,
-        status: newStatus,
-        date: date ? new Date(date) : undefined,
-        notes: notes !== undefined ? notes : sale.notes
+    const updatedSale = await prisma.$transaction(async (tx) => {
+      await tx.sale.update({
+        where: { id },
+        data: {
+          invoice_number: trimmedInvoiceNumber,
+          work_description: trimmedDescription,
+          taxable_amount: breakdown.taxable_amount,
+          cgst_rate: breakdown.cgst_rate,
+          cgst_amount: breakdown.cgst_amount,
+          sgst_rate: breakdown.sgst_rate,
+          sgst_amount: breakdown.sgst_amount,
+          igst_rate: breakdown.igst_rate,
+          igst_amount: breakdown.igst_amount,
+          transport_amount: breakdown.transport_amount,
+          round_off: breakdown.round_off,
+          total_amount: newTotal,
+          pending_amount: newPending,
+          status: newStatus,
+          date: date ? new Date(date) : undefined,
+          notes: notes !== undefined ? notes : sale.notes
+        }
+      });
+
+      if (needsAllocationTrim) {
+        await trimSaleAllocationsToCap(tx, {
+          company_id: req.user.company_id,
+          client_id: sale.client_id,
+          sale_id: id,
+          newTotal
+        });
+      } else if (!isCreditNote && newPending > AMOUNT_EPSILON) {
+        await reallocateClientUnallocatedPayments(tx, {
+          company_id: req.user.company_id,
+          client_id: sale.client_id
+        });
       }
+
+      return tx.sale.findUnique({ where: { id } });
     });
     res.json(updatedSale);
   } catch (error) {
@@ -349,18 +578,28 @@ router.delete('/:id', async (req, res) => {
         where: { sale_id: id }
       });
 
-      // 5. For payments that only served this sale, delete the payment & its ledger entry
+      // 5. Only delete an initial payment created inside this sale if it no longer covers any bill;
+      //    real customer payments (from Bank Book / Receive Payment) stay intact and reallocate FIFO.
       for (const paymentId of paymentIds) {
         const remainingAllocations = await tx.paymentAllocation.count({
           where: { payment_id: paymentId }
         });
         if (remainingAllocations === 0) {
-          await tx.payment.deleteMany({ where: { id: paymentId } });
-          await tx.ledgerEntry.deleteMany({
-            where: { company_id: req.user.company_id, reference_type: 'Payment', reference_id: paymentId }
-          });
+          const pay = await tx.payment.findUnique({ where: { id: paymentId } });
+          if (pay && pay.notes === 'Initial payment upon creating sale') {
+            await tx.payment.deleteMany({ where: { id: paymentId } });
+            await tx.ledgerEntry.deleteMany({
+              where: { company_id: req.user.company_id, reference_type: { in: ['CustomerPayment', 'Payment'] }, reference_id: paymentId }
+            });
+          }
         }
       }
+
+      // 6. Automatically reallocate any freed payment balance FIFO onto the client's remaining pending bills
+      await reallocateClientUnallocatedPayments(tx, {
+        company_id: req.user.company_id,
+        client_id: sale.client_id
+      });
     });
 
     res.json({ message: 'Sale removed successfully' });

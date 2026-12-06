@@ -16,10 +16,12 @@ import EmployeeDetail from './pages/Employees/EmployeeDetail';
 import Attendance from './pages/Attendance/Attendance';
 import Expenses from './pages/Expenses/Expenses';
 import Ledger from './pages/Ledger/Ledger';
+import BankBook from './pages/BankBook/BankBook';
 import Login from './pages/Auth/Login';
 import Register from './pages/Auth/Register';
 import CompanyProfile from './pages/CompanyProfile';
-import { BookOpen } from 'lucide-react';
+import { BookOpen, Landmark } from 'lucide-react';
+import { ConfirmProvider } from './components/ConfirmDialog';
 
 function PrivateRoute({ children, requiredRole }) {
   const token = localStorage.getItem('token');
@@ -63,6 +65,12 @@ function Sidebar({ onItemClick }) {
     { name: 'Expenses', path: '/expenses', icon: <FileText size={20} /> },
     { name: 'Ledger', path: '/ledger', icon: <BookOpen size={20} /> }
   );
+
+  if (role === 'OWNER') {
+    navItems.push(
+      { name: 'Bank Book', path: '/bank-book', icon: <Landmark size={20} /> }
+    );
+  }
 
   const handleLogout = () => {
     localStorage.clear();
@@ -211,6 +219,11 @@ function MainLayout() {
             
             <Route path="/expenses" element={<Expenses />} />
             <Route path="/ledger" element={<Ledger />} />
+            <Route path="/bank-book" element={
+              <PrivateRoute requiredRole="OWNER">
+                <BankBook />
+              </PrivateRoute>
+            } />
             <Route path="/company" element={<CompanyProfile />} />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
@@ -224,19 +237,21 @@ function App() {
   const token = localStorage.getItem('token');
 
   return (
-    <Router>
-      <Routes>
-        <Route path="/" element={token ? <Navigate to="/dashboard" replace /> : <LandingPage />} />
-        <Route path="/login" element={!token ? <Login /> : <Navigate to="/dashboard" replace />} />
-        <Route path="/register" element={!token ? <Register /> : <Navigate to="/dashboard" replace />} />
-        <Route path="/*" element={
-          <PrivateRoute>
-            <MainLayout />
-          </PrivateRoute>
-        } />
-      </Routes>
-      <Toaster position="top-right" />
-    </Router>
+    <ConfirmProvider>
+      <Router>
+        <Routes>
+          <Route path="/" element={token ? <Navigate to="/dashboard" replace /> : <LandingPage />} />
+          <Route path="/login" element={!token ? <Login /> : <Navigate to="/dashboard" replace />} />
+          <Route path="/register" element={!token ? <Register /> : <Navigate to="/dashboard" replace />} />
+          <Route path="/*" element={
+            <PrivateRoute>
+              <MainLayout />
+            </PrivateRoute>
+          } />
+        </Routes>
+        <Toaster position="top-right" />
+      </Router>
+    </ConfirmProvider>
   );
 }
 

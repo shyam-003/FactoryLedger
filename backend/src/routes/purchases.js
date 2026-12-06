@@ -3,11 +3,58 @@ const { format } = require('date-fns');
 const prisma = require('../db');
 const { auth } = require('../middleware/auth');
 const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
-const { AllocationError, recordVendorPayment } = require('../services/allocationService');
-const { requireNotFutureDate, requireOwner, sameText, startOfDay } = require('../utils/recordGuards');
+const {
+  AllocationError,
+  recordVendorPayment,
+  reallocateVendorUnallocatedPayments,
+  trimPurchaseAllocationsToCap
+} = require('../services/allocationService');
+const { requireNotFutureDate, requireOwner, sameOptionalText, sameText, startOfDay } = require('../utils/recordGuards');
 const { generatePurchasesStatement } = require('../services/statementService');
 const { buildExportFilename } = require('../utils/exportFilename');
 const { buildPeriodLabel } = require('../utils/exportDates');
+const { AMOUNT_EPSILON, parseAmount, round2 } = require('../utils/amount');
+const { calculateTaxBreakdown } = require('../utils/tax');
+const { sortInvoices } = require('../utils/invoiceSort');
+
+const isPurchaseNote = (purchase) =>
+  purchase?.document_type === 'DEBIT_NOTE' || purchase?.document_type === 'CREDIT_NOTE';
+
+const buildPurchaseSummary = (purchases) => {
+  const summary = purchases.reduce((acc, purchase) => {
+    const isNote = isPurchaseNote(purchase);
+    const sign = isNote ? -1 : 1;
+    const taxable = purchase.taxable_amount || purchase.total_amount || 0;
+    const cgst = purchase.cgst_amount || 0;
+    const sgst = purchase.sgst_amount || 0;
+    const igst = purchase.igst_amount || 0;
+    acc.totalTaxable = round2(acc.totalTaxable + sign * taxable);
+    acc.totalCgst = round2(acc.totalCgst + sign * cgst);
+    acc.totalSgst = round2(acc.totalSgst + sign * sgst);
+    acc.totalIgst = round2(acc.totalIgst + sign * igst);
+    acc.totalGst = round2(acc.totalGst + sign * (cgst + sgst + igst));
+    acc.totalTransport = round2(acc.totalTransport + sign * (purchase.transport_amount || 0));
+    acc.totalRoundOff = round2(acc.totalRoundOff + sign * (purchase.round_off || 0));
+    acc.totalPurchased = round2(acc.totalPurchased + sign * (purchase.total_amount || 0));
+    acc.totalPaid = round2(acc.totalPaid + (isNote ? 0 : (purchase.paid_amount || 0)));
+    acc.totalPending = round2(acc.totalPending + (isNote ? -(purchase.total_amount || 0) : (purchase.pending_amount || 0)));
+    return acc;
+  }, {
+    totalTaxable: 0,
+    totalCgst: 0,
+    totalSgst: 0,
+    totalIgst: 0,
+    totalGst: 0,
+    totalTransport: 0,
+    totalRoundOff: 0,
+    totalPurchased: 0,
+    totalPaid: 0,
+    totalPending: 0,
+    count: purchases.length
+  });
+  summary.totalPending = Math.max(0, summary.totalPending);
+  return summary;
+};
 
 const router = express.Router();
 router.use(auth);
@@ -25,24 +72,20 @@ router.get('/', async (req, res) => {
     const filteredQuery = applyDateFilter(query, startDate, endDate, 'date');
     // console.log('[BACKEND] Prisma query for purchases:', JSON.stringify(filteredQuery, null, 2));
 
-    const purchases = await prisma.purchase.findMany({
+    const rawPurchases = await prisma.purchase.findMany({
       ...filteredQuery,
-      orderBy: { date: 'desc' },
+      orderBy: [{ date: 'desc' }, { created_at: 'desc' }],
       include: {
         vendor: {
           select: { name: true, company_name: true }
         }
       }
     });
+    const purchases = sortInvoices(rawPurchases, 'desc');
     // console.log(`[BACKEND] Found ${purchases.length} purchases in database for company:`, req.user.company_id);
 
     // Calculate summary
-    const summary = purchases.reduce((acc, purchase) => {
-      acc.totalPurchased += purchase.total_amount || 0;
-      acc.totalPaid += purchase.paid_amount || 0;
-      acc.totalPending += purchase.pending_amount || 0;
-      return acc;
-    }, { totalPurchased: 0, totalPaid: 0, totalPending: 0, count: purchases.length });
+    const summary = buildPurchaseSummary(purchases);
 
     // console.log('[BACKEND] Calculated purchases summary:', summary);
 
@@ -64,22 +107,18 @@ router.get('/export', async (req, res) => {
     const query = { where: { company_id: req.user.company_id, is_active: true, vendor: { is: { is_active: true } } } };
     const filteredQuery = applyDateFilter(query, startDate, endDate, 'date');
 
-    const purchases = await prisma.purchase.findMany({
+    const rawPurchases = await prisma.purchase.findMany({
       ...filteredQuery,
-      orderBy: { date: 'asc' }, // chronological for statement
+      orderBy: [{ date: 'asc' }, { created_at: 'asc' }], // chronological for statement
       include: {
         vendor: {
           select: { name: true }
         }
       }
     });
+    const purchases = sortInvoices(rawPurchases, 'asc');
 
-    const summary = purchases.reduce((acc, p) => {
-      acc.totalPurchased += p.total_amount || 0;
-      acc.totalPaid += p.paid_amount || 0;
-      acc.totalPending += p.pending_amount || 0;
-      return acc;
-    }, { totalPurchased: 0, totalPaid: 0, totalPending: 0, count: purchases.length });
+    const summary = buildPurchaseSummary(purchases);
 
     const company = await prisma.company.findUnique({
       where: { id: req.user.company_id }
@@ -92,7 +131,8 @@ router.get('/export', async (req, res) => {
       purchases,
       summary,
       periodLabel,
-      timezone: tz
+      timezone: tz,
+      columns: req.query.columns
     });
 
     const filename = buildExportFilename(company.name, 'Purchases Report');
@@ -114,7 +154,33 @@ router.post('/', async (req, res) => {
   // console.log('[BACKEND] POST /purchases called with body:', req.body);
   // console.log('[BACKEND] User details from token:', req.user);
 
-  const { vendor_id, invoice_number, category, description, total_amount, paid_amount, payment_method, date, notes } = req.body;
+  const {
+    vendor_id,
+    document_type,
+    invoice_number,
+    category,
+    description,
+    taxable_amount,
+    cgst_rate,
+    cgst_amount,
+    sgst_rate,
+    sgst_amount,
+    igst_rate,
+    igst_amount,
+    transport_amount,
+    gst_on_transport,
+    round_off,
+    auto_round_off,
+    total_amount,
+    paid_amount,
+    payment_method,
+    date,
+    notes
+  } = req.body;
+
+  const normalizedDocType = String(document_type || 'INVOICE').toUpperCase();
+  const isDebitNote = normalizedDocType === 'DEBIT_NOTE' || normalizedDocType === 'CREDIT_NOTE';
+  const docType = isDebitNote ? 'DEBIT_NOTE' : 'INVOICE';
 
   if (!vendor_id) {
     console.error('[BACKEND] Error: vendor_id is missing!');
@@ -122,19 +188,35 @@ router.post('/', async (req, res) => {
   }
   if (!requireNotFutureDate(res, date, 'Purchase date')) return;
 
-  const parsedTotal = parseFloat(total_amount);
-  const parsedPaid = parseFloat(paid_amount || 0);
-  if (!Number.isFinite(parsedTotal) || parsedTotal <= 0) {
-    return res.status(400).json({ error: 'Total amount must be greater than zero' });
+  const breakdownResult = calculateTaxBreakdown({
+    taxable_amount,
+    cgst_rate,
+    cgst_amount,
+    sgst_rate,
+    sgst_amount,
+    igst_rate,
+    igst_amount,
+    transport_amount,
+    gst_on_transport,
+    round_off,
+    auto_round_off,
+    total_amount
+  });
+  if (breakdownResult.error) {
+    return res.status(400).json({ error: breakdownResult.error });
   }
-  if (!Number.isFinite(parsedPaid) || parsedPaid < 0 || parsedPaid > parsedTotal) {
+  const breakdown = breakdownResult.value;
+
+  const paidInput = isDebitNote || paid_amount === undefined || paid_amount === null || paid_amount === '' ? 0 : paid_amount;
+  const paidResult = parseAmount(paidInput, { allowZero: true, fieldName: 'Paid amount' });
+  if (paidResult.error) {
+    return res.status(400).json({ error: paidResult.error });
+  }
+  const parsedTotal = breakdown.total_amount;
+  const parsedPaid = isDebitNote ? 0 : paidResult.value;
+  if (parsedPaid > parsedTotal) {
     return res.status(400).json({ error: 'Paid amount must be between zero and total amount' });
   }
-  const pending_amount = parsedTotal - parsedPaid;
-
-  let status = 'PENDING';
-  if (pending_amount <= 0) status = 'PAID';
-  else if (parsedPaid > 0) status = 'PARTIAL';
 
   try {
     const vendor = await prisma.vendor.findFirst({
@@ -144,6 +226,23 @@ router.post('/', async (req, res) => {
     if (!vendor) {
       console.error(`[BACKEND] Error: Vendor ID ${vendor_id} not found for Company ID ${req.user.company_id}`);
       return res.status(404).json({ error: 'Vendor not found for this company' });
+    }
+
+    const trimmedDescription = (description || '').trim();
+    const trimmedInvoiceNumber = invoice_number ? String(invoice_number).trim() || null : null;
+
+    if (trimmedInvoiceNumber) {
+      const existingInvoice = await prisma.purchase.findFirst({
+        where: {
+          company_id: req.user.company_id,
+          is_active: true,
+          invoice_number: { equals: trimmedInvoiceNumber, mode: 'insensitive' }
+        },
+        select: { id: true }
+      });
+      if (existingInvoice) {
+        return res.status(409).json({ error: `Invoice number "${trimmedInvoiceNumber}" already exists in purchases` });
+      }
     }
 
     const purchaseDate = date ? startOfDay(date) : startOfDay();
@@ -160,7 +259,10 @@ router.post('/', async (req, res) => {
         total_amount: parsedTotal
       }
     });
-    const duplicate = possibleMatches.find(purchase => sameText(purchase.description, description));
+    const duplicate = possibleMatches.find(purchase =>
+      sameText(purchase.description, trimmedDescription) &&
+      sameOptionalText(purchase.invoice_number, trimmedInvoiceNumber)
+    );
     if (duplicate) {
       return res.status(409).json({ error: 'Purchase entry already exists for this vendor, date, description, category, and amount' });
     }
@@ -170,21 +272,32 @@ router.post('/', async (req, res) => {
         data: {
           company_id: req.user.company_id,
           vendor_id,
-          category,
-          description,
+          document_type: docType,
+          invoice_number: trimmedInvoiceNumber,
+          category: category || (isDebitNote ? 'Debit Note' : 'Miscellaneous'),
+          description: trimmedDescription,
+          taxable_amount: breakdown.taxable_amount,
+          cgst_rate: breakdown.cgst_rate,
+          cgst_amount: breakdown.cgst_amount,
+          sgst_rate: breakdown.sgst_rate,
+          sgst_amount: breakdown.sgst_amount,
+          igst_rate: breakdown.igst_rate,
+          igst_amount: breakdown.igst_amount,
+          transport_amount: breakdown.transport_amount,
+          round_off: breakdown.round_off,
           total_amount: parsedTotal,
           paid_amount: 0,
-          pending_amount: parsedTotal,
-          payment_method,
-          status: 'PENDING',
+          pending_amount: isDebitNote ? 0 : parsedTotal,
+          payment_method: isDebitNote ? null : payment_method,
+          status: isDebitNote ? 'DEBIT_NOTE' : 'PENDING',
           date: date ? new Date(date) : undefined,
           notes
         }
       });
       // console.log('[BACKEND] Purchase created inside transaction:', newPurchase.id);
 
-      if (parsedPaid > 0) {
-        const { updatedPurchases } = await recordVendorPayment({
+      if (!isDebitNote && parsedPaid > 0) {
+        await recordVendorPayment({
           company_id: req.user.company_id,
           vendor_id,
           amount: parsedPaid,
@@ -194,10 +307,16 @@ router.post('/', async (req, res) => {
           mode: 'manual',
           allocations: [{ purchase_id: newPurchase.id, allocated_amount: parsedPaid }]
         }, tx);
-        return updatedPurchases[0];
       }
 
-      return newPurchase;
+      if (!isDebitNote) {
+        await reallocateVendorUnallocatedPayments(tx, {
+          company_id: req.user.company_id,
+          vendor_id
+        });
+      }
+
+      return tx.purchase.findUnique({ where: { id: newPurchase.id } });
     });
 
     // console.log('[BACKEND] Transaction committed successfully. Purchase result:', result);
@@ -216,10 +335,11 @@ router.post('/:id/payments', async (req, res) => {
   const { id } = req.params;
   const { amount, payment_method, payment_date, notes } = req.body;
 
-  const parsedAmount = parseFloat(amount);
-  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-    return res.status(400).json({ error: 'Payment amount must be greater than zero' });
+  const amountResult = parseAmount(amount, { fieldName: 'Payment amount' });
+  if (amountResult.error) {
+    return res.status(400).json({ error: amountResult.error });
   }
+  const parsedAmount = amountResult.value;
   if (!requireNotFutureDate(res, payment_date, 'Payment date')) return;
 
   try {
@@ -228,6 +348,9 @@ router.post('/:id/payments', async (req, res) => {
       include: { vendor: { select: { id: true, is_active: true } } }
     });
     if (!purchase) return res.status(404).json({ error: 'Purchase not found' });
+    if (isPurchaseNote(purchase)) {
+      return res.status(400).json({ error: 'Cannot record a payment against a Debit Note' });
+    }
     if (!purchase.vendor?.is_active) return res.status(400).json({ error: 'Vendor is not active' });
     if (payment_date && startOfDay(payment_date) < startOfDay(purchase.date)) {
       return res.status(400).json({ error: 'Payment date cannot be before the purchase date' });
@@ -256,7 +379,25 @@ router.post('/:id/payments', async (req, res) => {
 
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  const { invoice_number, category, description, total_amount, date, notes } = req.body;
+  const {
+    invoice_number,
+    category,
+    description,
+    taxable_amount,
+    cgst_rate,
+    cgst_amount,
+    sgst_rate,
+    sgst_amount,
+    igst_rate,
+    igst_amount,
+    transport_amount,
+    gst_on_transport,
+    round_off,
+    auto_round_off,
+    total_amount,
+    date,
+    notes
+  } = req.body;
   try {
     const purchase = await prisma.purchase.findFirst({
       where: { id, company_id: req.user.company_id, is_active: true }
@@ -264,31 +405,88 @@ router.put('/:id', async (req, res) => {
     if (!purchase) return res.status(404).json({ error: 'Purchase not found' });
 
     const trimmedDescription = description !== undefined ? (description || '').trim() : purchase.description;
-    if (!trimmedDescription) {
-      return res.status(400).json({ error: 'Purchase description is required' });
-    }
+    const trimmedInvoiceNumber = invoice_number !== undefined
+      ? (invoice_number ? String(invoice_number).trim() || null : null)
+      : purchase.invoice_number;
 
     const newCategory = category !== undefined ? category : purchase.category;
 
-    let newTotal = purchase.total_amount;
-    if (total_amount !== undefined && total_amount !== null && total_amount !== '') {
-      newTotal = parseFloat(total_amount);
-      if (!Number.isFinite(newTotal) || newTotal <= 0) {
-        return res.status(400).json({ error: 'Total amount must be greater than zero' });
+    const hasAmountUpdate = [
+      taxable_amount,
+      cgst_rate,
+      cgst_amount,
+      sgst_rate,
+      sgst_amount,
+      igst_rate,
+      igst_amount,
+      transport_amount,
+      round_off,
+      total_amount
+    ].some(v => v !== undefined && v !== null && v !== '') || auto_round_off !== undefined;
+
+    let breakdown = {
+      taxable_amount: purchase.taxable_amount || purchase.total_amount,
+      cgst_rate: purchase.cgst_rate || 0,
+      cgst_amount: purchase.cgst_amount || 0,
+      sgst_rate: purchase.sgst_rate || 0,
+      sgst_amount: purchase.sgst_amount || 0,
+      igst_rate: purchase.igst_rate || 0,
+      igst_amount: purchase.igst_amount || 0,
+      transport_amount: purchase.transport_amount || 0,
+      round_off: purchase.round_off || 0,
+      total_amount: purchase.total_amount
+    };
+
+    if (hasAmountUpdate) {
+      const breakdownResult = calculateTaxBreakdown({
+        taxable_amount,
+        cgst_rate,
+        cgst_amount,
+        sgst_rate,
+        sgst_amount,
+        igst_rate,
+        igst_amount,
+        transport_amount,
+        gst_on_transport,
+        round_off,
+        auto_round_off,
+        total_amount
+      });
+      if (breakdownResult.error) {
+        return res.status(400).json({ error: breakdownResult.error });
       }
-      if (newTotal < purchase.paid_amount) {
-        return res.status(400).json({ error: `Total amount cannot be less than already paid amount (₹${purchase.paid_amount})` });
-      }
+      breakdown = breakdownResult.value;
     }
+
+    const newTotal = breakdown.total_amount;
 
     if (date !== undefined && date !== null) {
       if (!requireNotFutureDate(res, date, 'Purchase date')) return;
     }
 
-    const newPending = Math.max(0, Math.round((newTotal - purchase.paid_amount) * 100) / 100);
-    let newStatus = 'PENDING';
-    if (newPending <= 0.01) newStatus = 'PAID';
-    else if (purchase.paid_amount > 0.01) newStatus = 'PARTIAL';
+    const isDebitNote = isPurchaseNote(purchase);
+    const needsAllocationTrim = !isDebitNote && newTotal < round2(purchase.paid_amount) - AMOUNT_EPSILON;
+    const newPending = isDebitNote ? 0 : Math.max(0, round2(newTotal - purchase.paid_amount));
+    let newStatus = isDebitNote ? 'DEBIT_NOTE' : 'PENDING';
+    if (!isDebitNote) {
+      if (newPending <= AMOUNT_EPSILON) newStatus = 'PAID';
+      else if (purchase.paid_amount > AMOUNT_EPSILON) newStatus = 'PARTIAL';
+    }
+
+    if (trimmedInvoiceNumber) {
+      const existingInvoice = await prisma.purchase.findFirst({
+        where: {
+          company_id: req.user.company_id,
+          is_active: true,
+          NOT: { id },
+          invoice_number: { equals: trimmedInvoiceNumber, mode: 'insensitive' }
+        },
+        select: { id: true }
+      });
+      if (existingInvoice) {
+        return res.status(409).json({ error: `Invoice number "${trimmedInvoiceNumber}" already exists in purchases` });
+      }
+    }
 
     const purchaseDate = date ? startOfDay(date) : startOfDay(purchase.date);
     const possibleMatches = await prisma.purchase.findMany({
@@ -305,22 +503,53 @@ router.put('/:id', async (req, res) => {
         total_amount: newTotal
       }
     });
-    const duplicate = possibleMatches.find(existing => sameText(existing.description, trimmedDescription));
+    const duplicate = possibleMatches.find(existing =>
+      sameText(existing.description, trimmedDescription) &&
+      sameOptionalText(existing.invoice_number, trimmedInvoiceNumber)
+    );
     if (duplicate) {
       return res.status(409).json({ error: 'Purchase entry already exists for this vendor, date, description, category, and amount' });
     }
 
-    const updatedPurchase = await prisma.purchase.update({
-      where: { id },
-      data: {
-        category: newCategory,
-        description: trimmedDescription,
-        total_amount: newTotal,
-        pending_amount: newPending,
-        status: newStatus,
-        date: date ? new Date(date) : undefined,
-        notes: notes !== undefined ? notes : purchase.notes
+    const updatedPurchase = await prisma.$transaction(async (tx) => {
+      await tx.purchase.update({
+        where: { id },
+        data: {
+          invoice_number: trimmedInvoiceNumber,
+          category: newCategory,
+          description: trimmedDescription,
+          taxable_amount: breakdown.taxable_amount,
+          cgst_rate: breakdown.cgst_rate,
+          cgst_amount: breakdown.cgst_amount,
+          sgst_rate: breakdown.sgst_rate,
+          sgst_amount: breakdown.sgst_amount,
+          igst_rate: breakdown.igst_rate,
+          igst_amount: breakdown.igst_amount,
+          transport_amount: breakdown.transport_amount,
+          round_off: breakdown.round_off,
+          total_amount: newTotal,
+          pending_amount: newPending,
+          status: newStatus,
+          date: date ? new Date(date) : undefined,
+          notes: notes !== undefined ? notes : purchase.notes
+        }
+      });
+
+      if (needsAllocationTrim) {
+        await trimPurchaseAllocationsToCap(tx, {
+          company_id: req.user.company_id,
+          vendor_id: purchase.vendor_id,
+          purchase_id: id,
+          newTotal
+        });
+      } else if (!isDebitNote && newPending > AMOUNT_EPSILON) {
+        await reallocateVendorUnallocatedPayments(tx, {
+          company_id: req.user.company_id,
+          vendor_id: purchase.vendor_id
+        });
       }
+
+      return tx.purchase.findUnique({ where: { id } });
     });
     res.json(updatedPurchase);
   } catch (error) {
@@ -358,18 +587,28 @@ router.delete('/:id', async (req, res) => {
         where: { purchase_id: id }
       });
 
-      // 5. For payments that only served this purchase, delete the payment & its ledger entry
+      // 5. Only delete an initial payment created inside this purchase if it no longer covers any bill;
+      //    real vendor payments stay intact and reallocate FIFO onto remaining pending bills.
       for (const paymentId of paymentIds) {
         const remainingAllocations = await tx.vendorPaymentAllocation.count({
           where: { payment_id: paymentId }
         });
         if (remainingAllocations === 0) {
-          await tx.vendorPayment.deleteMany({ where: { id: paymentId } });
-          await tx.ledgerEntry.deleteMany({
-            where: { company_id: req.user.company_id, reference_type: 'VendorPayment', reference_id: paymentId }
-          });
+          const pay = await tx.vendorPayment.findUnique({ where: { id: paymentId } });
+          if (pay && pay.notes === 'Initial payment upon creating purchase') {
+            await tx.vendorPayment.deleteMany({ where: { id: paymentId } });
+            await tx.ledgerEntry.deleteMany({
+              where: { company_id: req.user.company_id, reference_type: 'VendorPayment', reference_id: paymentId }
+            });
+          }
         }
       }
+
+      // 6. Automatically reallocate any freed vendor payment balance FIFO onto remaining pending purchases
+      await reallocateVendorUnallocatedPayments(tx, {
+        company_id: req.user.company_id,
+        vendor_id: purchase.vendor_id
+      });
     });
 
     res.json({ message: 'Purchase removed successfully' });

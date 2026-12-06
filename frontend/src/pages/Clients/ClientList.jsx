@@ -138,10 +138,23 @@ export default function ClientList() {
                       </td>
                       <td className="px-6 py-4 text-muted-foreground">{client.phone || '-'}</td>
                       <td className="px-6 py-4 text-right">₹{client.total_work_value?.toLocaleString('en-IN') || 0}</td>
-                      <td className="px-6 py-4 text-right">
-                        <span className={client.total_pending > 0 ? "text-orange-600 font-medium" : "text-muted-foreground"}>
-                          ₹{client.total_pending?.toLocaleString('en-IN') || 0}
-                        </span>
+                      <td className="px-6 py-4 text-right whitespace-nowrap">
+                        {!(client.total_pending > 0) && (client.advance_balance || 0) > 0 ? (
+                          <span className="font-semibold text-primary">
+                            Advance ₹{client.advance_balance.toLocaleString('en-IN')}
+                          </span>
+                        ) : (
+                          <>
+                            <span className={client.total_pending > 0 ? "text-orange-600 font-medium" : "text-muted-foreground"}>
+                              ₹{client.total_pending?.toLocaleString('en-IN') || 0}
+                            </span>
+                            {(client.advance_balance || 0) > 0 && (
+                              <div className="text-xs font-semibold text-primary mt-0.5">
+                                Advance ₹{client.advance_balance.toLocaleString('en-IN')}
+                              </div>
+                            )}
+                          </>
+                        )}
                       </td>
                       <td className="px-6 py-4 text-right">
                         <div className="flex justify-end gap-1">

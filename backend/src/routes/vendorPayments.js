@@ -5,9 +5,12 @@ const {
   AllocationError,
   planVendorFifoAllocation,
   getPendingPurchases,
-  recordVendorPayment
+  getVendorCreditNotesTotal,
+  recordVendorPayment,
+  reallocateVendorUnallocatedPayments
 } = require('../services/allocationService');
 const logger = require('../utils/logger');
+const { AMOUNT_EPSILON, parseAmount, round2 } = require('../utils/amount');
 
 const router = express.Router();
 router.use(auth);
@@ -37,15 +40,26 @@ router.get('/preview', async (req, res) => {
       return res.status(404).json({ error: 'Vendor not found' });
     }
 
-    const pendingPurchases = await getPendingPurchases(prisma, {
-      company_id: req.user.company_id,
-      vendor_id
-    });
-    const outstanding = Math.round(pendingPurchases.reduce((s, p) => s + p.pending_amount, 0) * 100) / 100;
+    const [pendingPurchases, creditNotesTotal] = await Promise.all([
+      getPendingPurchases(prisma, {
+        company_id: req.user.company_id,
+        vendor_id
+      }),
+      getVendorCreditNotesTotal(prisma, {
+        company_id: req.user.company_id,
+        vendor_id
+      })
+    ]);
+    const purchasePending = round2(pendingPurchases.reduce((s, p) => s + p.pending_amount, 0));
+    const outstanding = Math.max(0, round2(purchasePending - creditNotesTotal));
 
     let preview = null;
-    const parsedAmount = parseFloat(amount);
-    if (Number.isFinite(parsedAmount) && parsedAmount > 0) {
+    if (amount !== undefined && amount !== null && String(amount).trim() !== '') {
+      const amountResult = parseAmount(amount, { fieldName: 'Payment amount' });
+      if (amountResult.error) {
+        return res.status(400).json({ error: amountResult.error });
+      }
+      const parsedAmount = amountResult.value;
       const { allocations, unallocated } = planVendorFifoAllocation(pendingPurchases, parsedAmount);
       const purchaseById = new Map(pendingPurchases.map(p => [p.id, p]));
       preview = {
@@ -54,7 +68,7 @@ router.get('/preview', async (req, res) => {
           description: purchaseById.get(a.purchase_id)?.description,
           date: purchaseById.get(a.purchase_id)?.date,
           pending_amount: purchaseById.get(a.purchase_id)?.pending_amount,
-          will_be_paid: Math.abs(purchaseById.get(a.purchase_id)?.pending_amount - a.allocated_amount) <= 0.01
+          will_be_paid: Math.abs(purchaseById.get(a.purchase_id)?.pending_amount - a.allocated_amount) <= AMOUNT_EPSILON
         })),
         unallocated
       };
@@ -142,11 +156,11 @@ router.delete('/:id', async (req, res) => {
       for (const alloc of payment.allocations) {
         const purchase = await tx.purchase.findUnique({ where: { id: alloc.purchase_id } });
         if (purchase) {
-          const newPaid = Math.max(0, Math.round((purchase.paid_amount - alloc.allocated_amount) * 100) / 100);
-          const newPending = Math.round((purchase.total_amount - newPaid) * 100) / 100;
+          const newPaid = Math.max(0, round2(purchase.paid_amount - alloc.allocated_amount));
+          const newPending = Math.max(0, round2(purchase.total_amount - newPaid));
           let newStatus = 'PENDING';
-          if (newPending <= 0.01) newStatus = 'PAID';
-          else if (newPaid > 0.01) newStatus = 'PARTIAL';
+          if (newPending <= AMOUNT_EPSILON) newStatus = 'PAID';
+          else if (newPaid > AMOUNT_EPSILON) newStatus = 'PARTIAL';
 
           await tx.purchase.update({
             where: { id: purchase.id },
@@ -160,13 +174,21 @@ router.delete('/:id', async (req, res) => {
       }
 
       // Delete allocations & payment
-      await tx.vendorPaymentAllocation.deleteMany({ where: { vendor_payment_id: id } });
+      await tx.vendorPaymentAllocation.deleteMany({ where: { payment_id: id } });
       await tx.vendorPayment.delete({ where: { id } });
 
       // Deactivate/delete ledger entries
       await tx.ledgerEntry.deleteMany({
         where: { company_id: req.user.company_id, reference_type: { in: ['VendorPayment'] }, reference_id: id }
       });
+
+      // Reallocate any other unallocated/advance vendor payments FIFO onto reopened purchases
+      if (payment.vendor_id) {
+        await reallocateVendorUnallocatedPayments(tx, {
+          company_id: req.user.company_id,
+          vendor_id: payment.vendor_id
+        });
+      }
     });
 
     res.json({ message: 'Vendor payment deleted and allocations reversed' });

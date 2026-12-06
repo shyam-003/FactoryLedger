@@ -3,7 +3,11 @@ const {
   validateManualAllocations,
   AllocationError,
   planVendorFifoAllocation,
-  validateManualVendorAllocations
+  validateManualVendorAllocations,
+  reallocateClientUnallocatedPayments,
+  trimSaleAllocationsToCap,
+  reallocateVendorUnallocatedPayments,
+  trimPurchaseAllocationsToCap
 } = require('./allocationService');
 
 const sale = (id, pending, overrides = {}) => ({
@@ -79,6 +83,18 @@ describe('planFifoAllocation', () => {
     ]);
     expect(unallocated).toBe(0);
   });
+
+  test('supports 1 paisa (0.01) balances and payments accurately', () => {
+    const { allocations, unallocated } = planFifoAllocation(
+      [sale('a', 100.01), sale('b', 0.01)],
+      100.02
+    );
+    expect(allocations).toEqual([
+      { sale_id: 'a', allocated_amount: 100.01 },
+      { sale_id: 'b', allocated_amount: 0.01 }
+    ]);
+    expect(unallocated).toBe(0);
+  });
 });
 
 describe('validateManualAllocations', () => {
@@ -112,10 +128,16 @@ describe('validateManualAllocations', () => {
     ).toThrow(/exceed/i);
   });
 
-  test('rejects under-allocated payments (no advance credit yet)', () => {
-    expect(() =>
-      validateManualAllocations(pending, [{ sale_id: 'inv1', allocated_amount: 14700 }], 50000)
-    ).toThrow(/fully allocated/i);
+  test('allows under-allocated payments so excess can be recorded as advance credit', () => {
+    const plan = validateManualAllocations(
+      pending,
+      [{ sale_id: 'inv1', allocated_amount: 14700 }],
+      50000
+    );
+    expect(plan).toEqual([{ sale_id: 'inv1', allocated_amount: 14700 }]);
+
+    const pureAdvance = validateManualAllocations(pending, [], 20000);
+    expect(pureAdvance).toEqual([]);
   });
 
   test('rejects unknown or duplicate invoices and negative amounts', () => {
@@ -135,6 +157,9 @@ describe('validateManualAllocations', () => {
     expect(() =>
       validateManualAllocations(pending, [{ sale_id: 'inv1', allocated_amount: -5 }], 100)
     ).toThrow(/zero or positive/i);
+    expect(() =>
+      validateManualAllocations(pending, [{ sale_id: 'inv1', allocated_amount: '100.123' }], 100.12)
+    ).toThrow(/at most 2 decimal places/i);
   });
 });
 
@@ -169,5 +194,301 @@ describe('validateManualVendorAllocations', () => {
       { purchase_id: 'p1', allocated_amount: 8000 },
       { purchase_id: 'p2', allocated_amount: 2000 }
     ]);
+  });
+
+  test('allows under-allocated and pure advance vendor payments', () => {
+    const partial = validateManualVendorAllocations(
+      pending,
+      [{ purchase_id: 'p1', allocated_amount: 5345.83 }],
+      5346
+    );
+    expect(partial).toEqual([{ purchase_id: 'p1', allocated_amount: 5345.83 }]);
+
+    const pureAdvance = validateManualVendorAllocations(pending, [], 10000);
+    expect(pureAdvance).toEqual([]);
+  });
+});
+
+describe('reallocateClientUnallocatedPayments', () => {
+  test('reallocates freed payment amount FIFO onto next pending invoice (Jangid Decors scenario)', async () => {
+    const salesState = new Map([
+      ['sale-273', { id: 'sale-273', total_amount: 6608, received_amount: 6608, pending_amount: 0, status: 'PAID', is_active: true, date: new Date('2026-04-15') }],
+      ['sale-310', { id: 'sale-310', total_amount: 23069, received_amount: 0, pending_amount: 23069, status: 'PENDING', is_active: true, date: new Date('2026-06-09') }]
+    ]);
+    const allocationsState = [
+      { id: 'alloc-1', payment_id: 'pay-1', sale_id: 'sale-273', allocated_amount: 6608, sale: { is_active: true } }
+    ];
+
+    const mockTx = {
+      payment: {
+        findMany: jest.fn(async () => [
+          {
+            id: 'pay-1',
+            amount: 25000,
+            sale_id: null,
+            allocations: allocationsState.filter(a => a.payment_id === 'pay-1')
+          }
+        ])
+      },
+      sale: {
+        findMany: jest.fn(async () =>
+          Array.from(salesState.values()).filter(s => s.is_active && s.pending_amount > 0.001)
+        ),
+        findUnique: jest.fn(async ({ where }) => salesState.get(where.id)),
+        update: jest.fn(async ({ where, data }) => {
+          const updated = { ...salesState.get(where.id), ...data };
+          salesState.set(where.id, updated);
+          return updated;
+        })
+      },
+      paymentAllocation: {
+        deleteMany: jest.fn(async () => ({ count: 0 })),
+        create: jest.fn(async ({ data }) => {
+          const row = { id: `alloc-${allocationsState.length + 1}`, ...data, sale: { is_active: true } };
+          allocationsState.push(row);
+          return row;
+        }),
+        update: jest.fn(async ({ where, data }) => {
+          const row = allocationsState.find(a => a.id === where.id);
+          Object.assign(row, data);
+          return row;
+        }),
+        aggregate: jest.fn(async ({ where }) => ({
+          _sum: {
+            allocated_amount: allocationsState
+              .filter(a => a.sale_id === where.sale_id)
+              .reduce((s, a) => s + a.allocated_amount, 0)
+          }
+        }))
+      }
+    };
+
+    const res = await reallocateClientUnallocatedPayments(mockTx, {
+      company_id: 'comp-1',
+      client_id: 'client-1'
+    });
+
+    expect(res.totalReallocated).toBe(18392);
+    expect(salesState.get('sale-310').received_amount).toBe(18392);
+    expect(salesState.get('sale-310').pending_amount).toBe(4677);
+    expect(salesState.get('sale-310').status).toBe('PARTIAL');
+  });
+});
+
+describe('trimSaleAllocationsToCap', () => {
+  test('trims excess allocation when invoice total is lowered and reallocates FIFO to next pending bill', async () => {
+    const salesState = new Map([
+      ['sale-278', { id: 'sale-278', total_amount: 17700, received_amount: 18290, pending_amount: 0, status: 'PAID', is_active: true, date: new Date('2026-04-21') }],
+      ['sale-279', { id: 'sale-279', total_amount: 5000, received_amount: 0, pending_amount: 5000, status: 'PENDING', is_active: true, date: new Date('2026-04-25') }]
+    ]);
+    const allocationsState = [
+      { id: 'alloc-1', payment_id: 'pay-1', sale_id: 'sale-278', allocated_amount: 18290, sale: { is_active: true } }
+    ];
+
+    const mockTx = {
+      payment: {
+        findMany: jest.fn(async () => [
+          {
+            id: 'pay-1',
+            amount: 18290,
+            sale_id: null,
+            allocations: allocationsState.filter(a => a.payment_id === 'pay-1')
+          }
+        ])
+      },
+      sale: {
+        findMany: jest.fn(async () =>
+          Array.from(salesState.values()).filter(s => s.is_active && s.pending_amount > 0.001)
+        ),
+        findUnique: jest.fn(async ({ where }) => salesState.get(where.id)),
+        update: jest.fn(async ({ where, data }) => {
+          const updated = { ...salesState.get(where.id), ...data };
+          salesState.set(where.id, updated);
+          return updated;
+        })
+      },
+      paymentAllocation: {
+        findMany: jest.fn(async ({ where }) => allocationsState.filter(a => a.sale_id === where.sale_id)),
+        deleteMany: jest.fn(async () => ({ count: 0 })),
+        delete: jest.fn(async ({ where }) => {
+          const idx = allocationsState.findIndex(a => a.id === where.id);
+          if (idx >= 0) allocationsState.splice(idx, 1);
+        }),
+        create: jest.fn(async ({ data }) => {
+          const row = { id: `alloc-${allocationsState.length + 1}`, ...data, sale: { is_active: true } };
+          allocationsState.push(row);
+          return row;
+        }),
+        update: jest.fn(async ({ where, data }) => {
+          const row = allocationsState.find(a => a.id === where.id);
+          Object.assign(row, data);
+          return row;
+        }),
+        aggregate: jest.fn(async ({ where }) => ({
+          _sum: {
+            allocated_amount: allocationsState
+              .filter(a => a.sale_id === where.sale_id)
+              .reduce((s, a) => s + a.allocated_amount, 0)
+          }
+        }))
+      }
+    };
+
+    const result = await trimSaleAllocationsToCap(mockTx, {
+      company_id: 'comp-1',
+      client_id: 'client-1',
+      sale_id: 'sale-278',
+      newTotal: 17700
+    });
+
+    expect(result.freedAmount).toBe(590);
+    expect(result.totalReallocated).toBe(590);
+    expect(salesState.get('sale-278').received_amount).toBe(17700);
+    expect(salesState.get('sale-278').pending_amount).toBe(0);
+    expect(salesState.get('sale-278').status).toBe('PAID');
+    expect(salesState.get('sale-279').received_amount).toBe(590);
+    expect(salesState.get('sale-279').pending_amount).toBe(4410);
+    expect(salesState.get('sale-279').status).toBe('PARTIAL');
+  });
+});
+
+describe('vendor purchase reallocation on edit/delete', () => {
+  test('reallocateVendorUnallocatedPayments applies freed payment FIFO after a purchase is deleted', async () => {
+    const purchasesState = new Map([
+      ['pur-1', { id: 'pur-1', total_amount: 5000, paid_amount: 5000, pending_amount: 0, status: 'PAID', is_active: true, date: new Date('2026-04-10') }],
+      ['pur-2', { id: 'pur-2', total_amount: 12000, paid_amount: 0, pending_amount: 12000, status: 'PENDING', is_active: true, date: new Date('2026-04-20') }]
+    ]);
+    const allocationsState = [
+      { id: 'valloc-1', payment_id: 'vpay-1', purchase_id: 'pur-1', allocated_amount: 5000, purchase: { is_active: true } }
+    ];
+
+    const mockTx = {
+      vendorPayment: {
+        findMany: jest.fn(async () => [
+          {
+            id: 'vpay-1',
+            amount: 15000,
+            purchase_id: null,
+            allocations: allocationsState.filter(a => a.payment_id === 'vpay-1')
+          }
+        ])
+      },
+      purchase: {
+        findMany: jest.fn(async () =>
+          Array.from(purchasesState.values()).filter(p => p.is_active && p.pending_amount > 0.001)
+        ),
+        findUnique: jest.fn(async ({ where }) => purchasesState.get(where.id)),
+        update: jest.fn(async ({ where, data }) => {
+          const updated = { ...purchasesState.get(where.id), ...data };
+          purchasesState.set(where.id, updated);
+          return updated;
+        })
+      },
+      vendorPaymentAllocation: {
+        deleteMany: jest.fn(async () => ({ count: 0 })),
+        create: jest.fn(async ({ data }) => {
+          const row = { id: `valloc-${allocationsState.length + 1}`, ...data, purchase: { is_active: true } };
+          allocationsState.push(row);
+          return row;
+        }),
+        update: jest.fn(async ({ where, data }) => {
+          const row = allocationsState.find(a => a.id === where.id);
+          Object.assign(row, data);
+          return row;
+        }),
+        aggregate: jest.fn(async ({ where }) => ({
+          _sum: {
+            allocated_amount: allocationsState
+              .filter(a => a.purchase_id === where.purchase_id)
+              .reduce((s, a) => s + a.allocated_amount, 0)
+          }
+        }))
+      }
+    };
+
+    const res = await reallocateVendorUnallocatedPayments(mockTx, {
+      company_id: 'comp-1',
+      vendor_id: 'vendor-1'
+    });
+
+    expect(res.totalReallocated).toBe(10000);
+    expect(purchasesState.get('pur-2').paid_amount).toBe(10000);
+    expect(purchasesState.get('pur-2').pending_amount).toBe(2000);
+    expect(purchasesState.get('pur-2').status).toBe('PARTIAL');
+  });
+
+  test('trimPurchaseAllocationsToCap trims excess when purchase total is lowered and reallocates FIFO', async () => {
+    const purchasesState = new Map([
+      ['pur-1', { id: 'pur-1', total_amount: 8000, paid_amount: 10000, pending_amount: 0, status: 'PAID', is_active: true, date: new Date('2026-04-10') }],
+      ['pur-2', { id: 'pur-2', total_amount: 5000, paid_amount: 0, pending_amount: 5000, status: 'PENDING', is_active: true, date: new Date('2026-04-18') }]
+    ]);
+    const allocationsState = [
+      { id: 'valloc-1', payment_id: 'vpay-1', purchase_id: 'pur-1', allocated_amount: 10000, purchase: { is_active: true } }
+    ];
+
+    const mockTx = {
+      vendorPayment: {
+        findMany: jest.fn(async () => [
+          {
+            id: 'vpay-1',
+            amount: 10000,
+            purchase_id: null,
+            allocations: allocationsState.filter(a => a.payment_id === 'vpay-1')
+          }
+        ])
+      },
+      purchase: {
+        findMany: jest.fn(async () =>
+          Array.from(purchasesState.values()).filter(p => p.is_active && p.pending_amount > 0.001)
+        ),
+        findUnique: jest.fn(async ({ where }) => purchasesState.get(where.id)),
+        update: jest.fn(async ({ where, data }) => {
+          const updated = { ...purchasesState.get(where.id), ...data };
+          purchasesState.set(where.id, updated);
+          return updated;
+        })
+      },
+      vendorPaymentAllocation: {
+        findMany: jest.fn(async ({ where }) => allocationsState.filter(a => a.purchase_id === where.purchase_id)),
+        deleteMany: jest.fn(async () => ({ count: 0 })),
+        delete: jest.fn(async ({ where }) => {
+          const idx = allocationsState.findIndex(a => a.id === where.id);
+          if (idx >= 0) allocationsState.splice(idx, 1);
+        }),
+        create: jest.fn(async ({ data }) => {
+          const row = { id: `valloc-${allocationsState.length + 1}`, ...data, purchase: { is_active: true } };
+          allocationsState.push(row);
+          return row;
+        }),
+        update: jest.fn(async ({ where, data }) => {
+          const row = allocationsState.find(a => a.id === where.id);
+          Object.assign(row, data);
+          return row;
+        }),
+        aggregate: jest.fn(async ({ where }) => ({
+          _sum: {
+            allocated_amount: allocationsState
+              .filter(a => a.purchase_id === where.purchase_id)
+              .reduce((s, a) => s + a.allocated_amount, 0)
+          }
+        }))
+      }
+    };
+
+    const res = await trimPurchaseAllocationsToCap(mockTx, {
+      company_id: 'comp-1',
+      vendor_id: 'vendor-1',
+      purchase_id: 'pur-1',
+      newTotal: 8000
+    });
+
+    expect(res.freedAmount).toBe(2000);
+    expect(res.totalReallocated).toBe(2000);
+    expect(purchasesState.get('pur-1').paid_amount).toBe(8000);
+    expect(purchasesState.get('pur-1').pending_amount).toBe(0);
+    expect(purchasesState.get('pur-1').status).toBe('PAID');
+    expect(purchasesState.get('pur-2').paid_amount).toBe(2000);
+    expect(purchasesState.get('pur-2').pending_amount).toBe(3000);
+    expect(purchasesState.get('pur-2').status).toBe('PARTIAL');
   });
 });

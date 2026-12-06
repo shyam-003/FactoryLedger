@@ -18,7 +18,11 @@ backend/test-db-connection.js
 
 # Production builds
 frontend/dist/
+desktop/dist/
+desktop/staging/
+desktop/build/icon.iconset/
 dist/
+backend/node_modules
 
 # OS and Editor files
 .DS_Store

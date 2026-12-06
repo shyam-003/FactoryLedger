@@ -67,16 +67,7 @@ export default function Attendance() {
         return validHistory[0].status;
       };
 
-      // Default to PRESENT for active joined employees if not explicitly set
-      emps.forEach(emp => {
-        const joinedStart = getJoinedStart(emp);
-        const isBeforeJoining = joinedStart && startOfSelected < joinedStart;
-        const isActiveOnDate = (emp.status || 'ACTIVE') === 'ACTIVE';
-
-        if (!isBeforeJoining && isActiveOnDate && !dateMap[emp.id]) {
-          dateMap[emp.id] = 'PRESENT';
-        }
-      });
+      // Set attendance for date directly from database records
       setAttendanceForDate(dateMap);
 
       // Calculate monthly stats by fetching the whole month
@@ -123,8 +114,8 @@ export default function Attendance() {
           const isFuture = day > today;
           const statusOnDay = getEffectiveStatusAtDate(emp.status_history, day);
 
-          // Only count attendance if employee was ACTIVE on that date
-          if (!isBeforeJoining && !isFuture && statusOnDay === 'ACTIVE') {
+          // Only count attendance if employee was ACTIVE/ON_LEAVE and record exists
+          if (!isBeforeJoining && !isFuture && statusOnDay !== 'TERMINATED') {
             const dStr = format(day, 'yyyy-MM-dd');
             const status = recordsMap[emp.id]?.[dStr];
             
@@ -132,7 +123,7 @@ export default function Attendance() {
             else if (status === 'ABSENT') absent++;
             else if (status === 'HALF_DAY') half++;
             else if (status === 'OVERTIME') leave++;
-            else if (!status) present++; // default active present
+            else if (statusOnDay === 'ON_LEAVE') leave++;
           }
         });
 

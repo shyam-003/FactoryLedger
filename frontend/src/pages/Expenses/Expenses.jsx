@@ -1,6 +1,7 @@
 import { FileSpreadsheet, Hash, Pencil, Plus, Receipt, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
+import { useConfirm } from '../../components/ConfirmDialog';
 import DateRangeFilter from '../../components/DateRangeFilter';
 import SummaryCard from '../../components/SummaryCard';
 import { Button } from '../../components/ui/Button';
@@ -8,11 +9,13 @@ import { Card, CardContent, CardHeader } from '../../components/ui/Card';
 import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import api from '../../lib/api';
+import { isValidDecimalInput } from '../../utils/amount';
 import { exportExpenses } from '../../utils/exportExcel';
 
-const CATEGORIES = ['Rent', 'Groceries & Dining', 'Repairs & Maintenance', 'Cleaning Essentials', 'Utilities & Subscriptions', 'Miscellaneous'];
+const CATEGORIES = ['Bank Charges', 'Rent', 'Groceries & Dining', 'Repairs & Maintenance', 'Cleaning Essentials', 'Utilities & Subscriptions', 'Miscellaneous'];
 
 export default function Expenses() {
+  const confirm = useConfirm();
   const [expenses, setExpenses] = useState([]);
   const [summary, setSummary] = useState({ totalExpenses: 0, count: 0 });
   const [loading, setLoading] = useState(true);
@@ -28,6 +31,7 @@ export default function Expenses() {
   const [formData, setFormData] = useState({
     title: '',
     amount: '',
+    payment_method: 'CASH',
     date: new Date().toISOString().split('T')[0],
     category: '',
     notes: ''
@@ -35,6 +39,7 @@ export default function Expenses() {
   const [editFormData, setEditFormData] = useState({
     title: '',
     amount: '',
+    payment_method: 'CASH',
     date: '',
     category: '',
     notes: ''
@@ -63,7 +68,7 @@ export default function Expenses() {
       await api.post('/expenses', formData);
       toast.success('Expense saved successfully.');
       setIsModalOpen(false);
-      setFormData({ title: '', amount: '', date: new Date().toISOString().split('T')[0], category: '', notes: '' });
+      setFormData({ title: '', amount: '', payment_method: 'CASH', date: new Date().toISOString().split('T')[0], category: '', notes: '' });
       fetchExpenses();
     } catch (e) {
       console.error(e);
@@ -79,6 +84,7 @@ export default function Expenses() {
       title: exp.title || '',
       category: exp.category || '',
       amount: exp.amount ? exp.amount.toString() : '',
+      payment_method: exp.payment_method || 'CASH',
       date: exp.date ? new Date(exp.date).toISOString().split('T')[0] : '',
       notes: exp.notes || ''
     });
@@ -100,7 +106,12 @@ export default function Expenses() {
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this expense?')) return;
+    const confirmed = await confirm({
+      title: 'Delete Expense',
+      message: 'Are you sure you want to delete this expense?',
+      confirmLabel: 'Delete Expense'
+    });
+    if (!confirmed) return;
     try {
       await api.delete(`/expenses/${id}`);
       toast.success('Expense deleted successfully');
@@ -115,9 +126,9 @@ export default function Expenses() {
     const matchesSearch =
       exp.title?.toLowerCase().includes(search.toLowerCase()) ||
       (exp.notes && exp.notes.toLowerCase().includes(search.toLowerCase()));
-    
+
     const matchesCategory = categoryFilter ? exp.category === categoryFilter : true;
-    
+
     return matchesSearch && matchesCategory;
   });
 
@@ -145,22 +156,22 @@ export default function Expenses() {
           }}>
             <FileSpreadsheet size={16} className="mr-2" /> Export Expenses
           </Button>
-          <Button onClick={() => setIsModalOpen(true)}><Plus size={16} className="mr-2"/>Add Expense</Button>
+          <Button onClick={() => setIsModalOpen(true)}><Plus size={16} className="mr-2" />Add Expense</Button>
         </div>
       </div>
 
       <DateRangeFilter onFilterChange={setFilter} />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
-        <SummaryCard 
-          title="Total Expenses" 
-          value={`₹${(summary.totalExpenses || 0).toLocaleString('en-IN')}`} 
-          icon={Receipt} 
+        <SummaryCard
+          title="Total Expenses"
+          value={`₹${(summary.totalExpenses || 0).toLocaleString('en-IN')}`}
+          icon={Receipt}
         />
-        <SummaryCard 
-          title="Number of Expenses" 
-          value={summary.count} 
-          icon={Hash} 
+        <SummaryCard
+          title="Number of Expenses"
+          value={summary.count}
+          icon={Hash}
         />
       </div>
 
@@ -199,7 +210,7 @@ export default function Expenses() {
               <tbody className="divide-y">
                 {loading ? (
                   <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">Loading…</td></tr>
-                ) : filtered.length===0 ? (
+                ) : filtered.length === 0 ? (
                   <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">No expenses found</td></tr>
                 ) : (
                   filtered.map(exp => (
@@ -211,7 +222,7 @@ export default function Expenses() {
                           {exp.category}
                         </span>
                       </td>
-                      <td className="px-6 py-4 text-right font-medium">₹{exp.amount?.toLocaleString('en-IN')||0}</td>
+                      <td className="px-6 py-4 text-right font-medium">₹{exp.amount?.toLocaleString('en-IN') || 0}</td>
                       <td className="px-6 py-4 text-muted-foreground">{exp.notes}</td>
                       <td className="px-6 py-4 text-right">
                         <div className="flex justify-end gap-1">
@@ -236,11 +247,11 @@ export default function Expenses() {
         <form onSubmit={handleAdd} className="space-y-4 pt-2">
           <div className="space-y-2">
             <Label htmlFor="date">Date</Label>
-            <Input id="date" type="date" required max={today} value={formData.date} onChange={e=>setFormData({...formData, date:e.target.value})} />
+            <Input id="date" type="date" required max={today} value={formData.date} onChange={e => setFormData({ ...formData, date: e.target.value })} />
           </div>
           <div className="space-y-2">
             <Label htmlFor="title">Title</Label>
-            <Input id="title" placeholder="Office stationery" required value={formData.title} onChange={e=>setFormData({...formData, title:e.target.value})} />
+            <Input id="title" placeholder="Office stationery" required value={formData.title} onChange={e => setFormData({ ...formData, title: e.target.value })} />
           </div>
           <div className="space-y-2">
             <Label htmlFor="category">Category</Label>
@@ -248,7 +259,7 @@ export default function Expenses() {
               id="category"
               required
               value={formData.category}
-              onChange={e=>setFormData({...formData, category:e.target.value})}
+              onChange={e => setFormData({ ...formData, category: e.target.value })}
               className="w-full border border-input rounded-md px-3 py-2 text-sm bg-background h-9 focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
             >
               <option value="">Select Category</option>
@@ -257,13 +268,29 @@ export default function Expenses() {
               ))}
             </select>
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="amount">Amount (₹)</Label>
-            <Input id="amount" type="number" min="0" required value={formData.amount} onChange={e=>setFormData({...formData, amount:e.target.value})} />
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="amount">Amount (₹)</Label>
+              <Input id="amount" type="number" step="0.01" min="0.01" required value={formData.amount} onChange={e => isValidDecimalInput(e.target.value) && setFormData({ ...formData, amount: e.target.value })} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="exp_payment_method">Payment Method</Label>
+              <select
+                id="exp_payment_method"
+                value={formData.payment_method}
+                onChange={e => setFormData({ ...formData, payment_method: e.target.value })}
+                className="w-full border border-input rounded-lg px-3 py-2 text-sm bg-background h-10 focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
+              >
+                <option value="CASH">Cash</option>
+                <option value="BANK">Bank Transfer</option>
+                <option value="UPI">UPI</option>
+                <option value="CHEQUE">Cheque</option>
+              </select>
+            </div>
           </div>
           <div className="space-y-2">
             <Label htmlFor="notes">Notes</Label>
-            <Input id="notes" placeholder="Optional notes" value={formData.notes} onChange={e=>setFormData({...formData, notes:e.target.value})} />
+            <Input id="notes" placeholder="Optional notes" value={formData.notes} onChange={e => setFormData({ ...formData, notes: e.target.value })} />
           </div>
           <div className="flex justify-end space-x-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setIsModalOpen(false)}>Cancel</Button>
@@ -276,11 +303,11 @@ export default function Expenses() {
         <form onSubmit={handleEdit} className="space-y-4 pt-2">
           <div className="space-y-2">
             <Label htmlFor="edit_exp_date">Date</Label>
-            <Input id="edit_exp_date" type="date" required max={today} value={editFormData.date} onChange={e=>setEditFormData({...editFormData, date:e.target.value})} />
+            <Input id="edit_exp_date" type="date" required max={today} value={editFormData.date} onChange={e => setEditFormData({ ...editFormData, date: e.target.value })} />
           </div>
           <div className="space-y-2">
             <Label htmlFor="edit_exp_title">Title</Label>
-            <Input id="edit_exp_title" required value={editFormData.title} onChange={e=>setEditFormData({...editFormData, title:e.target.value})} />
+            <Input id="edit_exp_title" required value={editFormData.title} onChange={e => setEditFormData({ ...editFormData, title: e.target.value })} />
           </div>
           <div className="space-y-2">
             <Label htmlFor="edit_exp_category">Category</Label>
@@ -288,7 +315,7 @@ export default function Expenses() {
               id="edit_exp_category"
               required
               value={editFormData.category}
-              onChange={e=>setEditFormData({...editFormData, category:e.target.value})}
+              onChange={e => setEditFormData({ ...editFormData, category: e.target.value })}
               className="w-full border border-input rounded-md px-3 py-2 text-sm bg-background h-9 focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
             >
               <option value="">Select Category</option>
@@ -297,13 +324,29 @@ export default function Expenses() {
               ))}
             </select>
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="edit_exp_amount">Amount (₹)</Label>
-            <Input id="edit_exp_amount" type="number" min="0" required value={editFormData.amount} onChange={e=>setEditFormData({...editFormData, amount:e.target.value})} />
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="edit_exp_amount">Amount (₹)</Label>
+              <Input id="edit_exp_amount" type="number" step="0.01" min="0.01" required value={editFormData.amount} onChange={e => isValidDecimalInput(e.target.value) && setEditFormData({ ...editFormData, amount: e.target.value })} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit_exp_payment_method">Payment Method</Label>
+              <select
+                id="edit_exp_payment_method"
+                value={editFormData.payment_method}
+                onChange={e => setEditFormData({ ...editFormData, payment_method: e.target.value })}
+                className="w-full border border-input rounded-lg px-3 py-2 text-sm bg-background h-10 focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
+              >
+                <option value="CASH">Cash</option>
+                <option value="BANK">Bank Transfer</option>
+                <option value="UPI">UPI</option>
+                <option value="CHEQUE">Cheque</option>
+              </select>
+            </div>
           </div>
           <div className="space-y-2">
             <Label htmlFor="edit_exp_notes">Notes</Label>
-            <Input id="edit_exp_notes" value={editFormData.notes} onChange={e=>setEditFormData({...editFormData, notes:e.target.value})} />
+            <Input id="edit_exp_notes" value={editFormData.notes} onChange={e => setEditFormData({ ...editFormData, notes: e.target.value })} />
           </div>
           <div className="flex justify-end space-x-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setIsEditOpen(false)}>Cancel</Button>

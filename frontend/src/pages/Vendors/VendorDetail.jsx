@@ -1,19 +1,34 @@
-import React, { useEffect, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
-import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
-import { Button } from '../../components/ui/Button';
-import { ArrowLeft, Banknote, Clock, ArrowDownRight, Phone, MapPin, Building, FileSpreadsheet, Edit2, HandCoins, Lock, Pencil, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
+import { ArrowDownRight, ArrowLeft, Banknote, Building, Clock, Edit2, FileSpreadsheet, HandCoins, Lock, MapPin, Pencil, Phone, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import api from '../../lib/api';
+import { Link, useParams } from 'react-router-dom';
+import { useConfirm } from '../../components/ConfirmDialog';
 import DateRangeFilter from '../../components/DateRangeFilter';
 import ExportStatementDialog from '../../components/ExportStatementDialog';
 import RecordVendorPaymentDialog from '../../components/RecordVendorPaymentDialog';
-import { Modal } from '../../components/ui/Modal';
+import TaxBreakdownFields from '../../components/TaxBreakdownFields';
+import { Button } from '../../components/ui/Button';
+import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Input, Label } from '../../components/ui/Input';
+import { Modal } from '../../components/ui/Modal';
+import api from '../../lib/api';
+import { formatINR } from '../../utils/amount';
+import { buildTaxPayload, DEFAULT_TAX_FIELDS, extractTaxFieldsFromRecord } from '../../utils/tax';
+
+const PURCHASE_CATEGORIES = [
+  'Raw Material',
+  'Transport',
+  'Machine Parts',
+  'Tools',
+  'Maintenance',
+  'Office Supplies',
+  'Miscellaneous'
+];
 
 export default function VendorDetail() {
   const { id } = useParams();
+  const confirm = useConfirm();
   const isOwner = localStorage.getItem('role') === 'OWNER';
   const [vendor, setVendor] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -23,6 +38,17 @@ export default function VendorDetail() {
   const [isPayOpen, setIsPayOpen] = useState(false);
   const [isEditPaymentOpen, setIsEditPaymentOpen] = useState(false);
   const [editingPayment, setEditingPayment] = useState(null);
+  const [isEditPurchaseOpen, setIsEditPurchaseOpen] = useState(false);
+  const [editingPurchase, setEditingPurchase] = useState(null);
+  const [editPurchaseForm, setEditPurchaseForm] = useState({
+    invoice_number: '',
+    category: 'Raw Material',
+    description: '',
+    ...DEFAULT_TAX_FIELDS,
+    date: '',
+    notes: ''
+  });
+  const today = new Date().toISOString().split('T')[0];
   const [editPaymentForm, setEditPaymentForm] = useState({
     payment_method: 'CASH',
     payment_date: '',
@@ -59,6 +85,62 @@ export default function VendorDetail() {
     fetchVendor();
   }, [id, filter]);
 
+  const openEditPurchase = (purchase) => {
+    setEditingPurchase(purchase);
+    setEditPurchaseForm({
+      invoice_number: purchase.invoice_number || '',
+      category: purchase.category || 'Raw Material',
+      description: purchase.description || '',
+      ...extractTaxFieldsFromRecord(purchase),
+      date: purchase.date ? new Date(purchase.date).toISOString().split('T')[0] : '',
+      notes: purchase.notes || ''
+    });
+    setIsEditPurchaseOpen(true);
+  };
+
+  const handleEditPurchase = async (e) => {
+    e.preventDefault();
+    if (!editingPurchase) return;
+    try {
+      const payload = {
+        invoice_number: editPurchaseForm.invoice_number,
+        category: editPurchaseForm.category,
+        description: editPurchaseForm.description,
+        ...buildTaxPayload(editPurchaseForm),
+        date: editPurchaseForm.date,
+        notes: editPurchaseForm.notes
+      };
+      await api.put(`/purchases/${editingPurchase.id}`, payload);
+      const isDN = editingPurchase.document_type === 'DEBIT_NOTE' || editingPurchase.document_type === 'CREDIT_NOTE';
+      toast.success(isDN ? 'Debit note updated successfully' : 'Purchase entry updated successfully');
+      setIsEditPurchaseOpen(false);
+      fetchVendor();
+    } catch (error) {
+      console.error('Failed to edit purchase', error);
+      toast.error(error.response?.data?.error || 'Failed to update purchase entry');
+    }
+  };
+
+  const handleDeletePurchase = async (purchase) => {
+    const isDN = purchase.document_type === 'DEBIT_NOTE' || purchase.document_type === 'CREDIT_NOTE';
+    const confirmed = await confirm({
+      title: isDN ? 'Delete Debit Note' : 'Delete Purchase Entry',
+      message: isDN
+        ? 'Are you sure you want to delete this debit note?'
+        : 'Are you sure you want to delete this purchase entry? Any linked payment will automatically be reallocated to pending bills.',
+      confirmLabel: isDN ? 'Delete Debit Note' : 'Delete Purchase'
+    });
+    if (!confirmed) return;
+    try {
+      await api.delete(`/purchases/${purchase.id}`);
+      toast.success(isDN ? 'Debit note deleted successfully' : 'Purchase entry deleted successfully');
+      fetchVendor();
+    } catch (error) {
+      console.error('Failed to delete purchase', error);
+      toast.error(error.response?.data?.error || 'Failed to delete purchase entry');
+    }
+  };
+
   const openEditPayment = (payment) => {
     setEditingPayment(payment);
     setEditPaymentForm({
@@ -84,7 +166,12 @@ export default function VendorDetail() {
   };
 
   const handleDeletePayment = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this vendor payment? Allocated purchase balances will be reverted.')) return;
+    const confirmed = await confirm({
+      title: 'Delete Vendor Payment',
+      message: 'Are you sure you want to delete this vendor payment? Allocated purchase balances will be reverted.',
+      confirmLabel: 'Delete Payment'
+    });
+    if (!confirmed) return;
     try {
       await api.delete(`/vendor-payments/${id}`);
       toast.success('Vendor payment deleted successfully');
@@ -123,14 +210,14 @@ export default function VendorDetail() {
           <div>
             <h1 className="text-3xl font-bold tracking-tight">{vendor.name}</h1>
             <p className="text-muted-foreground mt-1 text-sm flex items-center space-x-4">
-              {vendor.company_name && <span className="flex items-center"><Building size={14} className="mr-1"/> {vendor.company_name}</span>}
-              {vendor.phone && <span className="flex items-center"><Phone size={14} className="mr-1"/> {vendor.phone}</span>}
-              {vendor.address && <span className="flex items-center"><MapPin size={14} className="mr-1"/> {vendor.address}</span>}
+              {vendor.company_name && <span className="flex items-center"><Building size={14} className="mr-1" /> {vendor.company_name}</span>}
+              {vendor.phone && <span className="flex items-center"><Phone size={14} className="mr-1" /> {vendor.phone}</span>}
+              {vendor.address && <span className="flex items-center"><MapPin size={14} className="mr-1" /> {vendor.address}</span>}
             </p>
           </div>
         </div>
         <div className="flex gap-2 sm:ml-auto">
-          <Button onClick={() => setIsPayOpen(true)} disabled={vendor.total_pending <= 0}>
+          <Button onClick={() => setIsPayOpen(true)}>
             <HandCoins size={16} className="mr-1.5" /> Pay Vendor
           </Button>
           <Button variant="outline" onClick={() => setIsExportOpen(true)}>
@@ -141,7 +228,7 @@ export default function VendorDetail() {
           </Button>
         </div>
       </div>
-      
+
       <DateRangeFilter onFilterChange={setFilter} />
 
       <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
@@ -166,10 +253,23 @@ export default function VendorDetail() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Pending Dues</CardTitle>
-            <Clock className="h-4 w-4 text-orange-500" />
+            <Clock className={`h-4 w-4 ${!(vendor.total_pending > 0) && (vendor.advance_balance || 0) > 0 ? 'text-primary' : 'text-orange-500'}`} />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-orange-600">₹{vendor.total_pending.toLocaleString('en-IN')}</div>
+            {!(vendor.total_pending > 0) && (vendor.advance_balance || 0) > 0 ? (
+              <div className="text-2xl font-bold text-primary">
+                Advance {formatINR(vendor.advance_balance)}
+              </div>
+            ) : (
+              <>
+                <div className="text-2xl font-bold text-orange-600">₹{vendor.total_pending.toLocaleString('en-IN')}</div>
+                {(vendor.advance_balance || 0) > 0 && (
+                  <div className="text-xs font-semibold text-primary mt-1">
+                    Advance {formatINR(vendor.advance_balance)}
+                  </div>
+                )}
+              </>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -183,39 +283,78 @@ export default function VendorDetail() {
             <table className="w-full text-sm text-left min-w-[700px] sm:min-w-0">
               <thead className="text-xs text-muted-foreground bg-muted/50 uppercase border-b border-border">
                 <tr>
-                  <th className="px-6 py-3 font-medium">Date</th>
-                  <th className="px-6 py-3 font-medium">Category</th>
-                  <th className="px-6 py-3 font-medium">Description</th>
-                  <th className="px-6 py-3 font-medium text-right">Total</th>
-                  <th className="px-6 py-3 font-medium text-right">Paid</th>
-                  <th className="px-6 py-3 font-medium text-right">Pending</th>
-                  <th className="px-6 py-3 font-medium text-center">Status</th>
+                  <th className="px-4 py-3 font-medium">Date</th>
+                  <th className="px-4 py-3 font-medium">Category</th>
+                  <th className="px-4 py-3 font-medium">Description</th>
+                  <th className="px-4 py-3 font-medium text-right">Total</th>
+                  <th className="px-4 py-3 font-medium text-right">Paid</th>
+                  <th className="px-4 py-3 font-medium text-right">Pending</th>
+                  <th className="px-4 py-3 font-medium text-center">Status</th>
+                  <th className="px-4 py-3 font-medium text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {vendor.purchases.length === 0 ? (
-                  <tr><td colSpan="7" className="px-6 py-8 text-center text-muted-foreground">No purchase history found</td></tr>
+                  <tr><td colSpan="8" className="px-6 py-8 text-center text-muted-foreground">No purchase history found</td></tr>
                 ) : (
-                  vendor.purchases.map(purchase => (
+                  vendor.purchases.map(purchase => {
+                    const isDN = purchase.document_type === 'DEBIT_NOTE' || purchase.document_type === 'CREDIT_NOTE';
+                    const gstTotal = (purchase.cgst_amount || 0) + (purchase.sgst_amount || 0) + (purchase.igst_amount || 0);
+                    const hasBreakdown = gstTotal > 0 || (purchase.transport_amount || 0) > 0 || (purchase.round_off || 0) !== 0;
+                    return (
                     <tr key={purchase.id} className="bg-card hover:bg-muted/50 transition-colors">
-                      <td className="px-6 py-4 whitespace-nowrap text-muted-foreground">
+                      <td className="px-4 py-3.5 whitespace-nowrap text-muted-foreground">
                         {format(new Date(purchase.date), 'dd MMM yyyy')}
                       </td>
-                      <td className="px-6 py-4 text-muted-foreground">{purchase.category}</td>
-                      <td className="px-6 py-4 font-medium">{purchase.description}</td>
-                      <td className="px-6 py-4 text-right">₹{purchase.total_amount.toLocaleString('en-IN')}</td>
-                      <td className="px-6 py-4 text-right text-emerald-600">₹{purchase.paid_amount.toLocaleString('en-IN')}</td>
-                      <td className="px-6 py-4 text-right text-orange-600">₹{purchase.pending_amount.toLocaleString('en-IN')}</td>
-                      <td className="px-6 py-4 text-center">
+                      <td className="px-4 py-3.5 text-muted-foreground">
+                        <div>{purchase.category}</div>
+                        {purchase.invoice_number && (
+                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-mono">
+                            #{purchase.invoice_number}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5 font-medium">{purchase.description || '—'}</td>
+                      <td className="px-4 py-3.5 text-right">
+                        <div className={isDN ? 'font-medium text-muted-foreground' : ''}>
+                          {isDN ? `-₹${purchase.total_amount.toLocaleString('en-IN')}` : `₹${purchase.total_amount.toLocaleString('en-IN')}`}
+                        </div>
+                        {hasBreakdown && (
+                          <div className="text-[11px] text-muted-foreground whitespace-nowrap">
+                            Taxable {formatINR(purchase.taxable_amount || purchase.total_amount)}
+                            {gstTotal > 0 ? ` + GST ${formatINR(gstTotal)}` : ''}
+                            {(purchase.transport_amount || 0) > 0 ? ` + Tr ${formatINR(purchase.transport_amount)}` : ''}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5 text-right text-emerald-600">
+                        {isDN ? <span className="text-muted-foreground">—</span> : `₹${purchase.paid_amount.toLocaleString('en-IN')}`}
+                      </td>
+                      <td className="px-4 py-3.5 text-right text-orange-600">
+                        {isDN ? <span className="text-muted-foreground">—</span> : `₹${purchase.pending_amount.toLocaleString('en-IN')}`}
+                      </td>
+                      <td className="px-4 py-3.5 text-center">
                         <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium
-                          ${purchase.status === 'PAID' ? 'bg-emerald-500/10 text-emerald-600' : 
-                            purchase.status === 'PARTIAL' ? 'bg-blue-500/10 text-blue-600' : 
-                            'bg-orange-500/10 text-orange-600'}`}>
-                          {purchase.status}
+                          ${isDN ? 'bg-muted text-foreground border border-border' :
+                            purchase.status === 'PAID' ? 'bg-emerald-500/10 text-emerald-600' :
+                            purchase.status === 'PARTIAL' ? 'bg-blue-500/10 text-blue-600' :
+                              'bg-orange-500/10 text-orange-600'}`}>
+                          {isDN ? 'DEBIT NOTE' : purchase.status}
                         </span>
                       </td>
+                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                        <div className="flex justify-end gap-1">
+                          <Button variant="ghost" size="icon" onClick={() => openEditPurchase(purchase)} title={isDN ? 'Edit Debit Note' : 'Edit Purchase Entry'}>
+                            <Pencil size={16} />
+                          </Button>
+                          <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-700 hover:bg-red-50" onClick={() => handleDeletePurchase(purchase)} title={isDN ? 'Delete Debit Note' : 'Delete Purchase Entry'}>
+                            <Trash2 size={16} />
+                          </Button>
+                        </div>
+                      </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -249,7 +388,7 @@ export default function VendorDetail() {
                       <td className="px-6 py-4 whitespace-nowrap text-muted-foreground">
                         {format(new Date(payment.payment_date), 'dd MMM yyyy')}
                       </td>
-                      <td className="px-6 py-4 font-medium max-w-[200px] truncate">{payment.purchase_ref}</td>
+                      <td className="px-6 py-4 font-medium max-w-[200px] truncate" title={payment.purchase_ref}>{payment.purchase_ref}</td>
                       <td className="px-6 py-4">
                         <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-slate-100 text-slate-800">
                           {payment.payment_method}
@@ -288,7 +427,7 @@ export default function VendorDetail() {
               disabled={!isOwner}
               className={!isOwner ? 'bg-muted/50' : ''}
               value={editForm.name}
-              onChange={e => setEditForm({...editForm, name: e.target.value})}
+              onChange={e => setEditForm({ ...editForm, name: e.target.value })}
             />
           </div>
           <div className="space-y-2">
@@ -296,7 +435,7 @@ export default function VendorDetail() {
             <Input
               id="company_name"
               value={editForm.company_name}
-              onChange={e => setEditForm({...editForm, company_name: e.target.value})}
+              onChange={e => setEditForm({ ...editForm, company_name: e.target.value })}
             />
           </div>
           <div className="space-y-2">
@@ -309,7 +448,7 @@ export default function VendorDetail() {
               disabled={!isOwner}
               className={!isOwner ? 'bg-muted/50' : ''}
               value={editForm.phone}
-              onChange={e => setEditForm({...editForm, phone: e.target.value})}
+              onChange={e => setEditForm({ ...editForm, phone: e.target.value })}
             />
           </div>
           {!isOwner && (
@@ -319,18 +458,18 @@ export default function VendorDetail() {
           )}
           <div className="space-y-2">
             <Label htmlFor="address">Address</Label>
-            <Input 
-              id="address" 
-              value={editForm.address} 
-              onChange={e => setEditForm({...editForm, address: e.target.value})} 
+            <Input
+              id="address"
+              value={editForm.address}
+              onChange={e => setEditForm({ ...editForm, address: e.target.value })}
             />
           </div>
           <div className="space-y-2">
             <Label htmlFor="notes">Notes</Label>
-            <Input 
-              id="notes" 
-              value={editForm.notes} 
-              onChange={e => setEditForm({...editForm, notes: e.target.value})} 
+            <Input
+              id="notes"
+              value={editForm.notes}
+              onChange={e => setEditForm({ ...editForm, notes: e.target.value })}
             />
           </div>
           <div className="flex justify-end pt-4 space-x-2">
@@ -353,16 +492,91 @@ export default function VendorDetail() {
         vendorName={vendor.name}
         onSaved={fetchVendor}
       />
+      {/* Edit Purchase / Debit Note Modal */}
+      <Modal
+        isOpen={isEditPurchaseOpen}
+        onClose={() => setIsEditPurchaseOpen(false)}
+        title={
+          editingPurchase && (editingPurchase.document_type === 'DEBIT_NOTE' || editingPurchase.document_type === 'CREDIT_NOTE')
+            ? 'Edit Purchase Debit Note'
+            : 'Edit Purchase Entry'
+        }
+      >
+        <form onSubmit={handleEditPurchase} className="space-y-4 pt-2">
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="vd_edit_category">Category *</Label>
+              <select
+                id="vd_edit_category"
+                className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                value={editPurchaseForm.category}
+                onChange={e => setEditPurchaseForm({ ...editPurchaseForm, category: e.target.value })}
+              >
+                {editPurchaseForm.category && !PURCHASE_CATEGORIES.includes(editPurchaseForm.category) && (
+                  <option value={editPurchaseForm.category}>{editPurchaseForm.category}</option>
+                )}
+                {PURCHASE_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="vd_edit_invoice_number">
+                {editingPurchase && (editingPurchase.document_type === 'DEBIT_NOTE' || editingPurchase.document_type === 'CREDIT_NOTE')
+                  ? 'Debit Note Number'
+                  : 'Invoice Number'}
+              </Label>
+              <Input
+                id="vd_edit_invoice_number"
+                placeholder={
+                  editingPurchase && (editingPurchase.document_type === 'DEBIT_NOTE' || editingPurchase.document_type === 'CREDIT_NOTE')
+                    ? 'Optional DN #'
+                    : 'Optional bill / inv #'
+                }
+                value={editPurchaseForm.invoice_number}
+                onChange={e => setEditPurchaseForm({ ...editPurchaseForm, invoice_number: e.target.value })}
+              />
+            </div>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="vd_edit_description">
+              {editingPurchase && (editingPurchase.document_type === 'DEBIT_NOTE' || editingPurchase.document_type === 'CREDIT_NOTE')
+                ? 'Reason / Description'
+                : 'Description'}
+            </Label>
+            <Input
+              id="vd_edit_description"
+              value={editPurchaseForm.description}
+              onChange={e => setEditPurchaseForm({ ...editPurchaseForm, description: e.target.value })}
+            />
+          </div>
+
+          <TaxBreakdownFields form={editPurchaseForm} setForm={setEditPurchaseForm} idPrefix="vd_edit_pur" />
+
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="vd_edit_date">Date *</Label>
+              <Input id="vd_edit_date" type="date" required max={today} value={editPurchaseForm.date} onChange={e => setEditPurchaseForm({ ...editPurchaseForm, date: e.target.value })} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="vd_edit_notes">Notes</Label>
+              <Input id="vd_edit_notes" value={editPurchaseForm.notes} onChange={e => setEditPurchaseForm({ ...editPurchaseForm, notes: e.target.value })} />
+            </div>
+          </div>
+          <div className="flex justify-end pt-4 space-x-2">
+            <Button type="button" variant="outline" onClick={() => setIsEditPurchaseOpen(false)}>Cancel</Button>
+            <Button type="submit">Save Changes</Button>
+          </div>
+        </form>
+      </Modal>
       {/* Edit Vendor Payment Modal */}
       <Modal isOpen={isEditPaymentOpen} onClose={() => setIsEditPaymentOpen(false)} title="Edit Vendor Payment">
         <form onSubmit={handleEditPayment} className="space-y-4 pt-2">
           <div className="space-y-2">
             <Label htmlFor="v_pay_method">Payment Method</Label>
-            <select 
+            <select
               id="v_pay_method"
               className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
               value={editPaymentForm.payment_method}
-              onChange={e => setEditPaymentForm({...editPaymentForm, payment_method: e.target.value})}
+              onChange={e => setEditPaymentForm({ ...editPaymentForm, payment_method: e.target.value })}
             >
               <option value="CASH">Cash</option>
               <option value="BANK">Bank Transfer</option>
@@ -372,11 +586,11 @@ export default function VendorDetail() {
           </div>
           <div className="space-y-2">
             <Label htmlFor="v_pay_date">Payment Date</Label>
-            <Input id="v_pay_date" type="date" required value={editPaymentForm.payment_date} onChange={e => setEditPaymentForm({...editPaymentForm, payment_date: e.target.value})} />
+            <Input id="v_pay_date" type="date" required value={editPaymentForm.payment_date} onChange={e => setEditPaymentForm({ ...editPaymentForm, payment_date: e.target.value })} />
           </div>
           <div className="space-y-2">
             <Label htmlFor="v_pay_notes">Notes</Label>
-            <Input id="v_pay_notes" value={editPaymentForm.notes} onChange={e => setEditPaymentForm({...editPaymentForm, notes: e.target.value})} />
+            <Input id="v_pay_notes" value={editPaymentForm.notes} onChange={e => setEditPaymentForm({ ...editPaymentForm, notes: e.target.value })} />
           </div>
           <div className="flex justify-end pt-4 space-x-2">
             <Button type="button" variant="outline" onClick={() => setIsEditPaymentOpen(false)}>Cancel</Button>

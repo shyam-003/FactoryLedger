@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { round2 } from '../utils/amount';
 import {
   Area,
   AreaChart,
@@ -155,7 +156,7 @@ export default function Dashboard() {
               </div>
               <div className="flex justify-between font-semibold text-foreground pt-1 border-t">
                 <span>Total Expense (Salary + Expense)</span>
-                <span className="text-red-600">₹{((data.total_salaries_paid || 0) + (data.total_operational_expenses || 0)).toLocaleString('en-IN')}</span>
+                <span className="text-red-600">₹{round2((data.total_salaries_paid || 0) + (data.total_operational_expenses || 0)).toLocaleString('en-IN')}</span>
               </div>
               <div className="flex justify-between text-muted-foreground pt-1">
                 <span>Total Vendor Payment</span>
@@ -314,7 +315,7 @@ export default function Dashboard() {
               <div className="flex flex-col">
                 <span className="text-[11px] font-medium text-muted-foreground">Money Out</span>
                 <span className="text-base font-bold text-red-600 mt-0.5">
-                  ₹{((data.total_vendor_paid || 0) + (data.total_operational_expenses || 0) + (data.total_salaries_paid || 0)).toLocaleString('en-IN')}
+                  ₹{round2((data.total_vendor_paid || 0) + (data.total_operational_expenses || 0) + (data.total_salaries_paid || 0)).toLocaleString('en-IN')}
                 </span>
               </div>
               <div className="flex flex-col">

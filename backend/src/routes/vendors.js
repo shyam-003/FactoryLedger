@@ -5,9 +5,12 @@ const { auth } = require('../middleware/auth');
 const { buildDateRange } = require('../utils/dateFilter');
 const { requireOwner, sameOptionalText, sameText } = require('../utils/recordGuards');
 const { generateVendorStatement } = require('../services/statementService');
+const { reallocateVendorUnallocatedPayments } = require('../services/allocationService');
 const { buildExportFilename } = require('../utils/exportFilename');
 const { buildPeriodLabel } = require('../utils/exportDates');
 const logger = require('../utils/logger');
+const { round2 } = require('../utils/amount');
+const { sortInvoices } = require('../utils/invoiceSort');
 
 const router = express.Router();
 router.use(auth);
@@ -15,43 +18,94 @@ router.use(auth);
 // Get all vendors
 router.get('/', async (req, res) => {
   try {
-    const vendors = await prisma.vendor.findMany({
-      where: { company_id: req.user.company_id, is_active: true },
-      orderBy: { created_at: 'desc' },
-      include: {
-        purchases: {
-          where: { is_active: true },
-          select: {
-            total_amount: true,
-            paid_amount: true,
-            pending_amount: true
+    const loadVendors = () =>
+      prisma.vendor.findMany({
+        where: { company_id: req.user.company_id, is_active: true },
+        orderBy: { created_at: 'desc' },
+        include: {
+          purchases: {
+            where: { is_active: true },
+            select: {
+              document_type: true,
+              total_amount: true,
+              paid_amount: true,
+              pending_amount: true
+            }
+          },
+          payments: {
+            select: {
+              amount: true,
+              purchase_id: true,
+              allocations: {
+                where: { purchase: { is_active: true } },
+                select: { allocated_amount: true }
+              }
+            }
           }
         }
-      }
-    });
-
-    const enhancedVendors = vendors.map(vendor => {
-      let total_purchased_amount = 0;
-      let total_paid_amount = 0;
-      let total_pending = 0;
-
-      vendor.purchases.forEach(purchase => {
-        total_purchased_amount += purchase.total_amount;
-        total_paid_amount += purchase.paid_amount;
-        total_pending += purchase.pending_amount;
       });
 
-      const { purchases, ...vendorData } = vendor;
-      
-      return {
-        ...vendorData,
-        total_purchased_amount,
-        total_paid_amount,
-        total_pending
-      };
-    });
+    const summarizeVendors = (list) =>
+      list.map(vendor => {
+        let total_purchased_amount = 0;
+        let purchases_paid = 0;
+        let invoice_pending = 0;
+        let debit_notes_total = 0;
+        let unallocated_payments = 0;
 
-    res.json(enhancedVendors);
+        vendor.purchases.forEach(purchase => {
+          const isNote = purchase.document_type === 'DEBIT_NOTE' || purchase.document_type === 'CREDIT_NOTE';
+          if (isNote) {
+            total_purchased_amount = round2(total_purchased_amount - purchase.total_amount);
+            debit_notes_total = round2(debit_notes_total + purchase.total_amount);
+          } else {
+            total_purchased_amount = round2(total_purchased_amount + purchase.total_amount);
+            purchases_paid = round2(purchases_paid + purchase.paid_amount);
+            invoice_pending = round2(invoice_pending + purchase.pending_amount);
+          }
+        });
+
+        (vendor.payments || []).forEach(p => {
+          if (p.allocations && p.allocations.length > 0) {
+            const allocated = round2(p.allocations.reduce((s, a) => s + (a.allocated_amount || 0), 0));
+            const excess = round2(p.amount - allocated);
+            if (excess > 0.001) unallocated_payments = round2(unallocated_payments + excess);
+          } else if (!p.purchase_id) {
+            unallocated_payments = round2(unallocated_payments + (p.amount || 0));
+          }
+        });
+
+        const total_paid_amount = round2(purchases_paid + unallocated_payments);
+        const net_balance = round2(invoice_pending - debit_notes_total - unallocated_payments);
+        const total_pending = Math.max(0, net_balance);
+        const advance_balance = Math.max(0, round2(-net_balance));
+        const { purchases, payments, ...vendorData } = vendor;
+
+        return {
+          ...vendorData,
+          total_purchased_amount,
+          total_paid_amount,
+          total_pending,
+          advance_balance,
+          _hasUnallocatedWithPending: invoice_pending > 0.001 && unallocated_payments > 0.001
+        };
+      });
+
+    let enhancedVendors = summarizeVendors(await loadVendors());
+
+    // Auto-heal any vendor that has both unallocated payment balance and pending purchases
+    const vendorsNeedingRealloc = enhancedVendors.filter(v => v._hasUnallocatedWithPending);
+    if (vendorsNeedingRealloc.length > 0) {
+      for (const v of vendorsNeedingRealloc) {
+        await reallocateVendorUnallocatedPayments(prisma, {
+          company_id: req.user.company_id,
+          vendor_id: v.id
+        });
+      }
+      enhancedVendors = summarizeVendors(await loadVendors());
+    }
+
+    res.json(enhancedVendors.map(({ _hasUnallocatedWithPending, ...v }) => v));
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Failed to fetch vendors' });
@@ -62,6 +116,12 @@ router.get('/', async (req, res) => {
 router.get('/:id', async (req, res) => {
   const { id } = req.params;
   try {
+    // Ensure any unallocated/freed vendor payments are applied FIFO to pending purchases
+    await reallocateVendorUnallocatedPayments(prisma, {
+      company_id: req.user.company_id,
+      vendor_id: id
+    });
+
     const { start, end } = req.query;
     const { startDate, endDate } = buildDateRange('custom', start, end);
     const dateFilter = {};
@@ -107,7 +167,7 @@ router.get('/:id', async (req, res) => {
           ...((startDate || endDate) ? { payment: { payment_date: dateFilter } } : {})
         },
         orderBy: { payment: { payment_date: 'desc' } },
-        include: { payment: true, purchase: { select: { description: true } } }
+        include: { payment: true, purchase: { select: { id: true, invoice_number: true, description: true } } }
       }),
       prisma.vendorPayment.findMany({
         where: {
@@ -115,47 +175,93 @@ router.get('/:id', async (req, res) => {
           ...((startDate || endDate) ? { payment_date: dateFilter } : {})
         },
         orderBy: { payment_date: 'desc' },
-        include: { purchase: { select: { description: true } } }
+        include: { purchase: { select: { id: true, invoice_number: true, description: true } } }
       })
     ]);
 
-    const allocatedPaymentIds = new Set(periodAllocations.map(a => a.payment_id));
-    const payment_history = [
-      ...periodAllocations.map(a => ({
-        id: a.id,
-        payment_id: a.payment_id,
-        amount: a.allocated_amount,
-        payment_amount: a.payment.amount,
-        payment_method: a.payment.payment_method,
-        payment_date: a.payment.payment_date,
-        reference_number: a.payment.reference_number,
-        notes: a.payment.notes,
-        purchase_ref: a.purchase.description
-      })),
-      // Payments that predate the allocation model and have no allocation rows
-      ...periodLegacyPayments
-        .filter(p => !allocatedPaymentIds.has(p.id))
-        .map(p => ({
-          id: p.id,
-          payment_id: p.id,
-          amount: p.amount,
-          payment_amount: p.amount,
-          payment_method: p.payment_method,
-          payment_date: p.payment_date,
-          reference_number: p.reference_number,
-          notes: p.notes,
-          purchase_ref: p.purchase?.description || '—'
-        }))
-    ].sort((a, b) => new Date(b.payment_date) - new Date(a.payment_date));
+    // Group allocations by payment_id so each vendor payment appears as a
+    // single consolidated row (matching the exported vendor statement).
+    const paymentHistoryById = new Map();
+    for (const a of periodAllocations) {
+      let entry = paymentHistoryById.get(a.payment_id);
+      if (!entry) {
+        entry = {
+          id: a.payment_id,
+          payment_id: a.payment_id,
+          amount: round2(a.payment.amount),
+          allocated_amount: 0,
+          payment_amount: round2(a.payment.amount),
+          payment_method: a.payment.payment_method,
+          payment_date: a.payment.payment_date,
+          reference_number: a.payment.reference_number,
+          notes: a.payment.notes,
+          _refs: []
+        };
+        paymentHistoryById.set(a.payment_id, entry);
+      }
+      entry.allocated_amount = round2(entry.allocated_amount + a.allocated_amount);
+      const refLabel = a.purchase.invoice_number
+        ? `#${a.purchase.invoice_number}`
+        : (a.purchase.description || `PUR-${String(a.purchase.id).slice(0, 8).toUpperCase()}`);
+      if (refLabel && !entry._refs.includes(refLabel)) {
+        entry._refs.push(refLabel);
+      }
+    }
+
+    // Payments without allocation rows (legacy direct-linked or pure advance payments)
+    for (const p of periodLegacyPayments) {
+      if (paymentHistoryById.has(p.id)) continue;
+      const isPureAdvance = !p.purchase_id;
+      const refLabel = p.purchase?.invoice_number
+        ? `#${p.purchase.invoice_number}`
+        : (p.purchase?.description || (isPureAdvance ? 'Advance / On Account' : '—'));
+      paymentHistoryById.set(p.id, {
+        id: p.id,
+        payment_id: p.id,
+        amount: round2(p.amount),
+        allocated_amount: isPureAdvance ? 0 : round2(p.amount),
+        payment_amount: round2(p.amount),
+        payment_method: p.payment_method,
+        payment_date: p.payment_date,
+        reference_number: p.reference_number,
+        notes: p.notes,
+        _refs: [refLabel]
+      });
+    }
+
+    let unallocated_advance = 0;
+    const payment_history = Array.from(paymentHistoryById.values())
+      .map(({ _refs, ...entry }) => {
+        const unallocated = Math.max(0, round2(entry.payment_amount - entry.allocated_amount));
+        if (unallocated > 0.001) {
+          unallocated_advance = round2(unallocated_advance + unallocated);
+          if (entry.allocated_amount > 0.001) {
+            _refs.push(`₹${unallocated.toLocaleString('en-IN')} Advance`);
+          }
+        }
+        return {
+          ...entry,
+          unallocated_amount: unallocated,
+          purchase_ref: _refs.length > 0 ? _refs.join(', ') : '—'
+        };
+      })
+      .sort((a, b) => new Date(b.payment_date) - new Date(a.payment_date));
 
     let total_purchased_amount = 0;
     let total_paid_amount = 0;
-    let total_pending = 0;
+    let invoice_pending = 0;
+    let debit_notes_total = 0;
 
     const purchases = vendor.purchases.map(purchase => {
-      total_purchased_amount += purchase.total_amount;
-      total_paid_amount += purchase.paid_amount;
-      total_pending += purchase.pending_amount;
+      const isNote = purchase.document_type === 'DEBIT_NOTE' || purchase.document_type === 'CREDIT_NOTE';
+      if (isNote) {
+        total_purchased_amount = round2(total_purchased_amount - purchase.total_amount);
+        debit_notes_total = round2(debit_notes_total + purchase.total_amount);
+      } else {
+        total_purchased_amount = round2(total_purchased_amount + purchase.total_amount);
+        total_paid_amount = round2(total_paid_amount + purchase.paid_amount);
+        invoice_pending = round2(invoice_pending + purchase.pending_amount);
+      }
 
       const { allocations, payments: legacyPayments, ...purchaseData } = purchase;
       
@@ -194,13 +300,19 @@ router.get('/:id', async (req, res) => {
       };
     });
 
+    total_paid_amount = round2(total_paid_amount + unallocated_advance);
+    const net_balance = round2(invoice_pending - debit_notes_total - unallocated_advance);
+    const total_pending = Math.max(0, net_balance);
+    const advance_balance = Math.max(0, round2(-net_balance));
+
     res.json({
       ...vendor,
-      purchases,
+      purchases: sortInvoices(purchases, 'desc'),
       payment_history,
       total_purchased_amount,
       total_paid_amount,
-      total_pending
+      total_pending,
+      advance_balance
     });
   } catch (error) {
     console.error(error);
@@ -280,7 +392,14 @@ router.get('/:id/export', async (req, res) => {
     // Map purchases into the invoice shape the statement builder expects
     const purchasesForStatement = purchases.map(purchase => ({
       id: purchase.id,
+      invoice_number: purchase.invoice_number,
       work_description: purchase.description,
+      taxable_amount: purchase.taxable_amount,
+      cgst_amount: purchase.cgst_amount,
+      sgst_amount: purchase.sgst_amount,
+      igst_amount: purchase.igst_amount,
+      transport_amount: purchase.transport_amount,
+      round_off: purchase.round_off,
       total_amount: purchase.total_amount,
       status: purchase.status,
       date: purchase.date,
@@ -328,9 +447,13 @@ router.get('/:id/export', async (req, res) => {
     // Opening balance: this vendor's outstanding as of just before the period.
     let openingBalance = 0;
     if (startDate) {
-      const [priorBills, priorAllocations] = await Promise.all([
+      const [priorBills, priorCreditNotes, priorAllocations] = await Promise.all([
         prisma.purchase.aggregate({
-          where: { vendor_id: id, company_id: req.user.company_id, is_active: true, date: { lt: startDate } },
+          where: { vendor_id: id, company_id: req.user.company_id, is_active: true, document_type: 'INVOICE', date: { lt: startDate } },
+          _sum: { total_amount: true }
+        }),
+        prisma.purchase.aggregate({
+          where: { vendor_id: id, company_id: req.user.company_id, is_active: true, document_type: { in: ['DEBIT_NOTE', 'CREDIT_NOTE'] }, date: { lt: startDate } },
           _sum: { total_amount: true }
         }),
         prisma.vendorPaymentAllocation.aggregate({
@@ -341,7 +464,11 @@ router.get('/:id/export', async (req, res) => {
           _sum: { allocated_amount: true }
         })
       ]);
-      openingBalance = (priorBills._sum.total_amount || 0) - (priorAllocations._sum.allocated_amount || 0);
+      openingBalance = round2(
+        (priorBills._sum.total_amount || 0) -
+        (priorCreditNotes._sum.total_amount || 0) -
+        (priorAllocations._sum.allocated_amount || 0)
+      );
     }
 
     const company = await prisma.company.findUnique({
@@ -357,7 +484,8 @@ router.get('/:id/export', async (req, res) => {
       payments,
       openingBalance,
       periodLabel,
-      timezone: tz
+      timezone: tz,
+      columns: req.query.columns
     });
 
     const filename = buildExportFilename(company.name, vendor.name);

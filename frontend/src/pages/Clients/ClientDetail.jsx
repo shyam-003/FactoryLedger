@@ -1,19 +1,24 @@
-import React, { useEffect, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
-import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
-import { Button } from '../../components/ui/Button';
-import { ArrowLeft, Banknote, Clock, ArrowDownRight, Phone, MapPin, Building, FileSpreadsheet, Edit2, HandCoins, Lock, Pencil, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
+import { ArrowDownRight, ArrowLeft, Banknote, Building, Clock, Edit2, FileSpreadsheet, HandCoins, Lock, MapPin, Pencil, Phone, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import api from '../../lib/api';
+import { Link, useParams } from 'react-router-dom';
+import { useConfirm } from '../../components/ConfirmDialog';
 import DateRangeFilter from '../../components/DateRangeFilter';
 import ExportStatementDialog from '../../components/ExportStatementDialog';
 import ReceivePaymentDialog from '../../components/ReceivePaymentDialog';
-import { Modal } from '../../components/ui/Modal';
+import TaxBreakdownFields from '../../components/TaxBreakdownFields';
+import { Button } from '../../components/ui/Button';
+import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Input, Label } from '../../components/ui/Input';
+import { Modal } from '../../components/ui/Modal';
+import api from '../../lib/api';
+import { formatINR } from '../../utils/amount';
+import { buildTaxPayload, DEFAULT_TAX_FIELDS, extractTaxFieldsFromRecord } from '../../utils/tax';
 
 export default function ClientDetail() {
   const { id } = useParams();
+  const confirm = useConfirm();
   const isOwner = localStorage.getItem('role') === 'OWNER';
   const [client, setClient] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -23,6 +28,16 @@ export default function ClientDetail() {
   const [isReceiveOpen, setIsReceiveOpen] = useState(false);
   const [isEditPaymentOpen, setIsEditPaymentOpen] = useState(false);
   const [editingPayment, setEditingPayment] = useState(null);
+  const [isEditSaleOpen, setIsEditSaleOpen] = useState(false);
+  const [editingSale, setEditingSale] = useState(null);
+  const [editSaleForm, setEditSaleForm] = useState({
+    invoice_number: '',
+    work_description: '',
+    ...DEFAULT_TAX_FIELDS,
+    date: '',
+    notes: ''
+  });
+  const today = new Date().toISOString().split('T')[0];
   const [editPaymentForm, setEditPaymentForm] = useState({
     payment_method: 'CASH',
     payment_date: '',
@@ -59,6 +74,60 @@ export default function ClientDetail() {
     fetchClient();
   }, [id, filter]);
 
+  const openEditSale = (sale) => {
+    setEditingSale(sale);
+    setEditSaleForm({
+      invoice_number: sale.invoice_number || '',
+      work_description: sale.work_description || '',
+      ...extractTaxFieldsFromRecord(sale),
+      date: sale.date ? new Date(sale.date).toISOString().split('T')[0] : '',
+      notes: sale.notes || ''
+    });
+    setIsEditSaleOpen(true);
+  };
+
+  const handleEditSale = async (e) => {
+    e.preventDefault();
+    if (!editingSale) return;
+    try {
+      const payload = {
+        invoice_number: editSaleForm.invoice_number,
+        work_description: editSaleForm.work_description,
+        ...buildTaxPayload(editSaleForm),
+        date: editSaleForm.date,
+        notes: editSaleForm.notes
+      };
+      await api.put(`/sales/${editingSale.id}`, payload);
+      const isCN = editingSale.document_type === 'CREDIT_NOTE';
+      toast.success(isCN ? 'Credit note updated successfully' : 'Sale entry updated successfully');
+      setIsEditSaleOpen(false);
+      fetchClient();
+    } catch (error) {
+      console.error('Failed to edit sale', error);
+      toast.error(error.response?.data?.error || 'Failed to update sale entry');
+    }
+  };
+
+  const handleDeleteSale = async (sale) => {
+    const isCN = sale.document_type === 'CREDIT_NOTE';
+    const confirmed = await confirm({
+      title: isCN ? 'Delete Credit Note' : 'Delete Sale Entry',
+      message: isCN
+        ? 'Are you sure you want to delete this credit note?'
+        : 'Are you sure you want to delete this sale entry? Any linked payment will automatically be reallocated to pending invoices.',
+      confirmLabel: isCN ? 'Delete Credit Note' : 'Delete Sale'
+    });
+    if (!confirmed) return;
+    try {
+      await api.delete(`/sales/${sale.id}`);
+      toast.success(isCN ? 'Credit note deleted successfully' : 'Sale entry deleted successfully');
+      fetchClient();
+    } catch (error) {
+      console.error('Failed to delete sale', error);
+      toast.error(error.response?.data?.error || 'Failed to delete sale entry');
+    }
+  };
+
   const openEditPayment = (payment) => {
     setEditingPayment(payment);
     setEditPaymentForm({
@@ -84,7 +153,12 @@ export default function ClientDetail() {
   };
 
   const handleDeletePayment = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this payment? Allocated invoice balances will be reverted.')) return;
+    const confirmed = await confirm({
+      title: 'Delete Payment',
+      message: 'Are you sure you want to delete this payment? Allocated invoice balances will be reverted.',
+      confirmLabel: 'Delete Payment'
+    });
+    if (!confirmed) return;
     try {
       await api.delete(`/payments/${id}`);
       toast.success('Payment deleted successfully');
@@ -123,9 +197,9 @@ export default function ClientDetail() {
           <div>
             <h1 className="text-3xl font-bold tracking-tight">{client.name}</h1>
             <p className="text-muted-foreground mt-1 text-sm flex items-center space-x-4">
-              {client.company_name && <span className="flex items-center"><Building size={14} className="mr-1"/> {client.company_name}</span>}
-              {client.phone && <span className="flex items-center"><Phone size={14} className="mr-1"/> {client.phone}</span>}
-              {client.address && <span className="flex items-center"><MapPin size={14} className="mr-1"/> {client.address}</span>}
+              {client.company_name && <span className="flex items-center"><Building size={14} className="mr-1" /> {client.company_name}</span>}
+              {client.phone && <span className="flex items-center"><Phone size={14} className="mr-1" /> {client.phone}</span>}
+              {client.address && <span className="flex items-center"><MapPin size={14} className="mr-1" /> {client.address}</span>}
             </p>
           </div>
         </div>
@@ -141,7 +215,7 @@ export default function ClientDetail() {
           </Button>
         </div>
       </div>
-      
+
       <DateRangeFilter onFilterChange={setFilter} />
 
       <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
@@ -166,10 +240,23 @@ export default function ClientDetail() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Pending Balance</CardTitle>
-            <Clock className="h-4 w-4 text-orange-500" />
+            <Clock className={`h-4 w-4 ${!(client.total_pending > 0) && (client.advance_balance || 0) > 0 ? 'text-primary' : 'text-orange-500'}`} />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-orange-600">₹{client.total_pending.toLocaleString('en-IN')}</div>
+            {!(client.total_pending > 0) && (client.advance_balance || 0) > 0 ? (
+              <div className="text-2xl font-bold text-primary">
+                Advance {formatINR(client.advance_balance)}
+              </div>
+            ) : (
+              <>
+                <div className="text-2xl font-bold text-orange-600">₹{client.total_pending.toLocaleString('en-IN')}</div>
+                {(client.advance_balance || 0) > 0 && (
+                  <div className="text-xs font-semibold text-primary mt-1">
+                    Advance {formatINR(client.advance_balance)}
+                  </div>
+                )}
+              </>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -183,37 +270,78 @@ export default function ClientDetail() {
             <table className="w-full text-sm text-left min-w-[600px] sm:min-w-0">
               <thead className="text-xs text-muted-foreground bg-muted/50 uppercase border-b border-border">
                 <tr>
-                  <th className="px-6 py-3 font-medium">Date</th>
-                  <th className="px-6 py-3 font-medium">Description</th>
-                  <th className="px-6 py-3 font-medium text-right">Total</th>
-                  <th className="px-6 py-3 font-medium text-right">Received</th>
-                  <th className="px-6 py-3 font-medium text-right">Pending</th>
-                  <th className="px-6 py-3 font-medium text-center">Status</th>
+                  <th className="px-4 py-3 font-medium">Date</th>
+                  <th className="px-4 py-3 font-medium">Description</th>
+                  <th className="px-4 py-3 font-medium text-right">Total</th>
+                  <th className="px-4 py-3 font-medium text-right">Received</th>
+                  <th className="px-4 py-3 font-medium text-right">Pending</th>
+                  <th className="px-4 py-3 font-medium text-center">Status</th>
+                  <th className="px-4 py-3 font-medium text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {client.sales.length === 0 ? (
-                  <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">No work history found</td></tr>
+                  <tr><td colSpan="7" className="px-6 py-8 text-center text-muted-foreground">No work history found</td></tr>
                 ) : (
-                  client.sales.map(sale => (
+                  client.sales.map(sale => {
+                    const isCN = sale.document_type === 'CREDIT_NOTE';
+                    const gstTotal = (sale.cgst_amount || 0) + (sale.sgst_amount || 0) + (sale.igst_amount || 0);
+                    const hasBreakdown = gstTotal > 0 || (sale.transport_amount || 0) > 0 || (sale.round_off || 0) !== 0;
+                    return (
                     <tr key={sale.id} className="bg-card hover:bg-muted/50 transition-colors">
-                      <td className="px-6 py-4 whitespace-nowrap text-muted-foreground">
+                      <td className="px-4 py-3.5 whitespace-nowrap text-muted-foreground">
                         {format(new Date(sale.date), 'dd MMM yyyy')}
                       </td>
-                      <td className="px-6 py-4 font-medium">{sale.work_description}</td>
-                      <td className="px-6 py-4 text-right">₹{sale.total_amount.toLocaleString('en-IN')}</td>
-                      <td className="px-6 py-4 text-right text-emerald-600">₹{sale.received_amount.toLocaleString('en-IN')}</td>
-                      <td className="px-6 py-4 text-right text-orange-600">₹{sale.pending_amount.toLocaleString('en-IN')}</td>
-                      <td className="px-6 py-4 text-center">
+                      <td className="px-4 py-3.5 font-medium">
+                        {sale.invoice_number && (
+                          <div className="mb-0.5">
+                            <span className="text-[11px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-mono">
+                              #{sale.invoice_number}
+                            </span>
+                          </div>
+                        )}
+                        <div>{sale.work_description || '—'}</div>
+                      </td>
+                      <td className="px-4 py-3.5 text-right">
+                        <div className={isCN ? 'font-medium text-muted-foreground' : ''}>
+                          {isCN ? `-₹${sale.total_amount.toLocaleString('en-IN')}` : `₹${sale.total_amount.toLocaleString('en-IN')}`}
+                        </div>
+                        {hasBreakdown && (
+                          <div className="text-[11px] text-muted-foreground whitespace-nowrap">
+                            Taxable {formatINR(sale.taxable_amount || sale.total_amount)}
+                            {gstTotal > 0 ? ` + GST ${formatINR(gstTotal)}` : ''}
+                            {(sale.transport_amount || 0) > 0 ? ` + Tr ${formatINR(sale.transport_amount)}` : ''}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5 text-right text-emerald-600">
+                        {isCN ? <span className="text-muted-foreground">—</span> : `₹${sale.received_amount.toLocaleString('en-IN')}`}
+                      </td>
+                      <td className="px-4 py-3.5 text-right text-orange-600">
+                        {isCN ? <span className="text-muted-foreground">—</span> : `₹${sale.pending_amount.toLocaleString('en-IN')}`}
+                      </td>
+                      <td className="px-4 py-3.5 text-center">
                         <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium
-                          ${sale.status === 'PAID' ? 'bg-emerald-500/10 text-emerald-600' : 
-                            sale.status === 'PARTIAL' ? 'bg-blue-500/10 text-blue-600' : 
-                            'bg-orange-500/10 text-orange-600'}`}>
-                          {sale.status}
+                          ${isCN ? 'bg-muted text-foreground border border-border' :
+                            sale.status === 'PAID' ? 'bg-emerald-500/10 text-emerald-600' :
+                            sale.status === 'PARTIAL' ? 'bg-blue-500/10 text-blue-600' :
+                              'bg-orange-500/10 text-orange-600'}`}>
+                          {isCN ? 'CREDIT NOTE' : sale.status}
                         </span>
                       </td>
+                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                        <div className="flex justify-end gap-1">
+                          <Button variant="ghost" size="icon" onClick={() => openEditSale(sale)} title={isCN ? 'Edit Credit Note' : 'Edit Sale Entry'}>
+                            <Pencil size={16} />
+                          </Button>
+                          <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-700 hover:bg-red-50" onClick={() => handleDeleteSale(sale)} title={isCN ? 'Delete Credit Note' : 'Delete Sale Entry'}>
+                            <Trash2 size={16} />
+                          </Button>
+                        </div>
+                      </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -247,7 +375,7 @@ export default function ClientDetail() {
                       <td className="px-6 py-4 whitespace-nowrap text-muted-foreground">
                         {format(new Date(payment.payment_date), 'dd MMM yyyy')}
                       </td>
-                      <td className="px-6 py-4 font-medium max-w-[200px] truncate">{payment.work_ref}</td>
+                      <td className="px-6 py-4 font-medium max-w-[200px] truncate" title={payment.work_ref}>{payment.work_ref}</td>
                       <td className="px-6 py-4">
                         <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-slate-100 text-slate-800">
                           {payment.payment_method}
@@ -286,7 +414,7 @@ export default function ClientDetail() {
               disabled={!isOwner}
               className={!isOwner ? 'bg-muted/50' : ''}
               value={editForm.name}
-              onChange={e => setEditForm({...editForm, name: e.target.value})}
+              onChange={e => setEditForm({ ...editForm, name: e.target.value })}
             />
           </div>
           <div className="space-y-2">
@@ -294,7 +422,7 @@ export default function ClientDetail() {
             <Input
               id="company_name"
               value={editForm.company_name}
-              onChange={e => setEditForm({...editForm, company_name: e.target.value})}
+              onChange={e => setEditForm({ ...editForm, company_name: e.target.value })}
             />
           </div>
           <div className="space-y-2">
@@ -307,7 +435,7 @@ export default function ClientDetail() {
               disabled={!isOwner}
               className={!isOwner ? 'bg-muted/50' : ''}
               value={editForm.phone}
-              onChange={e => setEditForm({...editForm, phone: e.target.value})}
+              onChange={e => setEditForm({ ...editForm, phone: e.target.value })}
             />
           </div>
           {!isOwner && (
@@ -317,18 +445,18 @@ export default function ClientDetail() {
           )}
           <div className="space-y-2">
             <Label htmlFor="address">Address</Label>
-            <Input 
-              id="address" 
-              value={editForm.address} 
-              onChange={e => setEditForm({...editForm, address: e.target.value})} 
+            <Input
+              id="address"
+              value={editForm.address}
+              onChange={e => setEditForm({ ...editForm, address: e.target.value })}
             />
           </div>
           <div className="space-y-2">
             <Label htmlFor="notes">Notes</Label>
-            <Input 
-              id="notes" 
-              value={editForm.notes} 
-              onChange={e => setEditForm({...editForm, notes: e.target.value})} 
+            <Input
+              id="notes"
+              value={editForm.notes}
+              onChange={e => setEditForm({ ...editForm, notes: e.target.value })}
             />
           </div>
           <div className="flex justify-end pt-4 space-x-2">
@@ -343,6 +471,53 @@ export default function ClientDetail() {
         onClose={() => setIsExportOpen(false)}
         exportPath={`/clients/${id}/export`}
       />
+      {/* Edit Sale / Credit Note Modal */}
+      <Modal
+        isOpen={isEditSaleOpen}
+        onClose={() => setIsEditSaleOpen(false)}
+        title={editingSale?.document_type === 'CREDIT_NOTE' ? 'Edit Credit Note' : 'Edit Sale Entry'}
+      >
+        <form onSubmit={handleEditSale} className="space-y-4 pt-2">
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="cd_edit_invoice_number">
+                {editingSale?.document_type === 'CREDIT_NOTE' ? 'Credit Note Number' : 'Invoice Number'}
+              </Label>
+              <Input
+                id="cd_edit_invoice_number"
+                placeholder={editingSale?.document_type === 'CREDIT_NOTE' ? 'Optional CN #' : 'Optional inv #'}
+                value={editSaleForm.invoice_number}
+                onChange={e => setEditSaleForm({ ...editSaleForm, invoice_number: e.target.value })}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="cd_edit_date">Date *</Label>
+              <Input id="cd_edit_date" type="date" required max={today} value={editSaleForm.date} onChange={e => setEditSaleForm({ ...editSaleForm, date: e.target.value })} />
+            </div>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="cd_edit_description">
+              {editingSale?.document_type === 'CREDIT_NOTE' ? 'Reason / Description' : 'Work Description'}
+            </Label>
+            <Input
+              id="cd_edit_description"
+              value={editSaleForm.work_description}
+              onChange={e => setEditSaleForm({ ...editSaleForm, work_description: e.target.value })}
+            />
+          </div>
+
+          <TaxBreakdownFields form={editSaleForm} setForm={setEditSaleForm} idPrefix="cd_edit_sale" />
+
+          <div className="space-y-2">
+            <Label htmlFor="cd_edit_notes">Notes</Label>
+            <Input id="cd_edit_notes" value={editSaleForm.notes} onChange={e => setEditSaleForm({ ...editSaleForm, notes: e.target.value })} />
+          </div>
+          <div className="flex justify-end pt-4 space-x-2">
+            <Button type="button" variant="outline" onClick={() => setIsEditSaleOpen(false)}>Cancel</Button>
+            <Button type="submit">Save Changes</Button>
+          </div>
+        </form>
+      </Modal>
       {/* Receive Payment Dialog */}
       <ReceivePaymentDialog
         isOpen={isReceiveOpen}

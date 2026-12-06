@@ -1,8 +1,8 @@
 const express = require('express');
-const { format } = require('date-fns');
 const prisma = require('../db');
 const { auth } = require('../middleware/auth');
-const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
+const { buildDateRange } = require('../utils/dateFilter');
+const { getUnifiedDaybookEntries } = require('../services/ledgerService');
 const { generateLedgerStatement } = require('../services/statementService');
 const { buildExportFilename } = require('../utils/exportFilename');
 const { buildPeriodLabel } = require('../utils/exportDates');
@@ -11,41 +11,17 @@ const logger = require('../utils/logger');
 const router = express.Router();
 router.use(auth);
 
-// Get ledger entries
+// Get unified master daybook / ledger entries
 router.get('/', async (req, res) => {
   try {
     const { start, end } = req.query;
-    // console.log('[BACKEND] GET /ledger called with query params:', req.query);
-
     const { startDate, endDate } = buildDateRange('custom', start, end);
-    // console.log('[BACKEND] Computed date filters for ledger:', { startDate, endDate });
 
-    const query = { where: { company_id: req.user.company_id, is_active: true } };
-    const filteredQuery = applyDateFilter(query, startDate, endDate, 'transaction_date');
-    // console.log('[BACKEND] Prisma query for ledger:', JSON.stringify(filteredQuery, null, 2));
-
-    const entries = await prisma.ledgerEntry.findMany({
-      ...filteredQuery,
-      orderBy: { transaction_date: 'desc' }
+    const { entries, summary } = await getUnifiedDaybookEntries(prisma, {
+      company_id: req.user.company_id,
+      startDate,
+      endDate
     });
-    // console.log(`[BACKEND] Found ${entries.length} ledger entries in database for company:`, req.user.company_id);
-
-    let moneyIn = 0;
-    let moneyOut = 0;
-
-    entries.forEach(entry => {
-      if (entry.transaction_type === 'INCOME') moneyIn += entry.amount;
-      else if (entry.transaction_type === 'OUTGOING') moneyOut += entry.amount;
-    });
-
-    const summary = {
-      moneyIn,
-      moneyOut,
-      netPosition: moneyIn - moneyOut,
-      count: entries.length
-    };
-
-    // console.log('[BACKEND] Calculated ledger summary:', summary);
 
     res.json({ entries, summary });
   } catch (error) {
@@ -54,7 +30,7 @@ router.get('/', async (req, res) => {
   }
 });
 
-// Export ledger entries as an Excel file
+// Export master daybook / ledger entries as an Excel file
 router.get('/export', async (req, res) => {
   const { period = 'all', start, end, tz } = req.query;
   try {
@@ -62,45 +38,11 @@ router.get('/export', async (req, res) => {
       ? buildDateRange('custom', start, end)
       : buildDateRange(period);
 
-    const query = { where: { company_id: req.user.company_id, is_active: true } };
-    const filteredQuery = applyDateFilter(query, startDate, endDate, 'transaction_date');
-
-    const entries = await prisma.ledgerEntry.findMany({
-      ...filteredQuery,
-      orderBy: { transaction_date: 'asc' } // chronological for statement
+    const { entries, summary } = await getUnifiedDaybookEntries(prisma, {
+      company_id: req.user.company_id,
+      startDate,
+      endDate
     });
-
-    // Running Position should carry forward from every prior transaction,
-    // not restart at 0 just because the export is scoped to a period.
-    let openingBalance = 0;
-    if (startDate) {
-      const [priorIncome, priorOutgoing] = await Promise.all([
-        prisma.ledgerEntry.aggregate({
-          where: { company_id: req.user.company_id, is_active: true, transaction_type: 'INCOME', transaction_date: { lt: startDate } },
-          _sum: { amount: true }
-        }),
-        prisma.ledgerEntry.aggregate({
-          where: { company_id: req.user.company_id, is_active: true, transaction_type: 'OUTGOING', transaction_date: { lt: startDate } },
-          _sum: { amount: true }
-        })
-      ]);
-      openingBalance = (priorIncome._sum.amount || 0) - (priorOutgoing._sum.amount || 0);
-    }
-
-    let moneyIn = 0;
-    let moneyOut = 0;
-    entries.forEach(entry => {
-      if (entry.transaction_type === 'INCOME') moneyIn += entry.amount;
-      else if (entry.transaction_type === 'OUTGOING') moneyOut += entry.amount;
-    });
-
-    const summary = {
-      moneyIn,
-      moneyOut,
-      openingBalance,
-      closingBalance: openingBalance + moneyIn - moneyOut,
-      count: entries.length
-    };
 
     const company = await prisma.company.findUnique({
       where: { id: req.user.company_id }
@@ -113,17 +55,18 @@ router.get('/export', async (req, res) => {
       entries,
       summary,
       periodLabel,
-      timezone: tz
+      timezone: tz,
+      columns: req.query.columns
     });
 
-    const filename = buildExportFilename(company.name, 'Ledger Report');
+    const filename = buildExportFilename(company.name, 'Master Ledger Report');
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     await workbook.xlsx.write(res);
     res.end();
 
-    logger.info(`Ledger exported by user ${req.user.email}`);
+    logger.info(`Master Ledger exported by user ${req.user.email}`);
   } catch (error) {
     logger.error('Failed to export ledger statement', error);
     if (!res.headersSent) {

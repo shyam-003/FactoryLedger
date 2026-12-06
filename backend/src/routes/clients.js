@@ -5,9 +5,12 @@ const { auth } = require('../middleware/auth');
 const { buildDateRange } = require('../utils/dateFilter');
 const { requireOwner, sameOptionalText, sameText } = require('../utils/recordGuards');
 const { generateCustomerStatement } = require('../services/statementService');
+const { reallocateClientUnallocatedPayments } = require('../services/allocationService');
 const { buildExportFilename } = require('../utils/exportFilename');
 const { buildPeriodLabel } = require('../utils/exportDates');
 const logger = require('../utils/logger');
+const { round2 } = require('../utils/amount');
+const { sortInvoices } = require('../utils/invoiceSort');
 
 const router = express.Router();
 router.use(auth);
@@ -15,45 +18,96 @@ router.use(auth);
 // Get all clients
 router.get('/', async (req, res) => {
   try {
-    const clients = await prisma.client.findMany({
-      where: { company_id: req.user.company_id, is_active: true },
-      orderBy: { created_at: 'desc' },
-      include: {
-        sales: {
-          where: { is_active: true },
-          select: {
-            total_amount: true,
-            received_amount: true,
-            pending_amount: true
+    const loadClients = () =>
+      prisma.client.findMany({
+        where: { company_id: req.user.company_id, is_active: true },
+        orderBy: { created_at: 'desc' },
+        include: {
+          sales: {
+            where: { is_active: true },
+            select: {
+              document_type: true,
+              total_amount: true,
+              received_amount: true,
+              pending_amount: true
+            }
+          },
+          payments: {
+            select: {
+              amount: true,
+              sale_id: true,
+              allocations: {
+                where: { sale: { is_active: true } },
+                select: { allocated_amount: true }
+              }
+            }
           }
         }
-      }
-    });
-
-    // Compute total values for each client for the list view
-    const enhancedClients = clients.map(client => {
-      let total_work_value = 0;
-      let total_received = 0;
-      let total_pending = 0;
-
-      client.sales.forEach(sale => {
-        total_work_value += sale.total_amount;
-        total_received += sale.received_amount;
-        total_pending += sale.pending_amount;
       });
 
-      // Remove raw sales from list payload to keep it small
-      const { sales, ...clientData } = client;
-      
-      return {
-        ...clientData,
-        total_work_value,
-        total_received,
-        total_pending
-      };
-    });
+    const summarizeClients = (list) =>
+      list.map(client => {
+        let total_work_value = 0;
+        let sales_received = 0;
+        let invoice_pending = 0;
+        let credit_notes_total = 0;
+        let unallocated_payments = 0;
 
-    res.json(enhancedClients);
+        client.sales.forEach(sale => {
+          const isCN = sale.document_type === 'CREDIT_NOTE';
+          if (isCN) {
+            total_work_value = round2(total_work_value - sale.total_amount);
+            credit_notes_total = round2(credit_notes_total + sale.total_amount);
+          } else {
+            total_work_value = round2(total_work_value + sale.total_amount);
+            sales_received = round2(sales_received + sale.received_amount);
+            invoice_pending = round2(invoice_pending + sale.pending_amount);
+          }
+        });
+
+        (client.payments || []).forEach(p => {
+          if (p.allocations && p.allocations.length > 0) {
+            const allocated = round2(p.allocations.reduce((s, a) => s + (a.allocated_amount || 0), 0));
+            const excess = round2(p.amount - allocated);
+            if (excess > 0.001) unallocated_payments = round2(unallocated_payments + excess);
+          } else if (!p.sale_id) {
+            unallocated_payments = round2(unallocated_payments + (p.amount || 0));
+          }
+        });
+
+        const total_received = round2(sales_received + unallocated_payments);
+        const net_balance = round2(invoice_pending - credit_notes_total - unallocated_payments);
+        const total_pending = Math.max(0, net_balance);
+        const advance_balance = Math.max(0, round2(-net_balance));
+
+        // Remove raw sales/payments from list payload to keep it small
+        const { sales, payments, ...clientData } = client;
+
+        return {
+          ...clientData,
+          total_work_value,
+          total_received,
+          total_pending,
+          advance_balance,
+          _hasUnallocatedWithPending: invoice_pending > 0.001 && unallocated_payments > 0.001
+        };
+      });
+
+    let enhancedClients = summarizeClients(await loadClients());
+
+    // Heal any client that has both unallocated payment credit and pending invoices
+    const clientsNeedingRealloc = enhancedClients.filter(c => c._hasUnallocatedWithPending);
+    if (clientsNeedingRealloc.length > 0) {
+      for (const c of clientsNeedingRealloc) {
+        await reallocateClientUnallocatedPayments(prisma, {
+          company_id: req.user.company_id,
+          client_id: c.id
+        });
+      }
+      enhancedClients = summarizeClients(await loadClients());
+    }
+
+    res.json(enhancedClients.map(({ _hasUnallocatedWithPending, ...c }) => c));
   } catch (error) {
     logger.error('Failed to fetch clients', error);
     res.status(500).json({ error: 'Failed to fetch clients' });
@@ -64,6 +118,12 @@ router.get('/', async (req, res) => {
 router.get('/:id', async (req, res) => {
   const { id } = req.params;
   try {
+    // Ensure any unallocated/freed payments are applied FIFO to pending invoices
+    await reallocateClientUnallocatedPayments(prisma, {
+      company_id: req.user.company_id,
+      client_id: id
+    });
+
     const { start, end } = req.query;
     const { startDate, endDate } = buildDateRange('custom', start, end);
     const dateFilter = {};
@@ -111,7 +171,7 @@ router.get('/:id', async (req, res) => {
           ...((startDate || endDate) ? { payment: { payment_date: dateFilter } } : {})
         },
         orderBy: { payment: { payment_date: 'desc' } },
-        include: { payment: true, sale: { select: { work_description: true } } }
+        include: { payment: true, sale: { select: { id: true, invoice_number: true, work_description: true } } }
       }),
       prisma.payment.findMany({
         where: {
@@ -119,50 +179,96 @@ router.get('/:id', async (req, res) => {
           ...((startDate || endDate) ? { payment_date: dateFilter } : {})
         },
         orderBy: { payment_date: 'desc' },
-        include: { sale: { select: { work_description: true } } }
+        include: { sale: { select: { id: true, invoice_number: true, work_description: true } } }
       })
     ]);
 
-    const allocatedPaymentIds = new Set(periodAllocations.map(a => a.payment_id));
-    const payment_history = [
-      ...periodAllocations.map(a => ({
-        id: a.id,
-        payment_id: a.payment_id,
-        amount: a.allocated_amount,
-        payment_amount: a.payment.amount,
-        payment_method: a.payment.payment_method,
-        payment_date: a.payment.payment_date,
-        reference_number: a.payment.reference_number,
-        notes: a.payment.notes,
-        work_ref: a.sale.work_description
-      })),
-      // Payments that predate the allocation model and have no allocation rows
-      ...periodLegacyPayments
-        .filter(p => !allocatedPaymentIds.has(p.id))
-        .map(p => ({
-          id: p.id,
-          payment_id: p.id,
-          amount: p.amount,
-          payment_amount: p.amount,
-          payment_method: p.payment_method,
-          payment_date: p.payment_date,
-          reference_number: p.reference_number,
-          notes: p.notes,
-          work_ref: p.sale?.work_description || '—'
-        }))
-    ].sort((a, b) => new Date(b.payment_date) - new Date(a.payment_date));
+    // Group allocations by payment_id so each customer payment appears as a
+    // single consolidated row with id = payment_id (matching PUT/DELETE /payments/:id).
+    const paymentHistoryById = new Map();
+    for (const a of periodAllocations) {
+      let entry = paymentHistoryById.get(a.payment_id);
+      if (!entry) {
+        entry = {
+          id: a.payment_id,
+          payment_id: a.payment_id,
+          amount: round2(a.payment.amount),
+          allocated_amount: 0,
+          payment_amount: round2(a.payment.amount),
+          payment_method: a.payment.payment_method,
+          payment_date: a.payment.payment_date,
+          reference_number: a.payment.reference_number,
+          notes: a.payment.notes,
+          _refs: []
+        };
+        paymentHistoryById.set(a.payment_id, entry);
+      }
+      entry.allocated_amount = round2(entry.allocated_amount + a.allocated_amount);
+      const refLabel = a.sale.invoice_number
+        ? `#${a.sale.invoice_number}`
+        : (a.sale.work_description || `INV-${String(a.sale.id).slice(0, 8).toUpperCase()}`);
+      if (refLabel && !entry._refs.includes(refLabel)) {
+        entry._refs.push(refLabel);
+      }
+    }
+
+    // Payments without allocation rows (legacy direct-linked or pure advance payments)
+    for (const p of periodLegacyPayments) {
+      if (paymentHistoryById.has(p.id)) continue;
+      const isPureAdvance = !p.sale_id;
+      const refLabel = p.sale?.invoice_number
+        ? `#${p.sale.invoice_number}`
+        : (p.sale?.work_description || (isPureAdvance ? 'Advance / On Account' : '—'));
+      paymentHistoryById.set(p.id, {
+        id: p.id,
+        payment_id: p.id,
+        amount: round2(p.amount),
+        allocated_amount: isPureAdvance ? 0 : round2(p.amount),
+        payment_amount: round2(p.amount),
+        payment_method: p.payment_method,
+        payment_date: p.payment_date,
+        reference_number: p.reference_number,
+        notes: p.notes,
+        _refs: [refLabel]
+      });
+    }
+
+    let advance_balance = 0;
+    const payment_history = Array.from(paymentHistoryById.values())
+      .map(({ _refs, ...entry }) => {
+        const unallocated = Math.max(0, round2(entry.payment_amount - entry.allocated_amount));
+        if (unallocated > 0.001) {
+          advance_balance = round2(advance_balance + unallocated);
+          if (entry.allocated_amount > 0.001) {
+            _refs.push(`₹${unallocated.toLocaleString('en-IN')} Advance`);
+          }
+        }
+        return {
+          ...entry,
+          unallocated_amount: unallocated,
+          work_ref: _refs.length > 0 ? _refs.join(', ') : '—'
+        };
+      })
+      .sort((a, b) => new Date(b.payment_date) - new Date(a.payment_date));
 
     // Compute totals
     let total_work_value = 0;
     let total_received = 0;
-    let total_pending = 0;
+    let invoice_pending = 0;
+    let credit_notes_total = 0;
 
     // Present each sale's allocations in the payments shape the UI expects,
     // with amount = the slice of the payment applied to this invoice.
     const sales = client.sales.map(sale => {
-      total_work_value += sale.total_amount;
-      total_received += sale.received_amount;
-      total_pending += sale.pending_amount;
+      const isCN = sale.document_type === 'CREDIT_NOTE';
+      if (isCN) {
+        total_work_value = round2(total_work_value - sale.total_amount);
+        credit_notes_total = round2(credit_notes_total + sale.total_amount);
+      } else {
+        total_work_value = round2(total_work_value + sale.total_amount);
+        total_received = round2(total_received + sale.received_amount);
+        invoice_pending = round2(invoice_pending + sale.pending_amount);
+      }
 
       const { allocations, payments: legacyPayments, ...saleData } = sale;
       
@@ -201,13 +307,19 @@ router.get('/:id', async (req, res) => {
       };
     });
 
+    total_received = round2(total_received + advance_balance);
+    const net_balance = round2(invoice_pending - credit_notes_total - advance_balance);
+    const total_pending = Math.max(0, net_balance);
+    const effective_advance = Math.max(0, round2(-net_balance));
+
     res.json({
       ...client,
-      sales,
+      sales: sortInvoices(sales, 'desc'),
       payment_history,
       total_work_value,
       total_received,
-      total_pending
+      total_pending,
+      advance_balance: effective_advance
     });
   } catch (error) {
     logger.error('Failed to fetch client details', error);
@@ -325,20 +437,29 @@ router.get('/:id/export', async (req, res) => {
     // Opening balance: this client's outstanding as of just before the period.
     let openingBalance = 0;
     if (startDate) {
-      const [priorInvoices, priorAllocations] = await Promise.all([
+      const [priorInvoices, priorCreditNotes, priorPayments] = await Promise.all([
         prisma.sale.aggregate({
-          where: { client_id: id, company_id: req.user.company_id, is_active: true, date: { lt: startDate } },
+          where: { client_id: id, company_id: req.user.company_id, is_active: true, document_type: 'INVOICE', date: { lt: startDate } },
           _sum: { total_amount: true }
         }),
-        prisma.paymentAllocation.aggregate({
+        prisma.sale.aggregate({
+          where: { client_id: id, company_id: req.user.company_id, is_active: true, document_type: 'CREDIT_NOTE', date: { lt: startDate } },
+          _sum: { total_amount: true }
+        }),
+        prisma.payment.aggregate({
           where: {
-            sale: { client_id: id, company_id: req.user.company_id, is_active: true },
-            payment: { payment_date: { lt: startDate } }
+            client_id: id,
+            OR: [{ company_id: req.user.company_id }, { client: { company_id: req.user.company_id } }],
+            payment_date: { lt: startDate }
           },
-          _sum: { allocated_amount: true }
+          _sum: { amount: true }
         })
       ]);
-      openingBalance = (priorInvoices._sum.total_amount || 0) - (priorAllocations._sum.allocated_amount || 0);
+      openingBalance = round2(
+        (priorInvoices._sum.total_amount || 0) -
+        (priorCreditNotes._sum.total_amount || 0) -
+        (priorPayments._sum.amount || 0)
+      );
     }
 
     const company = await prisma.company.findUnique({
@@ -354,7 +475,8 @@ router.get('/:id/export', async (req, res) => {
       payments,
       openingBalance,
       periodLabel,
-      timezone: tz
+      timezone: tz,
+      columns: req.query.columns
     });
 
     const filename = buildExportFilename(company.name, client.name);

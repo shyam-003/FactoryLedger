@@ -1,5 +1,6 @@
 const prisma = require('../db');
 const { createIncomeEntry, createOutgoingEntry } = require('./ledgerService');
+const { AMOUNT_EPSILON, parseAmount, round2 } = require('../utils/amount');
 
 /**
  * Payment allocation service.
@@ -15,8 +16,8 @@ const { createIncomeEntry, createOutgoingEntry } = require('./ledgerService');
  * allocation) source feeding the same recalculation.
  */
 
-// Small tolerance for floating point comparisons on money values
-const EPSILON = 0.01;
+// Small tolerance for floating point comparisons on 2-decimal money values
+const EPSILON = AMOUNT_EPSILON;
 
 class AllocationError extends Error {
   constructor(message, statusCode = 400) {
@@ -24,8 +25,6 @@ class AllocationError extends Error {
     this.statusCode = statusCode;
   }
 }
-
-const round2 = (n) => Math.round(n * 100) / 100;
 
 /**
  * Pure FIFO planner: given pending invoices (oldest first) and an amount,
@@ -88,6 +87,7 @@ function getPendingSales(db, { company_id, client_id }) {
       company_id,
       client_id,
       is_active: true,
+      document_type: 'INVOICE',
       pending_amount: { gt: EPSILON }
     },
     orderBy: [{ date: 'asc' }, { created_at: 'asc' }],
@@ -108,8 +108,8 @@ function getPendingSales(db, { company_id, client_id }) {
  * Returns the normalized allocation list.
  */
 function validateManualAllocations(pendingSales, requestedAllocations, paymentAmount) {
-  if (!Array.isArray(requestedAllocations) || requestedAllocations.length === 0) {
-    throw new AllocationError('Manual mode requires at least one allocation');
+  if (!Array.isArray(requestedAllocations)) {
+    throw new AllocationError('Manual mode allocations must be an array');
   }
 
   const pendingById = new Map(pendingSales.map(s => [s.id, s]));
@@ -118,15 +118,23 @@ function validateManualAllocations(pendingSales, requestedAllocations, paymentAm
   let total = 0;
 
   for (const entry of requestedAllocations) {
-    const allocated = round2(parseFloat(entry.allocated_amount));
     if (!entry.sale_id || seen.has(entry.sale_id)) {
       throw new AllocationError('Each allocation must reference a distinct invoice');
     }
     seen.add(entry.sale_id);
 
-    if (!Number.isFinite(allocated) || allocated < 0) {
-      throw new AllocationError('Allocated amounts must be zero or positive numbers');
+    const parsedAllocation = parseAmount(entry.allocated_amount, {
+      allowZero: true,
+      fieldName: 'Allocated amount'
+    });
+    if (parsedAllocation.error) {
+      throw new AllocationError(
+        parsedAllocation.error.includes('decimal')
+          ? parsedAllocation.error
+          : 'Allocated amounts must be zero or positive numbers'
+      );
     }
+    const allocated = parsedAllocation.value;
     if (allocated === 0) continue;
 
     const sale = pendingById.get(entry.sale_id);
@@ -143,17 +151,8 @@ function validateManualAllocations(pendingSales, requestedAllocations, paymentAm
     total = round2(total + allocated);
   }
 
-  if (normalized.length === 0) {
-    throw new AllocationError('Manual mode requires at least one non-zero allocation');
-  }
   if (total > paymentAmount + EPSILON) {
     throw new AllocationError('Allocated total cannot exceed the payment amount');
-  }
-  if (Math.abs(total - paymentAmount) > EPSILON) {
-    throw new AllocationError(
-      `Payment must be fully allocated: payment is ₹${paymentAmount} but allocations total ₹${total}. ` +
-      'Advance/unallocated payments are not supported yet.'
-    );
   }
 
   return normalized;
@@ -180,10 +179,11 @@ async function receivePayment(params, existingTx = null) {
     mode = 'auto'
   } = params;
 
-  const amount = round2(parseFloat(params.amount));
-  if (!Number.isFinite(amount) || amount <= 0) {
-    throw new AllocationError('Payment amount must be greater than zero');
+  const amountResult = parseAmount(params.amount, { fieldName: 'Payment amount' });
+  if (amountResult.error) {
+    throw new AllocationError(amountResult.error);
   }
+  const amount = amountResult.value;
   if (!client_id) {
     throw new AllocationError('client_id is required');
   }
@@ -210,21 +210,15 @@ async function receivePayment(params, existingTx = null) {
     const pendingSales = await getPendingSales(tx, { company_id, client_id });
 
     let plan;
+    let unallocated = 0;
     if (mode === 'auto') {
-      const { allocations, unallocated } = planFifoAllocation(pendingSales, amount);
-      if (unallocated > EPSILON) {
-        const outstanding = round2(pendingSales.reduce((s, sale) => s + sale.pending_amount, 0));
-        throw new AllocationError(
-          `Payment of ₹${amount} exceeds the customer's outstanding balance of ₹${outstanding}. ` +
-          'Advance/unallocated payments are not supported yet.'
-        );
-      }
-      if (allocations.length === 0) {
-        throw new AllocationError('This customer has no pending invoices to allocate against');
-      }
-      plan = allocations;
+      const fifo = planFifoAllocation(pendingSales, amount);
+      plan = fifo.allocations;
+      unallocated = fifo.unallocated;
     } else {
-      plan = validateManualAllocations(pendingSales, params.allocations, amount);
+      plan = validateManualAllocations(pendingSales, params.allocations || [], amount);
+      const allocatedSum = round2(plan.reduce((sum, a) => sum + a.allocated_amount, 0));
+      unallocated = Math.max(0, round2(amount - allocatedSum));
     }
 
     const payment = await tx.payment.create({
@@ -239,13 +233,15 @@ async function receivePayment(params, existingTx = null) {
       }
     });
 
-    await tx.paymentAllocation.createMany({
-      data: plan.map(a => ({
-        payment_id: payment.id,
-        sale_id: a.sale_id,
-        allocated_amount: a.allocated_amount
-      }))
-    });
+    if (plan.length > 0) {
+      await tx.paymentAllocation.createMany({
+        data: plan.map(a => ({
+          payment_id: payment.id,
+          sale_id: a.sale_id,
+          allocated_amount: a.allocated_amount
+        }))
+      });
+    }
 
     const updatedSales = [];
     for (const a of plan) {
@@ -262,12 +258,14 @@ async function receivePayment(params, existingTx = null) {
       transaction_date: paymentDate
     });
 
-    const allocations = await tx.paymentAllocation.findMany({
-      where: { payment_id: payment.id },
-      include: { sale: { select: { work_description: true, status: true, pending_amount: true } } }
-    });
+    const allocations = plan.length > 0
+      ? await tx.paymentAllocation.findMany({
+          where: { payment_id: payment.id },
+          include: { sale: { select: { work_description: true, status: true, pending_amount: true } } }
+        })
+      : [];
 
-    return { payment, allocations, updatedSales };
+    return { payment, allocations, unallocated, updatedSales };
   };
 
   return existingTx ? run(existingTx) : prisma.$transaction(run);
@@ -334,6 +332,7 @@ function getPendingPurchases(db, { company_id, vendor_id }) {
       company_id,
       vendor_id,
       is_active: true,
+      document_type: 'INVOICE',
       pending_amount: { gt: EPSILON }
     },
     orderBy: [{ date: 'asc' }, { created_at: 'asc' }],
@@ -354,8 +353,11 @@ function getPendingPurchases(db, { company_id, vendor_id }) {
  * Returns the normalized allocation list.
  */
 function validateManualVendorAllocations(pendingPurchases, requestedAllocations, paymentAmount) {
-  if (!Array.isArray(requestedAllocations) || requestedAllocations.length === 0) {
-    throw new AllocationError('Manual mode requires at least one allocation');
+  if (!Array.isArray(requestedAllocations)) {
+    throw new AllocationError('Allocations must be an array');
+  }
+  if (requestedAllocations.length === 0) {
+    return [];
   }
 
   const pendingById = new Map(pendingPurchases.map(p => [p.id, p]));
@@ -364,15 +366,23 @@ function validateManualVendorAllocations(pendingPurchases, requestedAllocations,
   let total = 0;
 
   for (const entry of requestedAllocations) {
-    const allocated = round2(parseFloat(entry.allocated_amount));
     if (!entry.purchase_id || seen.has(entry.purchase_id)) {
       throw new AllocationError('Each allocation must reference a distinct purchase');
     }
     seen.add(entry.purchase_id);
 
-    if (!Number.isFinite(allocated) || allocated < 0) {
-      throw new AllocationError('Allocated amounts must be zero or positive numbers');
+    const parsedAllocation = parseAmount(entry.allocated_amount, {
+      allowZero: true,
+      fieldName: 'Allocated amount'
+    });
+    if (parsedAllocation.error) {
+      throw new AllocationError(
+        parsedAllocation.error.includes('decimal')
+          ? parsedAllocation.error
+          : 'Allocated amounts must be zero or positive numbers'
+      );
     }
+    const allocated = parsedAllocation.value;
     if (allocated === 0) continue;
 
     const purchase = pendingById.get(entry.purchase_id);
@@ -389,17 +399,8 @@ function validateManualVendorAllocations(pendingPurchases, requestedAllocations,
     total = round2(total + allocated);
   }
 
-  if (normalized.length === 0) {
-    throw new AllocationError('Manual mode requires at least one non-zero allocation');
-  }
   if (total > paymentAmount + EPSILON) {
     throw new AllocationError('Allocated total cannot exceed the payment amount');
-  }
-  if (Math.abs(total - paymentAmount) > EPSILON) {
-    throw new AllocationError(
-      `Payment must be fully allocated: payment is ₹${paymentAmount} but allocations total ₹${total}. ` +
-      'Advance/unallocated payments are not supported yet.'
-    );
   }
 
   return normalized;
@@ -414,10 +415,11 @@ async function recordVendorPayment(params, existingTx = null) {
     mode = 'auto'
   } = params;
 
-  const amount = round2(parseFloat(params.amount));
-  if (!Number.isFinite(amount) || amount <= 0) {
-    throw new AllocationError('Payment amount must be greater than zero');
+  const amountResult = parseAmount(params.amount, { fieldName: 'Payment amount' });
+  if (amountResult.error) {
+    throw new AllocationError(amountResult.error);
   }
+  const amount = amountResult.value;
   if (!vendor_id) {
     throw new AllocationError('vendor_id is required');
   }
@@ -442,21 +444,15 @@ async function recordVendorPayment(params, existingTx = null) {
     const pendingPurchases = await getPendingPurchases(tx, { company_id, vendor_id });
 
     let plan;
+    let unallocated = 0;
     if (mode === 'auto') {
-      const { allocations, unallocated } = planVendorFifoAllocation(pendingPurchases, amount);
-      if (unallocated > EPSILON) {
-        const outstanding = round2(pendingPurchases.reduce((s, p) => s + p.pending_amount, 0));
-        throw new AllocationError(
-          `Payment of ₹${amount} exceeds the vendor's outstanding balance of ₹${outstanding}. ` +
-          'Advance/unallocated payments are not supported yet.'
-        );
-      }
-      if (allocations.length === 0) {
-        throw new AllocationError('This vendor has no pending purchases to allocate against');
-      }
-      plan = allocations;
+      const fifo = planVendorFifoAllocation(pendingPurchases, amount);
+      plan = fifo.allocations;
+      unallocated = fifo.unallocated;
     } else {
       plan = validateManualVendorAllocations(pendingPurchases, params.allocations, amount);
+      const allocatedTotal = round2(plan.reduce((s, a) => s + a.allocated_amount, 0));
+      unallocated = Math.max(0, round2(amount - allocatedTotal));
     }
 
     const payment = await tx.vendorPayment.create({
@@ -471,13 +467,15 @@ async function recordVendorPayment(params, existingTx = null) {
       }
     });
 
-    await tx.vendorPaymentAllocation.createMany({
-      data: plan.map(a => ({
-        payment_id: payment.id,
-        purchase_id: a.purchase_id,
-        allocated_amount: a.allocated_amount
-      }))
-    });
+    if (plan.length > 0) {
+      await tx.vendorPaymentAllocation.createMany({
+        data: plan.map(a => ({
+          payment_id: payment.id,
+          purchase_id: a.purchase_id,
+          allocated_amount: a.allocated_amount
+        }))
+      });
+    }
 
     const updatedPurchases = [];
     for (const a of plan) {
@@ -499,10 +497,282 @@ async function recordVendorPayment(params, existingTx = null) {
       include: { purchase: { select: { description: true, status: true, pending_amount: true } } }
     });
 
-    return { payment, allocations, updatedPurchases };
+    return { payment, allocations, updatedPurchases, unallocated };
   };
 
   return existingTx ? run(existingTx) : prisma.$transaction(run);
+}
+
+/**
+ * Reallocates any unallocated (advance or freed-from-deleted-bill) customer payment
+ * amounts FIFO against the client's active pending sales.
+ */
+async function reallocateClientUnallocatedPayments(db, { company_id, client_id }) {
+  const run = async (tx) => {
+    const payments = await tx.payment.findMany({
+      where: {
+        client_id,
+        OR: [{ company_id }, { client: { company_id } }]
+      },
+      orderBy: [{ payment_date: 'asc' }, { created_at: 'asc' }],
+      include: {
+        allocations: {
+          include: { sale: { select: { is_active: true } } }
+        }
+      }
+    });
+
+    let totalReallocated = 0;
+
+    for (const p of payments) {
+      const inactiveAllocIds = (p.allocations || [])
+        .filter(a => a.sale && a.sale.is_active === false)
+        .map(a => a.id);
+      if (inactiveAllocIds.length > 0) {
+        await tx.paymentAllocation.deleteMany({ where: { id: { in: inactiveAllocIds } } });
+      }
+
+      const activeAllocations = (p.allocations || []).filter(a => !a.sale || a.sale.is_active !== false);
+      if (activeAllocations.length === 0 && p.sale_id) continue;
+
+      const allocatedSum = round2(activeAllocations.reduce((s, a) => s + (a.allocated_amount || 0), 0));
+      const freeAmount = round2(p.amount - allocatedSum);
+      if (freeAmount <= EPSILON) continue;
+
+      const pendingSales = await getPendingSales(tx, { company_id, client_id });
+      if (pendingSales.length === 0) break;
+
+      const { allocations } = planFifoAllocation(pendingSales, freeAmount);
+      if (allocations.length === 0) continue;
+
+      const existingBySaleId = new Map(activeAllocations.map(a => [a.sale_id, a]));
+      for (const a of allocations) {
+        const existingAlloc = existingBySaleId.get(a.sale_id);
+        if (existingAlloc) {
+          await tx.paymentAllocation.update({
+            where: { id: existingAlloc.id },
+            data: { allocated_amount: round2(existingAlloc.allocated_amount + a.allocated_amount) }
+          });
+        } else {
+          await tx.paymentAllocation.create({
+            data: {
+              payment_id: p.id,
+              sale_id: a.sale_id,
+              allocated_amount: a.allocated_amount
+            }
+          });
+        }
+        await recalculateSaleTotals(tx, a.sale_id);
+        totalReallocated = round2(totalReallocated + a.allocated_amount);
+      }
+    }
+
+    return { totalReallocated };
+  };
+
+  return db && typeof db.$transaction === 'function' ? db.$transaction(run) : run(db);
+}
+
+/**
+ * Reallocates any unallocated (freed-from-deleted-purchase) vendor payment
+ * amounts FIFO against the vendor's active pending purchases.
+ */
+async function reallocateVendorUnallocatedPayments(db, { company_id, vendor_id }) {
+  const run = async (tx) => {
+    const payments = await tx.vendorPayment.findMany({
+      where: {
+        vendor_id,
+        OR: [{ company_id }, { vendor: { company_id } }]
+      },
+      orderBy: [{ payment_date: 'asc' }, { created_at: 'asc' }],
+      include: {
+        allocations: {
+          include: { purchase: { select: { is_active: true } } }
+        }
+      }
+    });
+
+    let totalReallocated = 0;
+
+    for (const p of payments) {
+      const inactiveAllocIds = (p.allocations || [])
+        .filter(a => a.purchase && a.purchase.is_active === false)
+        .map(a => a.id);
+      if (inactiveAllocIds.length > 0) {
+        await tx.vendorPaymentAllocation.deleteMany({ where: { id: { in: inactiveAllocIds } } });
+      }
+
+      const activeAllocations = (p.allocations || []).filter(a => !a.purchase || a.purchase.is_active !== false);
+      if (activeAllocations.length === 0 && p.purchase_id) continue;
+
+      const allocatedSum = round2(activeAllocations.reduce((s, a) => s + (a.allocated_amount || 0), 0));
+      const freeAmount = round2(p.amount - allocatedSum);
+      if (freeAmount <= EPSILON) continue;
+
+      const pendingPurchases = await getPendingPurchases(tx, { company_id, vendor_id });
+      if (pendingPurchases.length === 0) break;
+
+      const { allocations } = planVendorFifoAllocation(pendingPurchases, freeAmount);
+      if (allocations.length === 0) continue;
+
+      const existingByPurchaseId = new Map(activeAllocations.map(a => [a.purchase_id, a]));
+      for (const a of allocations) {
+        const existingAlloc = existingByPurchaseId.get(a.purchase_id);
+        if (existingAlloc) {
+          await tx.vendorPaymentAllocation.update({
+            where: { id: existingAlloc.id },
+            data: { allocated_amount: round2(existingAlloc.allocated_amount + a.allocated_amount) }
+          });
+        } else {
+          await tx.vendorPaymentAllocation.create({
+            data: {
+              payment_id: p.id,
+              purchase_id: a.purchase_id,
+              allocated_amount: a.allocated_amount
+            }
+          });
+        }
+        await recalculatePurchaseTotals(tx, a.purchase_id);
+        totalReallocated = round2(totalReallocated + a.allocated_amount);
+      }
+    }
+
+    return { totalReallocated };
+  };
+
+  return db && typeof db.$transaction === 'function' ? db.$transaction(run) : run(db);
+}
+
+async function getClientCreditNotesTotal(db, { company_id, client_id }) {
+  const agg = await db.sale.aggregate({
+    where: { company_id, client_id, is_active: true, document_type: 'CREDIT_NOTE' },
+    _sum: { total_amount: true }
+  });
+  return round2(agg._sum.total_amount || 0);
+}
+
+async function getVendorCreditNotesTotal(db, { company_id, vendor_id }) {
+  const agg = await db.purchase.aggregate({
+    where: { company_id, vendor_id, is_active: true, document_type: { in: ['DEBIT_NOTE', 'CREDIT_NOTE'] } },
+    _sum: { total_amount: true }
+  });
+  return round2(agg._sum.total_amount || 0);
+}
+
+/**
+ * When a sale's total_amount is reduced below its already-allocated amount,
+ * trims excess allocations from newest payments first (LIFO), recalculates
+ * the sale totals, and reallocates the freed payment balance FIFO onto the
+ * client's remaining pending bills (or leaves it as Advance Credit).
+ */
+async function trimSaleAllocationsToCap(tx, { company_id, client_id, sale_id, newTotal }) {
+  const allocations = await tx.paymentAllocation.findMany({
+    where: { sale_id },
+    orderBy: [{ payment: { payment_date: 'desc' } }, { created_at: 'desc' }]
+  });
+
+  if (allocations.length === 0) {
+    // Legacy direct-linked sale without PaymentAllocation rows
+    const sale = await tx.sale.findUnique({ where: { id: sale_id } });
+    if (sale && round2(sale.received_amount) > round2(newTotal) + EPSILON) {
+      await tx.sale.update({
+        where: { id: sale_id },
+        data: {
+          received_amount: round2(newTotal),
+          pending_amount: 0,
+          status: 'PAID'
+        }
+      });
+    }
+    return { freedAmount: 0, totalReallocated: 0 };
+  }
+
+  const currentAllocated = round2(allocations.reduce((s, a) => s + (a.allocated_amount || 0), 0));
+  let excess = round2(currentAllocated - round2(newTotal));
+  if (excess <= EPSILON) {
+    return { freedAmount: 0, totalReallocated: 0 };
+  }
+
+  const freedAmount = excess;
+  for (const alloc of allocations) {
+    if (excess <= EPSILON) break;
+    const reduceBy = Math.min(round2(alloc.allocated_amount), excess);
+    const remaining = round2(alloc.allocated_amount - reduceBy);
+    if (remaining <= EPSILON) {
+      await tx.paymentAllocation.delete({ where: { id: alloc.id } });
+    } else {
+      await tx.paymentAllocation.update({
+        where: { id: alloc.id },
+        data: { allocated_amount: remaining }
+      });
+    }
+    excess = round2(excess - reduceBy);
+  }
+
+  await recalculateSaleTotals(tx, sale_id);
+  const { totalReallocated } = await reallocateClientUnallocatedPayments(tx, {
+    company_id,
+    client_id
+  });
+
+  return { freedAmount, totalReallocated };
+}
+
+/**
+ * Symmetric helper for Purchases: trims excess vendor payment allocations when
+ * a purchase bill's total_amount is reduced, then reallocates freed balance FIFO
+ * onto the vendor's remaining pending bills.
+ */
+async function trimPurchaseAllocationsToCap(tx, { company_id, vendor_id, purchase_id, newTotal }) {
+  const allocations = await tx.vendorPaymentAllocation.findMany({
+    where: { purchase_id },
+    orderBy: [{ payment: { payment_date: 'desc' } }, { created_at: 'desc' }]
+  });
+
+  if (allocations.length === 0) {
+    const purchase = await tx.purchase.findUnique({ where: { id: purchase_id } });
+    if (purchase && round2(purchase.paid_amount) > round2(newTotal) + EPSILON) {
+      await tx.purchase.update({
+        where: { id: purchase_id },
+        data: {
+          paid_amount: round2(newTotal),
+          pending_amount: 0,
+          status: 'PAID'
+        }
+      });
+    }
+    return { freedAmount: 0, totalReallocated: 0 };
+  }
+
+  const currentAllocated = round2(allocations.reduce((s, a) => s + (a.allocated_amount || 0), 0));
+  let excess = round2(currentAllocated - round2(newTotal));
+  if (excess <= EPSILON) {
+    return { freedAmount: 0, totalReallocated: 0 };
+  }
+
+  const freedAmount = excess;
+  for (const alloc of allocations) {
+    if (excess <= EPSILON) break;
+    const reduceBy = Math.min(round2(alloc.allocated_amount), excess);
+    const remaining = round2(alloc.allocated_amount - reduceBy);
+    if (remaining <= EPSILON) {
+      await tx.vendorPaymentAllocation.delete({ where: { id: alloc.id } });
+    } else {
+      await tx.vendorPaymentAllocation.update({
+        where: { id: alloc.id },
+        data: { allocated_amount: remaining }
+      });
+    }
+    excess = round2(excess - reduceBy);
+  }
+
+  await recalculatePurchaseTotals(tx, purchase_id);
+  const { totalReallocated } = await reallocateVendorUnallocatedPayments(tx, {
+    company_id,
+    vendor_id
+  });
+
+  return { freedAmount, totalReallocated };
 }
 
 module.exports = {
@@ -511,11 +781,17 @@ module.exports = {
   validateManualAllocations,
   recalculateSaleTotals,
   getPendingSales,
+  getClientCreditNotesTotal,
   receivePayment,
+  reallocateClientUnallocatedPayments,
+  trimSaleAllocationsToCap,
 
   planVendorFifoAllocation,
   recalculatePurchaseTotals,
   getPendingPurchases,
+  getVendorCreditNotesTotal,
   validateManualVendorAllocations,
-  recordVendorPayment
+  recordVendorPayment,
+  reallocateVendorUnallocatedPayments,
+  trimPurchaseAllocationsToCap
 };

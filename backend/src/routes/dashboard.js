@@ -6,6 +6,7 @@ const router = express.Router();
 router.use(auth);
 
 const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
+const { round2 } = require('../utils/amount');
 
 const getGroupKey = (date, diffDays) => {
   const d = new Date(date);
@@ -36,11 +37,11 @@ router.get('/', async (req, res) => {
     const [allSales, allPurchases, allSalaries, allExpenses, ledgerEntries] = await Promise.all([
       prisma.sale.findMany({
         where: { company_id: req.user.company_id, is_active: true, client: { is: { is_active: true } }, ...saleCondition },
-        select: { total_amount: true, received_amount: true, pending_amount: true, date: true }
+        select: { document_type: true, total_amount: true, received_amount: true, pending_amount: true, date: true }
       }),
       prisma.purchase.findMany({
         where: { company_id: req.user.company_id, is_active: true, vendor: { is: { is_active: true } }, ...purchaseCondition },
-        select: { total_amount: true, paid_amount: true, pending_amount: true, date: true, category: true }
+        select: { document_type: true, total_amount: true, paid_amount: true, pending_amount: true, date: true, category: true }
       }),
       req.user.role === 'OWNER' ? prisma.salaryPayment.findMany({
         where: { company_id: req.user.company_id, employee: { is: { is_active: true } }, ...salaryCondition },
@@ -57,52 +58,66 @@ router.get('/', async (req, res) => {
 
     let total_sales = 0;
     let total_received = 0;
-    let total_pending_receivables = 0;
+    let raw_pending_receivables = 0;
 
     allSales.forEach(sale => {
-      total_sales += sale.total_amount;
-      total_received += sale.received_amount;
-      total_pending_receivables += sale.pending_amount;
+      const isCN = sale.document_type === 'CREDIT_NOTE';
+      if (isCN) {
+        total_sales = round2(total_sales - sale.total_amount);
+        raw_pending_receivables = round2(raw_pending_receivables - sale.total_amount);
+      } else {
+        total_sales = round2(total_sales + sale.total_amount);
+        total_received = round2(total_received + sale.received_amount);
+        raw_pending_receivables = round2(raw_pending_receivables + sale.pending_amount);
+      }
     });
+    const total_pending_receivables = Math.max(0, raw_pending_receivables);
 
     let total_purchases = 0;
     let total_purchases_paid = 0;
-    let total_pending_payables = 0;
+    let raw_pending_payables = 0;
 
     allPurchases.forEach(purchase => {
-      total_purchases += purchase.total_amount;
-      total_purchases_paid += purchase.paid_amount;
-      total_pending_payables += purchase.pending_amount;
+      const isNote = purchase.document_type === 'DEBIT_NOTE' || purchase.document_type === 'CREDIT_NOTE';
+      if (isNote) {
+        total_purchases = round2(total_purchases - purchase.total_amount);
+        raw_pending_payables = round2(raw_pending_payables - purchase.total_amount);
+      } else {
+        total_purchases = round2(total_purchases + purchase.total_amount);
+        total_purchases_paid = round2(total_purchases_paid + purchase.paid_amount);
+        raw_pending_payables = round2(raw_pending_payables + purchase.pending_amount);
+      }
     });
+    const total_pending_payables = Math.max(0, raw_pending_payables);
 
     let total_salaries_paid = 0;
     allSalaries.forEach(salary => {
-      total_salaries_paid += salary.amount_paid;
+      total_salaries_paid = round2(total_salaries_paid + salary.amount_paid);
     });
 
     let total_expenses = 0;
     allExpenses.forEach(exp => {
-      total_expenses += exp.amount;
+      total_expenses = round2(total_expenses + exp.amount);
     });
 
     // Net Profit = Sales Received - Purchases Paid - Expenses (including salaries)
-    const net_profit = total_received - total_purchases_paid - total_expenses - total_salaries_paid;
+    const net_profit = round2(total_received - total_purchases_paid - total_expenses - total_salaries_paid);
 
     // Ledger totals
     let money_in = 0;
     let money_out = 0;
     ledgerEntries.forEach(entry => {
-      if (entry.transaction_type === 'INCOME') money_in += entry.amount;
-      else if (entry.transaction_type === 'OUTGOING') money_out += entry.amount;
+      if (entry.transaction_type === 'INCOME') money_in = round2(money_in + entry.amount);
+      else if (entry.transaction_type === 'OUTGOING') money_out = round2(money_out + entry.amount);
     });
-    const net_position = money_in - money_out;
+    const net_position = round2(money_in - money_out);
 
     // Chart population for Cash Flow Trend
     const chartMap = {};
     const addToChart = (date, type, amount) => {
       const key = getGroupKey(date, diffDays);
       if (!chartMap[key]) chartMap[key] = { name: key, revenue: 0, pending: 0, expense: 0 };
-      chartMap[key][type] += amount;
+      chartMap[key][type] = round2(chartMap[key][type] + amount);
     };
 
     allSales.forEach(sale => {
@@ -119,9 +134,9 @@ router.get('/', async (req, res) => {
     // Map to Cash Flow Trend format
     const cash_flow_trend = monthlyData.map(item => ({
       name: item.name,
-      money_in: item.revenue,
-      money_out: item.expense,
-      net_cash_flow: item.revenue - item.expense
+      money_in: round2(item.revenue),
+      money_out: round2(item.expense),
+      net_cash_flow: round2(item.revenue - item.expense)
     }));
 
     // 2. Contiguous Monthly Profit Trend (minimum 6 months rolling trend fallback)
@@ -161,9 +176,9 @@ router.get('/', async (req, res) => {
         profitTrendMap[key] = { name: key, profit: 0 };
       }
       if (isRevenue) {
-        profitTrendMap[key].profit += amount;
+        profitTrendMap[key].profit = round2(profitTrendMap[key].profit + amount);
       } else {
-        profitTrendMap[key].profit -= amount;
+        profitTrendMap[key].profit = round2(profitTrendMap[key].profit - amount);
       }
     };
 
@@ -200,35 +215,50 @@ router.get('/', async (req, res) => {
       }
     }
 
-    // 3. Pending Collections by Client (highest first)
-    const salesWithPending = await prisma.sale.findMany({
-      where: { company_id: req.user.company_id, is_active: true, client: { is: { is_active: true } }, pending_amount: { gt: 0 } },
-      select: { pending_amount: true, client: { select: { name: true } } }
+    // 3. Pending Collections by Client (highest first, subtracting Credit Notes)
+    const salesForPending = await prisma.sale.findMany({
+      where: {
+        company_id: req.user.company_id,
+        is_active: true,
+        client: { is: { is_active: true } },
+        OR: [{ pending_amount: { gt: 0 } }, { document_type: 'CREDIT_NOTE' }]
+      },
+      select: { document_type: true, total_amount: true, pending_amount: true, client: { select: { name: true } } }
     });
     const clientPendingMap = {};
-    salesWithPending.forEach(sale => {
+    salesForPending.forEach(sale => {
       const clientName = sale.client?.name || 'Unknown Client';
-      clientPendingMap[clientName] = (clientPendingMap[clientName] || 0) + sale.pending_amount;
+      const delta = sale.document_type === 'CREDIT_NOTE' ? -sale.total_amount : sale.pending_amount;
+      clientPendingMap[clientName] = round2((clientPendingMap[clientName] || 0) + delta);
     });
     const pending_collections = Object.entries(clientPendingMap)
-      .map(([name, amount]) => ({ name, amount }))
+      .map(([name, amount]) => ({ name, amount: round2(amount) }))
+      .filter(item => item.amount > 0.001)
       .sort((a, b) => b.amount - a.amount);
-    const total_pending_collections = pending_collections.reduce((sum, item) => sum + item.amount, 0);
+    const total_pending_collections = round2(pending_collections.reduce((sum, item) => sum + item.amount, 0));
 
-    // 4. Vendor Dues (highest first)
-    const purchasesWithPending = await prisma.purchase.findMany({
-      where: { company_id: req.user.company_id, is_active: true, vendor: { is: { is_active: true } }, pending_amount: { gt: 0 } },
-      select: { pending_amount: true, vendor: { select: { name: true } } }
+    // 4. Vendor Dues (highest first, subtracting Debit Notes)
+    const purchasesForPending = await prisma.purchase.findMany({
+      where: {
+        company_id: req.user.company_id,
+        is_active: true,
+        vendor: { is: { is_active: true } },
+        OR: [{ pending_amount: { gt: 0 } }, { document_type: { in: ['DEBIT_NOTE', 'CREDIT_NOTE'] } }]
+      },
+      select: { document_type: true, total_amount: true, pending_amount: true, vendor: { select: { name: true } } }
     });
     const vendorPendingMap = {};
-    purchasesWithPending.forEach(purchase => {
+    purchasesForPending.forEach(purchase => {
       const vendorName = purchase.vendor?.name || 'Unknown Vendor';
-      vendorPendingMap[vendorName] = (vendorPendingMap[vendorName] || 0) + purchase.pending_amount;
+      const isNote = purchase.document_type === 'DEBIT_NOTE' || purchase.document_type === 'CREDIT_NOTE';
+      const delta = isNote ? -purchase.total_amount : purchase.pending_amount;
+      vendorPendingMap[vendorName] = round2((vendorPendingMap[vendorName] || 0) + delta);
     });
     const vendor_dues = Object.entries(vendorPendingMap)
-      .map(([name, amount]) => ({ name, amount }))
+      .map(([name, amount]) => ({ name, amount: round2(amount) }))
+      .filter(item => item.amount > 0.001)
       .sort((a, b) => b.amount - a.amount);
-    const total_vendor_dues = vendor_dues.reduce((sum, item) => sum + item.amount, 0);
+    const total_vendor_dues = round2(vendor_dues.reduce((sum, item) => sum + item.amount, 0));
 
     // 5. Recent Ledger Activity (latest 10 entries)
     const recent_ledger = await prisma.ledgerEntry.findMany({
@@ -262,7 +292,7 @@ router.get('/', async (req, res) => {
       total_vendor_pending: total_pending_payables,
       total_salaries_paid,
       total_operational_expenses: total_expenses,
-      total_expenses: total_expenses + total_salaries_paid,
+      total_expenses: round2(total_expenses + total_salaries_paid),
       net_profit,
       money_in,
       money_out,

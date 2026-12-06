@@ -4,6 +4,7 @@ const { auth } = require('../middleware/auth');
 const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
 const { createOutgoingEntry } = require('../services/ledgerService');
 const { requireNotFutureDate, requireOwner, sameOptionalText, sameText, startOfDay } = require('../utils/recordGuards');
+const { parseAmount, round2 } = require('../utils/amount');
 
 const router = express.Router();
 router.use(auth);
@@ -13,7 +14,7 @@ router.get('/', async (req, res) => {
   try {
     const { start, end } = req.query;
     const { startDate, endDate } = buildDateRange('custom', start, end);
-    
+
     const query = { where: { company_id: req.user.company_id, is_active: true } };
     const filteredQuery = applyDateFilter(query, startDate, endDate, 'date');
 
@@ -25,8 +26,8 @@ router.get('/', async (req, res) => {
     let totalExpenses = 0;
     const categoryTotals = {};
     expenses.forEach(exp => {
-      totalExpenses += exp.amount || 0;
-      categoryTotals[exp.category] = (categoryTotals[exp.category] || 0) + (exp.amount || 0);
+      totalExpenses = round2(totalExpenses + (exp.amount || 0));
+      categoryTotals[exp.category] = round2((categoryTotals[exp.category] || 0) + (exp.amount || 0));
     });
 
     let topCategory = 'N/A';
@@ -41,7 +42,7 @@ router.get('/', async (req, res) => {
     const summary = {
       totalExpenses,
       topCategory,
-      averageExpense: expenses.length ? totalExpenses / expenses.length : 0,
+      averageExpense: expenses.length ? round2(totalExpenses / expenses.length) : 0,
       count: expenses.length
     };
 
@@ -57,10 +58,11 @@ router.post('/', async (req, res) => {
   const { category, title, amount, payment_method, date, notes } = req.body;
   try {
     if (!requireNotFutureDate(res, date, 'Expense date')) return;
-    const parsedAmount = parseFloat(amount);
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      return res.status(400).json({ error: 'Expense amount must be greater than zero' });
+    const amountResult = parseAmount(amount, { fieldName: 'Expense amount' });
+    if (amountResult.error) {
+      return res.status(400).json({ error: amountResult.error });
     }
+    const parsedAmount = amountResult.value;
     const trimmedTitle = (title || '').trim();
     if (!trimmedTitle) return res.status(400).json({ error: 'Expense title is required' });
 
@@ -118,7 +120,7 @@ router.post('/', async (req, res) => {
 
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  const { title, category, amount, date, notes } = req.body;
+  const { title, category, amount, payment_method, date, notes } = req.body;
   try {
     const expense = await prisma.expense.findFirst({
       where: { id, company_id: req.user.company_id, is_active: true }
@@ -131,10 +133,11 @@ router.put('/:id', async (req, res) => {
     const newCategory = category !== undefined ? category : expense.category;
     let newAmount = expense.amount;
     if (amount !== undefined && amount !== null && amount !== '') {
-      newAmount = parseFloat(amount);
-      if (!Number.isFinite(newAmount) || newAmount <= 0) {
-        return res.status(400).json({ error: 'Expense amount must be greater than zero' });
+      const amountResult = parseAmount(amount, { fieldName: 'Expense amount' });
+      if (amountResult.error) {
+        return res.status(400).json({ error: amountResult.error });
       }
+      newAmount = amountResult.value;
     }
 
     if (date !== undefined && date !== null) {
@@ -148,6 +151,7 @@ router.put('/:id', async (req, res) => {
           title: trimmedTitle,
           category: newCategory,
           amount: newAmount,
+          payment_method: payment_method !== undefined ? payment_method : expense.payment_method,
           date: date ? new Date(date) : undefined,
           notes: notes !== undefined ? notes : expense.notes
         }
