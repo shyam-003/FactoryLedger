@@ -3,7 +3,7 @@ import { Banknote, Clock, FileSpreadsheet, Hash, Pencil, Plus, Search, ShoppingC
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useConfirm } from '../../components/ConfirmDialog';
-import DateRangeFilter from '../../components/DateRangeFilter';
+import DateRangeFilter, { DEFAULT_DATE_FILTER } from '../../components/DateRangeFilter';
 import ExportStatementDialog from '../../components/ExportStatementDialog';
 import SummaryCard from '../../components/SummaryCard';
 import { Button } from '../../components/ui/Button';
@@ -34,7 +34,7 @@ export default function PurchaseList() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
-  const [filter, setFilter] = useState({ start: '', end: '' });
+  const [filter, setFilter] = useState(DEFAULT_DATE_FILTER);
   const [isExportOpen, setIsExportOpen] = useState(false);
 
   const [isPurchaseModalOpen, setIsPurchaseModalOpen] = useState(false);

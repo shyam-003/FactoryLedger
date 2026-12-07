@@ -123,8 +123,8 @@ function resolveExportPresetKey(exportPath = '') {
  * exported columns under Advanced Settings, and downloads the generated
  * Excel statement from the given export endpoint.
  */
-export default function ExportStatementDialog({ isOpen, onClose, exportPath, columns: customColumns }) {
-  const [period, setPeriod] = useState('all');
+export default function ExportStatementDialog({ isOpen, onClose, exportPath, columns: customColumns, defaultPeriod = 'year' }) {
+  const [period, setPeriod] = useState(defaultPeriod);
   const [customRange, setCustomRange] = useState({ start: '', end: '' });
   const [generating, setGenerating] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);

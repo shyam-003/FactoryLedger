@@ -3,7 +3,7 @@ import { Banknote, Clock, FileSpreadsheet, FileText, Hash, Pencil, Plus, Search,
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useConfirm } from '../../components/ConfirmDialog';
-import DateRangeFilter from '../../components/DateRangeFilter';
+import DateRangeFilter, { DEFAULT_DATE_FILTER } from '../../components/DateRangeFilter';
 import ExportStatementDialog from '../../components/ExportStatementDialog';
 import SummaryCard from '../../components/SummaryCard';
 import { Button } from '../../components/ui/Button';
@@ -23,7 +23,7 @@ export default function SalesList() {
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState({ start: '', end: '' });
+  const [filter, setFilter] = useState(DEFAULT_DATE_FILTER);
   const [isExportOpen, setIsExportOpen] = useState(false);
 
   // Modals state

@@ -13,7 +13,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useConfirm } from '../../components/ConfirmDialog';
-import DateRangeFilter from '../../components/DateRangeFilter';
+import DateRangeFilter, { DEFAULT_DATE_FILTER } from '../../components/DateRangeFilter';
 import ExportStatementDialog from '../../components/ExportStatementDialog';
 import PartyCombobox from '../../components/PartyCombobox';
 import SummaryCard from '../../components/SummaryCard';
@@ -23,7 +23,7 @@ import { Modal } from '../../components/ui/Modal';
 import api from '../../lib/api';
 import { formatINR, isValidDecimalInput, isValidSignedDecimalInput } from '../../utils/amount';
 
-const BANK_MODES = ['Bank Transfer', 'UPI', 'Cheque', 'NEFT', 'RTGS', 'IMPS'];
+const BANK_MODES = ['Bank Transfer', 'UPI', 'Cheque', 'NEFT', 'RTGS', 'IMPS', 'Online Payment'];
 
 const EXPENSE_CATEGORIES = [
   'Bank Charges',
@@ -112,7 +112,7 @@ export default function BankBook() {
   const [employees, setEmployees] = useState([]);
   const [expenseCategories, setExpenseCategories] = useState(EXPENSE_CATEGORIES);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState({ start: '', end: '' });
+  const [filter, setFilter] = useState(DEFAULT_DATE_FILTER);
   const [sourceFilter, setSourceFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 

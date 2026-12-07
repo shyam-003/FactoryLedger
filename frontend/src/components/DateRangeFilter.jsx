@@ -1,6 +1,16 @@
 import React, { useState } from 'react';
 import { Check } from 'lucide-react';
 
+export const DEFAULT_DATE_PRESET = 'year';
+export const DEFAULT_DATE_FILTER = { start: DEFAULT_DATE_PRESET, end: '' };
+
+const getCurrentIndianFYTooltip = (referenceDate = new Date()) => {
+  const fyStartYear = referenceDate.getMonth() >= 3 ? referenceDate.getFullYear() : referenceDate.getFullYear() - 1;
+  const fyEndYear = fyStartYear + 1;
+  const fyShortEnd = String(fyEndYear).slice(-2);
+  return `FY ${fyStartYear}-${fyShortEnd} (1 Apr ${fyStartYear} – 31 Mar ${fyEndYear})`;
+};
+
 const quickFilters = [
   { label: 'All Time', value: 'all' },
   { label: 'Today', value: 'today' },
@@ -11,9 +21,10 @@ const quickFilters = [
   { label: 'Custom', value: 'custom' },
 ];
 
-const DateRangeFilter = ({ onFilterChange }) => {
-  const [activeFilter, setActiveFilter] = useState('all');
+const DateRangeFilter = ({ onFilterChange, defaultValue = DEFAULT_DATE_PRESET }) => {
+  const [activeFilter, setActiveFilter] = useState(defaultValue);
   const [customRange, setCustomRange] = useState({ start: '', end: '' });
+  const fyTooltip = getCurrentIndianFYTooltip();
 
   const handleQuickFilter = (value) => {
     setActiveFilter(value);
@@ -37,6 +48,7 @@ const DateRangeFilter = ({ onFilterChange }) => {
           {quickFilters.map((filter) => (
             <button
               key={filter.value}
+              title={filter.value === 'year' ? fyTooltip : undefined}
               onClick={() => handleQuickFilter(filter.value)}
               className={`px-4 py-2 text-sm font-medium rounded-lg transition-all duration-200 ${
                 activeFilter === filter.value

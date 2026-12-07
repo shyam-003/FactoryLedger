@@ -22,7 +22,7 @@ export default function ClientDetail() {
   const isOwner = localStorage.getItem('role') === 'OWNER';
   const [client, setClient] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState({ start: '', end: '' });
+  const [filter, setFilter] = useState({ start: 'all', end: '' });
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isReceiveOpen, setIsReceiveOpen] = useState(false);
@@ -216,7 +216,7 @@ export default function ClientDetail() {
         </div>
       </div>
 
-      <DateRangeFilter onFilterChange={setFilter} />
+      <DateRangeFilter onFilterChange={setFilter} defaultValue="all" />
 
       <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
         <Card>
@@ -470,6 +470,7 @@ export default function ClientDetail() {
         isOpen={isExportOpen}
         onClose={() => setIsExportOpen(false)}
         exportPath={`/clients/${id}/export`}
+        defaultPeriod="all"
       />
       {/* Edit Sale / Credit Note Modal */}
       <Modal

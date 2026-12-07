@@ -12,7 +12,7 @@ import {
   Filter
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import DateRangeFilter from '../../components/DateRangeFilter';
+import DateRangeFilter, { DEFAULT_DATE_FILTER } from '../../components/DateRangeFilter';
 import SummaryCard from '../../components/SummaryCard';
 import { Button } from '../../components/ui/Button';
 import ExportStatementDialog from '../../components/ExportStatementDialog';
@@ -74,7 +74,7 @@ function Ledger() {
     count: 0
   });
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState({ start: '', end: '' });
+  const [filter, setFilter] = useState(DEFAULT_DATE_FILTER);
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [isExportOpen, setIsExportOpen] = useState(false);

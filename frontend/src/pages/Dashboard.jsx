@@ -23,7 +23,7 @@ import {
   XAxis,
   YAxis
 } from 'recharts';
-import DateRangeFilter from '../components/DateRangeFilter';
+import DateRangeFilter, { DEFAULT_DATE_FILTER } from '../components/DateRangeFilter';
 import { Button } from '../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
 import api from '../lib/api';
@@ -59,7 +59,7 @@ const CustomTooltip = ({ active, payload, label }) => {
 export default function Dashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState({ start: '', end: '' });
+  const [filter, setFilter] = useState(DEFAULT_DATE_FILTER);
   const userRole = localStorage.getItem('role');
 
   useEffect(() => {

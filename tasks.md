@@ -4,10 +4,18 @@
 
 3. do not allow same invoice number in sales and purchase - ✅
 
-4. look at payment received while creating entry in sales and purchases
+4. look at payment received while creating entry in sales and purchases - ✅
 
 5. allow adding igst + cgst + sgst
 
-6. allow adding credit note
+6. allow adding credit note - ✅
 
-7. on same day, organize invoices in desc order in software, while asc in excel report
+7. on same day, organize invoices in desc order in software, while asc in excel report - ✅
+
+8. in time frame, make financial year as default, and allow other options as well - ✅
+
+9, make all time default in client profile - ✅
+
+
+211 missing
+252 missing

@@ -967,6 +967,7 @@ export default function EmployeeDetail() {
         isOpen={isExportOpen}
         onClose={() => setIsExportOpen(false)}
         exportPath={`/employees/${id}/export`}
+        defaultPeriod="all"
       />
     </div>
   );
