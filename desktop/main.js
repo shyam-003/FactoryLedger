@@ -398,6 +398,8 @@ function closeSplashWindow() {
   splashWindow = null;
 }
 
+const APP_ICON_PATH = path.join(__dirname, 'build', 'mac-app-logo.png');
+
 function createMainWindow(port) {
   const url = `http://127.0.0.1:${port}`;
   mainWindow = new BrowserWindow({
@@ -406,6 +408,7 @@ function createMainWindow(port) {
     minWidth: 960,
     minHeight: 640,
     title: 'FactoryLedger',
+    icon: fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined,
     backgroundColor: '#ffffff',
     show: false,
     webPreferences: {
@@ -512,6 +515,9 @@ function setupAppMenu() {
 }
 
 async function bootstrap() {
+  if (process.platform === 'darwin' && app.dock && fs.existsSync(APP_ICON_PATH)) {
+    app.dock.setIcon(APP_ICON_PATH);
+  }
   createSplashWindow();
   setupAppMenu();
 

@@ -89,9 +89,11 @@ function Sidebar({ onItemClick }) {
           }`}
         >
           <div className="flex items-center gap-2 mb-2">
-            <div className="w-6 h-6 rounded bg-accent flex items-center justify-center text-white font-extrabold text-[10px] shadow-sm">
-              FL
-            </div>
+            <img
+              src="/app-logo.png"
+              alt="FactoryLedger"
+              className="w-8 h-8 object-contain shrink-0"
+            />
             <span className="text-sm font-bold tracking-tight text-foreground truncate">{companyName}</span>
           </div>
           <p className="text-[11px] text-muted-foreground">Role: <span className="font-semibold text-primary">{role}</span></p>
@@ -154,7 +156,14 @@ function MainLayout() {
           >
             <Menu size={24} />
           </button>
-          <span className="text-lg font-bold text-primary truncate max-w-[200px]">{companyName}</span>
+          <div className="flex items-center gap-2 min-w-0">
+            <img
+              src="/app-logo.png"
+              alt="FactoryLedger"
+              className="w-7 h-7 object-contain shrink-0"
+            />
+            <span className="text-lg font-bold text-primary truncate max-w-[200px]">{companyName}</span>
+          </div>
         </div>
       </header>
 

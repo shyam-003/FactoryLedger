@@ -100,9 +100,11 @@ export default function LandingPage() {
       <header className="sticky top-0 z-50 bg-[#FAF8F5]/80 backdrop-blur-md border-b border-border transition-all">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-accent flex items-center justify-center text-white font-extrabold text-sm shadow-sm">
-              FL
-            </div>
+            <img
+              src="/app-logo.png"
+              alt="FactoryLedger"
+              className="w-9 h-9 object-contain shrink-0"
+            />
             <span className="text-lg font-bold tracking-tight text-foreground font-sans">
               Factory<span className="text-accent">Ledger</span>
             </span>
@@ -611,9 +613,11 @@ export default function LandingPage() {
       <footer className="bg-[#F5F2EE] border-t border-border py-12">
         <div className="max-w-7xl mx-auto px-6 flex flex-col md:flex-row items-center justify-between gap-6">
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded bg-accent flex items-center justify-center text-white font-extrabold text-xs shadow-sm">
-              FL
-            </div>
+            <img
+              src="/app-logo.png"
+              alt="FactoryLedger"
+              className="w-8 h-8 object-contain shrink-0"
+            />
             <span className="font-bold tracking-tight text-foreground text-sm">
               FactoryLedger
             </span>
