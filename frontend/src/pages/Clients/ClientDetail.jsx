@@ -1,5 +1,5 @@
 import { format } from 'date-fns';
-import { ArrowDownRight, ArrowLeft, Banknote, Building, Clock, Edit2, FileSpreadsheet, HandCoins, Lock, MapPin, Pencil, Phone, Trash2 } from 'lucide-react';
+import { ArrowDownRight, ArrowLeft, Banknote, Building, Clock, Edit2, FileSpreadsheet, HandCoins, Lock, MapPin, Pencil, Phone, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Link, useParams } from 'react-router-dom';
@@ -7,6 +7,7 @@ import { useConfirm } from '../../components/ConfirmDialog';
 import DateRangeFilter from '../../components/DateRangeFilter';
 import ExportStatementDialog from '../../components/ExportStatementDialog';
 import ReceivePaymentDialog from '../../components/ReceivePaymentDialog';
+import RefundDialog from '../../components/RefundDialog';
 import TaxBreakdownFields from '../../components/TaxBreakdownFields';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
@@ -26,6 +27,7 @@ export default function ClientDetail() {
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isReceiveOpen, setIsReceiveOpen] = useState(false);
+  const [isRefundOpen, setIsRefundOpen] = useState(false);
   const [isEditPaymentOpen, setIsEditPaymentOpen] = useState(false);
   const [editingPayment, setEditingPayment] = useState(null);
   const [isEditSaleOpen, setIsEditSaleOpen] = useState(false);
@@ -141,31 +143,35 @@ export default function ClientDetail() {
   const handleEditPayment = async (e) => {
     e.preventDefault();
     if (!editingPayment) return;
+    const isRefund = editingPayment.transaction_type === 'REFUND';
     try {
       await api.put(`/payments/${editingPayment.id}`, editPaymentForm);
-      toast.success('Payment updated successfully');
+      toast.success(isRefund ? 'Refund updated successfully' : 'Payment updated successfully');
       setIsEditPaymentOpen(false);
       fetchClient();
     } catch (error) {
       console.error('Failed to edit payment', error);
-      toast.error(error.response?.data?.error || 'Failed to update payment');
+      toast.error(error.response?.data?.error || (isRefund ? 'Failed to update refund' : 'Failed to update payment'));
     }
   };
 
-  const handleDeletePayment = async (id) => {
+  const handleDeletePayment = async (payment) => {
+    const isRefund = payment.transaction_type === 'REFUND';
     const confirmed = await confirm({
-      title: 'Delete Payment',
-      message: 'Are you sure you want to delete this payment? Allocated invoice balances will be reverted.',
-      confirmLabel: 'Delete Payment'
+      title: isRefund ? 'Delete Client Refund' : 'Delete Payment',
+      message: isRefund
+        ? 'Are you sure you want to delete this client refund? The refunded amount will be restored to the client account balance.'
+        : 'Are you sure you want to delete this payment? Allocated invoice balances will be reverted.',
+      confirmLabel: isRefund ? 'Delete Refund' : 'Delete Payment'
     });
     if (!confirmed) return;
     try {
-      await api.delete(`/payments/${id}`);
-      toast.success('Payment deleted successfully');
+      await api.delete(`/payments/${payment.id}`);
+      toast.success(isRefund ? 'Refund deleted successfully' : 'Payment deleted successfully');
       fetchClient();
     } catch (error) {
       console.error('Failed to delete payment', error);
-      toast.error(error.response?.data?.error || 'Failed to delete payment');
+      toast.error(error.response?.data?.error || (isRefund ? 'Failed to delete refund' : 'Failed to delete payment'));
     }
   };
 
@@ -203,9 +209,12 @@ export default function ClientDetail() {
             </p>
           </div>
         </div>
-        <div className="flex gap-2 sm:ml-auto">
+        <div className="flex flex-wrap gap-2 sm:ml-auto">
           <Button onClick={() => setIsReceiveOpen(true)} disabled={client.total_pending <= 0}>
             <HandCoins size={16} className="mr-1.5" /> Receive Payment
+          </Button>
+          <Button variant="outline" onClick={() => setIsRefundOpen(true)}>
+            <RotateCcw size={16} className="mr-1.5" /> Refund
           </Button>
           <Button variant="outline" onClick={() => setIsExportOpen(true)}>
             <FileSpreadsheet size={16} className="mr-1.5" /> Export Statement
@@ -235,6 +244,11 @@ export default function ClientDetail() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold text-emerald-600">₹{client.total_received.toLocaleString('en-IN')}</div>
+            {(client.total_refunded || 0) > 0 && (
+              <div className="text-xs text-muted-foreground mt-1">
+                Net after {formatINR(client.total_refunded)} refunded
+              </div>
+            )}
           </CardContent>
         </Card>
         <Card>
@@ -244,8 +258,17 @@ export default function ClientDetail() {
           </CardHeader>
           <CardContent>
             {!(client.total_pending > 0) && (client.advance_balance || 0) > 0 ? (
-              <div className="text-2xl font-bold text-primary">
-                Advance {formatINR(client.advance_balance)}
+              <div>
+                <div className="text-2xl font-bold text-primary">
+                  Advance {formatINR(client.advance_balance)}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsRefundOpen(true)}
+                  className="text-xs font-medium text-primary hover:underline mt-1 inline-flex items-center gap-1"
+                >
+                  <RotateCcw size={12} /> Return excess / Record refund
+                </button>
               </div>
             ) : (
               <>
@@ -370,31 +393,45 @@ export default function ClientDetail() {
                 {(client.payment_history || []).length === 0 ? (
                   <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">No payment history found</td></tr>
                 ) : (
-                  (client.payment_history || []).map(payment => (
+                  (client.payment_history || []).map(payment => {
+                    const isRefund = payment.transaction_type === 'REFUND';
+                    return (
                     <tr key={payment.id} className="bg-card hover:bg-muted/50 transition-colors">
                       <td className="px-6 py-4 whitespace-nowrap text-muted-foreground">
                         {format(new Date(payment.payment_date), 'dd MMM yyyy')}
                       </td>
-                      <td className="px-6 py-4 font-medium max-w-[200px] truncate" title={payment.work_ref}>{payment.work_ref}</td>
+                      <td className="px-6 py-4 font-medium max-w-[220px]" title={payment.work_ref}>
+                        <div className="flex items-center gap-2 min-w-0">
+                          {isRefund && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/10 text-rose-600 border border-rose-200 shrink-0">
+                              Refund
+                            </span>
+                          )}
+                          <span className="truncate">{payment.work_ref}</span>
+                        </div>
+                      </td>
                       <td className="px-6 py-4">
                         <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-slate-100 text-slate-800">
                           {payment.payment_method}
                         </span>
                       </td>
                       <td className="px-6 py-4 text-muted-foreground">{payment.notes || '-'}</td>
-                      <td className="px-6 py-4 text-right font-medium text-emerald-600">₹{payment.amount.toLocaleString('en-IN')}</td>
+                      <td className={`px-6 py-4 text-right font-medium whitespace-nowrap ${isRefund ? 'text-rose-600' : 'text-emerald-600'}`}>
+                        {isRefund ? `-₹${payment.amount.toLocaleString('en-IN')}` : `₹${payment.amount.toLocaleString('en-IN')}`}
+                      </td>
                       <td className="px-6 py-4 text-right">
                         <div className="flex justify-end gap-1">
-                          <Button variant="ghost" size="icon" onClick={() => openEditPayment(payment)} title="Edit Payment">
+                          <Button variant="ghost" size="icon" onClick={() => openEditPayment(payment)} title={isRefund ? 'Edit Refund' : 'Edit Payment'}>
                             <Pencil size={16} />
                           </Button>
-                          <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-700 hover:bg-red-50" onClick={() => handleDeletePayment(payment.id)} title="Delete Payment">
+                          <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-700 hover:bg-red-50" onClick={() => handleDeletePayment(payment)} title={isRefund ? 'Delete Refund' : 'Delete Payment'}>
                             <Trash2 size={16} />
                           </Button>
                         </div>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -527,6 +564,68 @@ export default function ClientDetail() {
         clientName={client.name}
         onSaved={fetchClient}
       />
+      {/* Record Client Refund Dialog */}
+      <RefundDialog
+        isOpen={isRefundOpen}
+        onClose={() => setIsRefundOpen(false)}
+        partyType="client"
+        partyId={id}
+        partyName={client.name}
+        onSaved={fetchClient}
+      />
+      {/* Edit Payment / Refund Modal */}
+      <Modal
+        isOpen={isEditPaymentOpen}
+        onClose={() => setIsEditPaymentOpen(false)}
+        title={editingPayment?.transaction_type === 'REFUND' ? 'Edit Client Refund' : 'Edit Payment'}
+      >
+        <form onSubmit={handleEditPayment} className="space-y-4 pt-2">
+          <div className="space-y-2">
+            <Label htmlFor="c_pay_method">Payment Method</Label>
+            <select
+              id="c_pay_method"
+              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+              value={editPaymentForm.payment_method}
+              onChange={e => setEditPaymentForm({ ...editPaymentForm, payment_method: e.target.value })}
+            >
+              {editPaymentForm.payment_method && !['Cash', 'Bank Transfer', 'UPI', 'NEFT', 'RTGS', 'IMPS', 'Cheque', 'Other'].includes(editPaymentForm.payment_method) && (
+                <option value={editPaymentForm.payment_method}>{editPaymentForm.payment_method}</option>
+              )}
+              <option value="Cash">Cash</option>
+              <option value="Bank Transfer">Bank Transfer</option>
+              <option value="UPI">UPI</option>
+              <option value="NEFT">NEFT</option>
+              <option value="RTGS">RTGS</option>
+              <option value="IMPS">IMPS</option>
+              <option value="Cheque">Cheque</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="c_pay_date">Date</Label>
+            <Input
+              id="c_pay_date"
+              type="date"
+              max={today}
+              required
+              value={editPaymentForm.payment_date}
+              onChange={e => setEditPaymentForm({ ...editPaymentForm, payment_date: e.target.value })}
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="c_pay_notes">Notes</Label>
+            <Input
+              id="c_pay_notes"
+              value={editPaymentForm.notes}
+              onChange={e => setEditPaymentForm({ ...editPaymentForm, notes: e.target.value })}
+            />
+          </div>
+          <div className="flex justify-end pt-4 space-x-2">
+            <Button type="button" variant="outline" onClick={() => setIsEditPaymentOpen(false)}>Cancel</Button>
+            <Button type="submit">Save Changes</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

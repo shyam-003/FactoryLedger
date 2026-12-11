@@ -13,7 +13,11 @@ const {
   recalculatePurchaseTotals,
   recalculateSaleTotals,
   receivePayment,
-  recordVendorPayment
+  recordClientRefund,
+  recordVendorPayment,
+  recordVendorRefund,
+  reallocateClientUnallocatedPayments,
+  reallocateVendorUnallocatedPayments
 } = require('../services/allocationService');
 const { createOutgoingEntry } = require('../services/ledgerService');
 const { getBankBookEntries, isBankPaymentMethod } = require('../services/bankBookService');
@@ -159,6 +163,19 @@ router.post('/entries', async (req, res) => {
       return res.status(201).json({ source: 'CLIENT_PAYMENT', ...result });
     }
 
+    if (entry_type === 'CLIENT_REFUND') {
+      const result = await recordClientRefund({
+        company_id: req.user.company_id,
+        client_id,
+        amount,
+        payment_method: bankMethod,
+        payment_date: date,
+        reference_number,
+        notes
+      });
+      return res.status(201).json({ source: 'CLIENT_REFUND', ...result });
+    }
+
     if (entry_type === 'VENDOR_PAYMENT') {
       const result = await recordVendorPayment({
         company_id: req.user.company_id,
@@ -172,6 +189,19 @@ router.post('/entries', async (req, res) => {
         allocations
       });
       return res.status(201).json({ source: 'VENDOR_PAYMENT', ...result });
+    }
+
+    if (entry_type === 'VENDOR_REFUND') {
+      const result = await recordVendorRefund({
+        company_id: req.user.company_id,
+        vendor_id,
+        amount,
+        payment_method: bankMethod,
+        payment_date: date,
+        reference_number,
+        notes
+      });
+      return res.status(201).json({ source: 'VENDOR_REFUND', ...result });
     }
 
     if (entry_type === 'SALARY') {
@@ -312,7 +342,9 @@ router.post('/entries', async (req, res) => {
 
 const sourceForEntryType = (entry_type) => {
   if (entry_type === 'CLIENT_PAYMENT') return 'CLIENT_PAYMENT';
+  if (entry_type === 'CLIENT_REFUND') return 'CLIENT_REFUND';
   if (entry_type === 'VENDOR_PAYMENT') return 'VENDOR_PAYMENT';
+  if (entry_type === 'VENDOR_REFUND') return 'VENDOR_REFUND';
   if (entry_type === 'EXPENSE') return 'EXPENSE';
   if (entry_type === 'SALARY') return 'SALARY';
   if (entry_type === 'BANK_OTHER' || entry_type === 'PERSONAL_EXPENSE') return 'BANK_TX';
@@ -426,6 +458,50 @@ async function deleteBankBookEntryInTx(tx, company_id, source, id) {
     return 'Vendor payment deleted and balances reverted';
   }
 
+  if (source === 'CLIENT_REFUND') {
+    const payment = await tx.payment.findFirst({
+      where: {
+        id,
+        transaction_type: 'REFUND',
+        OR: [{ company_id }, { client: { company_id } }]
+      }
+    });
+    if (!payment) throw new AllocationError('Client refund not found', 404);
+    await tx.payment.delete({ where: { id } });
+    await tx.ledgerEntry.deleteMany({
+      where: { company_id, reference_type: { in: ['ClientRefund', 'Payment', 'CustomerPayment'] }, reference_id: id }
+    });
+    if (payment.client_id) {
+      await reallocateClientUnallocatedPayments(tx, {
+        company_id,
+        client_id: payment.client_id
+      });
+    }
+    return 'Client refund deleted';
+  }
+
+  if (source === 'VENDOR_REFUND') {
+    const payment = await tx.vendorPayment.findFirst({
+      where: {
+        id,
+        transaction_type: 'REFUND',
+        OR: [{ company_id }, { vendor: { company_id } }]
+      }
+    });
+    if (!payment) throw new AllocationError('Vendor refund not found', 404);
+    await tx.vendorPayment.delete({ where: { id } });
+    await tx.ledgerEntry.deleteMany({
+      where: { company_id, reference_type: { in: ['VendorRefund', 'VendorPayment'] }, reference_id: id }
+    });
+    if (payment.vendor_id) {
+      await reallocateVendorUnallocatedPayments(tx, {
+        company_id,
+        vendor_id: payment.vendor_id
+      });
+    }
+    return 'Vendor refund deleted';
+  }
+
   throw new AllocationError('Invalid entry source', 400);
 }
 
@@ -467,6 +543,19 @@ async function createBankBookEntryInTx(tx, company_id, body) {
     return { source: 'CLIENT_PAYMENT', ...result };
   }
 
+  if (entry_type === 'CLIENT_REFUND') {
+    const result = await recordClientRefund({
+      company_id,
+      client_id,
+      amount,
+      payment_method: bankMethod,
+      payment_date: entryDate,
+      reference_number,
+      notes
+    }, tx);
+    return { source: 'CLIENT_REFUND', ...result };
+  }
+
   if (entry_type === 'VENDOR_PAYMENT') {
     const result = await recordVendorPayment({
       company_id,
@@ -480,6 +569,19 @@ async function createBankBookEntryInTx(tx, company_id, body) {
       allocations
     }, tx);
     return { source: 'VENDOR_PAYMENT', ...result };
+  }
+
+  if (entry_type === 'VENDOR_REFUND') {
+    const result = await recordVendorRefund({
+      company_id,
+      vendor_id,
+      amount,
+      payment_method: bankMethod,
+      payment_date: entryDate,
+      reference_number,
+      notes
+    }, tx);
+    return { source: 'VENDOR_REFUND', ...result };
   }
 
   if (entry_type === 'SALARY') {
@@ -961,6 +1063,122 @@ router.put('/entries/:source/:id', async (req, res) => {
         return pay;
       });
       return res.json({ source: 'VENDOR_PAYMENT', payment: updated });
+    }
+
+    if (source === 'CLIENT_REFUND') {
+      const amountResult = parseAmount(amount, { fieldName: 'Refund amount' });
+      if (amountResult.error) return res.status(400).json({ error: amountResult.error });
+      const existing = await prisma.payment.findFirst({
+        where: {
+          id,
+          transaction_type: 'REFUND',
+          OR: [{ company_id: req.user.company_id }, { client: { company_id: req.user.company_id } }]
+        }
+      });
+      if (!existing) return res.status(404).json({ error: 'Client refund not found' });
+
+      const nextClientId = client_id || existing.client_id;
+      const client = await prisma.client.findFirst({
+        where: { id: nextClientId, company_id: req.user.company_id, is_active: true }
+      });
+      if (!client) return res.status(404).json({ error: 'Client not found' });
+
+      const effectiveDate = nextDate || existing.payment_date;
+      const trimmedNotes = notes !== undefined ? (String(notes).trim() || null) : existing.notes;
+      const updated = await prisma.$transaction(async (tx) => {
+        const pay = await tx.payment.update({
+          where: { id },
+          data: {
+            client_id: nextClientId,
+            amount: amountResult.value,
+            payment_method: bankMethod,
+            payment_date: effectiveDate,
+            notes: trimmedNotes
+          }
+        });
+        await tx.ledgerEntry.updateMany({
+          where: {
+            company_id: req.user.company_id,
+            reference_type: { in: ['ClientRefund', 'Payment', 'CustomerPayment'] },
+            reference_id: id
+          },
+          data: {
+            amount: amountResult.value,
+            transaction_date: effectiveDate,
+            description: `Refund paid to ${client.name}`
+          }
+        });
+        if (existing.client_id && existing.client_id !== nextClientId) {
+          await reallocateClientUnallocatedPayments(tx, {
+            company_id: req.user.company_id,
+            client_id: existing.client_id
+          });
+        }
+        await reallocateClientUnallocatedPayments(tx, {
+          company_id: req.user.company_id,
+          client_id: nextClientId
+        });
+        return pay;
+      });
+      return res.json({ source: 'CLIENT_REFUND', payment: updated });
+    }
+
+    if (source === 'VENDOR_REFUND') {
+      const amountResult = parseAmount(amount, { fieldName: 'Refund amount' });
+      if (amountResult.error) return res.status(400).json({ error: amountResult.error });
+      const existing = await prisma.vendorPayment.findFirst({
+        where: {
+          id,
+          transaction_type: 'REFUND',
+          OR: [{ company_id: req.user.company_id }, { vendor: { company_id: req.user.company_id } }]
+        }
+      });
+      if (!existing) return res.status(404).json({ error: 'Vendor refund not found' });
+
+      const nextVendorId = vendor_id || existing.vendor_id;
+      const vendor = await prisma.vendor.findFirst({
+        where: { id: nextVendorId, company_id: req.user.company_id, is_active: true }
+      });
+      if (!vendor) return res.status(404).json({ error: 'Vendor not found' });
+
+      const effectiveDate = nextDate || existing.payment_date;
+      const trimmedNotes = notes !== undefined ? (String(notes).trim() || null) : existing.notes;
+      const updated = await prisma.$transaction(async (tx) => {
+        const pay = await tx.vendorPayment.update({
+          where: { id },
+          data: {
+            vendor_id: nextVendorId,
+            amount: amountResult.value,
+            payment_method: bankMethod,
+            payment_date: effectiveDate,
+            notes: trimmedNotes
+          }
+        });
+        await tx.ledgerEntry.updateMany({
+          where: {
+            company_id: req.user.company_id,
+            reference_type: { in: ['VendorRefund', 'VendorPayment'] },
+            reference_id: id
+          },
+          data: {
+            amount: amountResult.value,
+            transaction_date: effectiveDate,
+            description: `Refund received from ${vendor.name}`
+          }
+        });
+        if (existing.vendor_id && existing.vendor_id !== nextVendorId) {
+          await reallocateVendorUnallocatedPayments(tx, {
+            company_id: req.user.company_id,
+            vendor_id: existing.vendor_id
+          });
+        }
+        await reallocateVendorUnallocatedPayments(tx, {
+          company_id: req.user.company_id,
+          vendor_id: nextVendorId
+        });
+        return pay;
+      });
+      return res.json({ source: 'VENDOR_REFUND', payment: updated });
     }
 
     return res.status(400).json({ error: 'Invalid entry source' });

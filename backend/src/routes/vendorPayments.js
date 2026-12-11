@@ -4,9 +4,9 @@ const { auth } = require('../middleware/auth');
 const {
   AllocationError,
   planVendorFifoAllocation,
-  getPendingPurchases,
-  getVendorCreditNotesTotal,
+  getVendorAccountBalances,
   recordVendorPayment,
+  recordVendorRefund,
   reallocateVendorUnallocatedPayments
 } = require('../services/allocationService');
 const logger = require('../utils/logger');
@@ -40,18 +40,15 @@ router.get('/preview', async (req, res) => {
       return res.status(404).json({ error: 'Vendor not found' });
     }
 
-    const [pendingPurchases, creditNotesTotal] = await Promise.all([
-      getPendingPurchases(prisma, {
-        company_id: req.user.company_id,
-        vendor_id
-      }),
-      getVendorCreditNotesTotal(prisma, {
-        company_id: req.user.company_id,
-        vendor_id
-      })
-    ]);
-    const purchasePending = round2(pendingPurchases.reduce((s, p) => s + p.pending_amount, 0));
-    const outstanding = Math.max(0, round2(purchasePending - creditNotesTotal));
+    const {
+      pendingPurchases,
+      outstanding,
+      advanceBalance,
+      totalRefunded
+    } = await getVendorAccountBalances(prisma, {
+      company_id: req.user.company_id,
+      vendor_id
+    });
 
     let preview = null;
     if (amount !== undefined && amount !== null && String(amount).trim() !== '') {
@@ -74,16 +71,39 @@ router.get('/preview', async (req, res) => {
       };
     }
 
-    res.json({ vendor, pending_purchases: pendingPurchases, outstanding, preview });
+    res.json({
+      vendor,
+      pending_purchases: pendingPurchases,
+      outstanding,
+      advance_balance: advanceBalance,
+      total_refunded: totalRefunded,
+      preview
+    });
   } catch (error) {
     handleAllocationError(res, error, 'Failed to build allocation preview');
   }
 });
 
-// Record a vendor payment (auto FIFO or manual allocation)
+// Record a vendor payment (auto FIFO or manual allocation) or vendor refund
 router.post('/', async (req, res) => {
-  const { vendor_id, amount, payment_method, payment_date, reference_number, notes, mode, allocations } = req.body;
+  const {
+    vendor_id, amount, payment_method, payment_date, reference_number, notes, mode, allocations, transaction_type
+  } = req.body;
   try {
+    if (String(transaction_type || '').toUpperCase() === 'REFUND') {
+      const result = await recordVendorRefund({
+        company_id: req.user.company_id,
+        vendor_id,
+        amount,
+        payment_method,
+        payment_date,
+        reference_number,
+        notes
+      });
+      logger.info(`Refund of ₹${result.payment.amount} received from vendor ${vendor_id} by user ${req.user.email}`);
+      return res.status(201).json(result);
+    }
+
     const result = await recordVendorPayment({
       company_id: req.user.company_id,
       vendor_id,
@@ -105,30 +125,66 @@ router.post('/', async (req, res) => {
   }
 });
 
-// Update vendor payment details
+// Record a vendor refund (money received back from vendor)
+router.post('/refund', async (req, res) => {
+  const { vendor_id, amount, payment_method, payment_date, reference_number, notes } = req.body;
+  try {
+    const result = await recordVendorRefund({
+      company_id: req.user.company_id,
+      vendor_id,
+      amount,
+      payment_method,
+      payment_date,
+      reference_number,
+      notes
+    });
+    logger.info(`Refund of ₹${result.payment.amount} received from vendor ${vendor_id} by user ${req.user.email}`);
+    res.status(201).json(result);
+  } catch (error) {
+    handleAllocationError(res, error, 'Failed to record vendor refund');
+  }
+});
+
+// Update vendor payment or refund details
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  const { payment_method, payment_date, notes } = req.body;
+  const { payment_method, payment_date, reference_number, notes } = req.body;
   try {
     const payment = await prisma.vendorPayment.findFirst({
-      where: { id, company_id: req.user.company_id }
+      where: {
+        id,
+        OR: [{ company_id: req.user.company_id }, { vendor: { company_id: req.user.company_id } }]
+      },
+      include: { vendor: { select: { name: true } } }
     });
     if (!payment) return res.status(404).json({ error: 'Vendor payment record not found' });
+
+    const isRefund = payment.transaction_type === 'REFUND';
+    const nextMethod = payment_method || payment.payment_method;
+    const nextDate = payment_date ? new Date(payment_date) : payment.payment_date;
+    const nextRef = reference_number !== undefined ? (String(reference_number).trim() || null) : payment.reference_number;
 
     const updated = await prisma.$transaction(async (tx) => {
       const p = await tx.vendorPayment.update({
         where: { id },
         data: {
-          payment_method: payment_method || payment.payment_method,
-          payment_date: payment_date ? new Date(payment_date) : payment.payment_date,
+          payment_method: nextMethod,
+          payment_date: nextDate,
+          reference_number: nextRef,
           notes: notes !== undefined ? notes : payment.notes
         }
       });
       await tx.ledgerEntry.updateMany({
-        where: { company_id: req.user.company_id, reference_type: { in: ['VendorPayment'] }, reference_id: id },
+        where: {
+          company_id: req.user.company_id,
+          reference_type: { in: ['VendorPayment', 'VendorRefund'] },
+          reference_id: id
+        },
         data: {
-          transaction_date: payment_date ? new Date(payment_date) : payment.payment_date,
-          description: `Vendor Payment made (${payment_method || payment.payment_method})`
+          transaction_date: nextDate,
+          description: isRefund
+            ? `Refund received from ${payment.vendor?.name || 'vendor'}${nextRef ? ` (Ref: ${nextRef})` : ''}`
+            : `Vendor Payment made (${nextMethod})`
         }
       });
       return p;
@@ -141,12 +197,15 @@ router.put('/:id', async (req, res) => {
   }
 });
 
-// Delete vendor payment and reverse allocations
+// Delete vendor payment or refund and reverse allocations
 router.delete('/:id', async (req, res) => {
   const { id } = req.params;
   try {
     const payment = await prisma.vendorPayment.findFirst({
-      where: { id, company_id: req.user.company_id },
+      where: {
+        id,
+        OR: [{ company_id: req.user.company_id }, { vendor: { company_id: req.user.company_id } }]
+      },
       include: { allocations: true }
     });
     if (!payment) return res.status(404).json({ error: 'Vendor payment record not found' });
@@ -179,7 +238,11 @@ router.delete('/:id', async (req, res) => {
 
       // Deactivate/delete ledger entries
       await tx.ledgerEntry.deleteMany({
-        where: { company_id: req.user.company_id, reference_type: { in: ['VendorPayment'] }, reference_id: id }
+        where: {
+          company_id: req.user.company_id,
+          reference_type: { in: ['VendorPayment', 'VendorRefund'] },
+          reference_id: id
+        }
       });
 
       // Reallocate any other unallocated/advance vendor payments FIFO onto reopened purchases
@@ -191,7 +254,11 @@ router.delete('/:id', async (req, res) => {
       }
     });
 
-    res.json({ message: 'Vendor payment deleted and allocations reversed' });
+    res.json({
+      message: payment.transaction_type === 'REFUND'
+        ? 'Vendor refund deleted successfully'
+        : 'Vendor payment deleted and allocations reversed'
+    });
   } catch (error) {
     logger.error('Failed to delete vendor payment', error);
     res.status(500).json({ error: 'Failed to delete vendor payment' });

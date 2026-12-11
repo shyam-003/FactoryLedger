@@ -80,7 +80,9 @@ async function getUnifiedDaybookEntries(prisma, { company_id, startDate, endDate
   if (startDate) {
     const [
       priorCustPayments,
+      priorCustRefunds,
       priorVendorPayments,
+      priorVendorRefunds,
       priorExpenses,
       priorSalaries,
       priorManualIncome,
@@ -90,6 +92,16 @@ async function getUnifiedDaybookEntries(prisma, { company_id, startDate, endDate
         where: {
           OR: [{ company_id }, { client: { company_id } }],
           client: { is: { is_active: true } },
+          transaction_type: 'PAYMENT',
+          payment_date: { lt: startDate }
+        },
+        _sum: { amount: true }
+      }),
+      prisma.payment.aggregate({
+        where: {
+          OR: [{ company_id }, { client: { company_id } }],
+          client: { is: { is_active: true } },
+          transaction_type: 'REFUND',
           payment_date: { lt: startDate }
         },
         _sum: { amount: true }
@@ -98,6 +110,16 @@ async function getUnifiedDaybookEntries(prisma, { company_id, startDate, endDate
         where: {
           OR: [{ company_id }, { vendor: { company_id } }],
           vendor: { is: { is_active: true } },
+          transaction_type: 'PAYMENT',
+          payment_date: { lt: startDate }
+        },
+        _sum: { amount: true }
+      }),
+      prisma.vendorPayment.aggregate({
+        where: {
+          OR: [{ company_id }, { vendor: { company_id } }],
+          vendor: { is: { is_active: true } },
+          transaction_type: 'REFUND',
           payment_date: { lt: startDate }
         },
         _sum: { amount: true }
@@ -123,7 +145,7 @@ async function getUnifiedDaybookEntries(prisma, { company_id, startDate, endDate
           company_id,
           is_active: true,
           transaction_type: 'INCOME',
-          reference_type: { notIn: ['Payment', 'CustomerPayment', 'VendorPayment', 'Expense', 'Salary', 'Sale', 'Purchase'] },
+          reference_type: { notIn: ['Payment', 'CustomerPayment', 'ClientRefund', 'VendorPayment', 'VendorRefund', 'Expense', 'Salary', 'Sale', 'Purchase'] },
           transaction_date: { lt: startDate }
         },
         _sum: { amount: true }
@@ -133,16 +155,20 @@ async function getUnifiedDaybookEntries(prisma, { company_id, startDate, endDate
           company_id,
           is_active: true,
           transaction_type: 'OUTGOING',
-          reference_type: { notIn: ['Payment', 'CustomerPayment', 'VendorPayment', 'Expense', 'Salary', 'Sale', 'Purchase'] },
+          reference_type: { notIn: ['Payment', 'CustomerPayment', 'ClientRefund', 'VendorPayment', 'VendorRefund', 'Expense', 'Salary', 'Sale', 'Purchase'] },
           transaction_date: { lt: startDate }
         },
         _sum: { amount: true }
       })
     ]);
 
-    const priorMoneyIn = (priorCustPayments._sum.amount || 0) + (priorManualIncome._sum.amount || 0);
+    const priorMoneyIn =
+      (priorCustPayments._sum.amount || 0) +
+      (priorVendorRefunds._sum.amount || 0) +
+      (priorManualIncome._sum.amount || 0);
     const priorMoneyOut =
       (priorVendorPayments._sum.amount || 0) +
+      (priorCustRefunds._sum.amount || 0) +
       (priorExpenses._sum.amount || 0) +
       (priorSalaries._sum.amount_paid || 0) +
       (priorManualOutgoing._sum.amount || 0);
@@ -233,7 +259,7 @@ async function getUnifiedDaybookEntries(prisma, { company_id, startDate, endDate
       where: {
         company_id,
         is_active: true,
-        reference_type: { notIn: ['Payment', 'CustomerPayment', 'VendorPayment', 'Expense', 'Salary', 'Sale', 'Purchase'] },
+        reference_type: { notIn: ['Payment', 'CustomerPayment', 'ClientRefund', 'VendorPayment', 'VendorRefund', 'Expense', 'Salary', 'Sale', 'Purchase'] },
         ...dateFilter('transaction_date')
       }
     })
@@ -273,8 +299,36 @@ async function getUnifiedDaybookEntries(prisma, { company_id, startDate, endDate
     });
   }
 
-  // Customer Payments Received
+  // Customer Payments Received & Client Refunds Paid
   for (const p of customerPayments) {
+    if (p.transaction_type === 'REFUND') {
+      unified.push({
+        id: p.id,
+        date: p.payment_date,
+        type: 'CLIENT_REFUND',
+        type_label: 'Client Refund',
+        category: 'Customer Refund',
+        reference: p.reference_number || shortRef('CRFD', p.id),
+        party: p.client?.name || 'Customer',
+        party_id: p.client_id,
+        description: p.notes || 'Refund paid to client',
+        taxable_amount: null,
+        cgst_amount: null,
+        sgst_amount: null,
+        igst_amount: null,
+        transport_amount: null,
+        round_off: null,
+        doc_value: null,
+        debit: round2(p.amount),
+        credit: null,
+        payment_method: p.payment_method || '—',
+        status: null,
+        notes: p.notes || '',
+        sort_tier: 2
+      });
+      continue;
+    }
+
     const invRefs = (p.allocations || [])
       .map(a => a.sale?.invoice_number ? `#${a.sale.invoice_number}` : (a.sale?.work_description || shortRef('INV', a.sale_id)))
       .filter(Boolean)
@@ -337,8 +391,36 @@ async function getUnifiedDaybookEntries(prisma, { company_id, startDate, endDate
     });
   }
 
-  // Vendor Payments Made
+  // Vendor Payments Made & Vendor Refunds Received
   for (const vp of vendorPayments) {
+    if (vp.transaction_type === 'REFUND') {
+      unified.push({
+        id: vp.id,
+        date: vp.payment_date,
+        type: 'VENDOR_REFUND',
+        type_label: 'Vendor Refund',
+        category: 'Vendor Refund',
+        reference: vp.reference_number || shortRef('VRFD', vp.id),
+        party: vp.vendor?.name || 'Vendor',
+        party_id: vp.vendor_id,
+        description: vp.notes || 'Refund received from vendor',
+        taxable_amount: null,
+        cgst_amount: null,
+        sgst_amount: null,
+        igst_amount: null,
+        transport_amount: null,
+        round_off: null,
+        doc_value: null,
+        debit: null,
+        credit: round2(vp.amount),
+        payment_method: vp.payment_method || '—',
+        status: null,
+        notes: vp.notes || '',
+        sort_tier: 2
+      });
+      continue;
+    }
+
     const purRefs = (vp.allocations || [])
       .map(a => a.purchase?.invoice_number ? `#${a.purchase.invoice_number}` : (a.purchase?.description || shortRef('PUR', a.purchase_id)))
       .filter(Boolean)

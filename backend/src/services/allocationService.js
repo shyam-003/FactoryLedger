@@ -225,6 +225,7 @@ async function receivePayment(params, existingTx = null) {
       data: {
         client_id,
         company_id,
+        transaction_type: 'PAYMENT',
         amount,
         payment_method: payment_method || null,
         payment_date: paymentDate,
@@ -459,6 +460,7 @@ async function recordVendorPayment(params, existingTx = null) {
       data: {
         vendor_id,
         company_id,
+        transaction_type: 'PAYMENT',
         amount,
         payment_method: payment_method || null,
         payment_date: paymentDate,
@@ -504,8 +506,135 @@ async function recordVendorPayment(params, existingTx = null) {
 }
 
 /**
+ * Records a refund paid back to a client (money going OUT to the customer).
+ * Does not allocate to invoices; reduces the client's advance balance (or increases
+ * pending balance if refunded beyond current advance).
+ */
+async function recordClientRefund(params, existingTx = null) {
+  const {
+    company_id, client_id, payment_method, reference_number, notes
+  } = params;
+
+  const amountResult = parseAmount(params.amount, { fieldName: 'Refund amount' });
+  if (amountResult.error) {
+    throw new AllocationError(amountResult.error);
+  }
+  const amount = amountResult.value;
+  if (!client_id) {
+    throw new AllocationError('client_id is required');
+  }
+
+  const paymentDate = params.payment_date ? new Date(params.payment_date) : new Date();
+  if (Number.isNaN(paymentDate.getTime())) {
+    throw new AllocationError('Invalid refund date');
+  }
+  if (paymentDate > new Date()) {
+    throw new AllocationError('Refund date cannot be in the future');
+  }
+
+  const run = async (tx) => {
+    const client = await tx.client.findFirst({
+      where: { id: client_id, company_id, is_active: true }
+    });
+    if (!client) throw new AllocationError('Client not found for this company', 404);
+
+    const payment = await tx.payment.create({
+      data: {
+        client_id,
+        company_id,
+        transaction_type: 'REFUND',
+        amount,
+        payment_method: payment_method || null,
+        payment_date: paymentDate,
+        reference_number: reference_number || null,
+        notes: notes || null
+      }
+    });
+
+    await createOutgoingEntry(tx, {
+      company_id,
+      amount,
+      category: 'Refund',
+      reference_type: 'ClientRefund',
+      reference_id: payment.id,
+      description: `Refund paid to ${client.name}` +
+        (reference_number ? ` (Ref: ${reference_number})` : ''),
+      transaction_date: paymentDate
+    });
+
+    return { payment };
+  };
+
+  return existingTx ? run(existingTx) : prisma.$transaction(run);
+}
+
+/**
+ * Records a refund received back from a vendor (money coming IN from the vendor).
+ * Does not allocate to purchase bills; reduces the vendor's advance balance (or increases
+ * pending payable if refunded beyond current advance).
+ */
+async function recordVendorRefund(params, existingTx = null) {
+  const {
+    company_id, vendor_id, payment_method, reference_number, notes
+  } = params;
+
+  const amountResult = parseAmount(params.amount, { fieldName: 'Refund amount' });
+  if (amountResult.error) {
+    throw new AllocationError(amountResult.error);
+  }
+  const amount = amountResult.value;
+  if (!vendor_id) {
+    throw new AllocationError('vendor_id is required');
+  }
+
+  const paymentDate = params.payment_date ? new Date(params.payment_date) : new Date();
+  if (Number.isNaN(paymentDate.getTime())) {
+    throw new AllocationError('Invalid refund date');
+  }
+  if (paymentDate > new Date()) {
+    throw new AllocationError('Refund date cannot be in the future');
+  }
+
+  const run = async (tx) => {
+    const vendor = await tx.vendor.findFirst({
+      where: { id: vendor_id, company_id, is_active: true }
+    });
+    if (!vendor) throw new AllocationError('Vendor not found for this company', 404);
+
+    const payment = await tx.vendorPayment.create({
+      data: {
+        vendor_id,
+        company_id,
+        transaction_type: 'REFUND',
+        amount,
+        payment_method: payment_method || null,
+        payment_date: paymentDate,
+        reference_number: reference_number || null,
+        notes: notes || null
+      }
+    });
+
+    await createIncomeEntry(tx, {
+      company_id,
+      amount,
+      category: 'Refund',
+      reference_type: 'VendorRefund',
+      reference_id: payment.id,
+      description: `Refund received from ${vendor.name}` +
+        (reference_number ? ` (Ref: ${reference_number})` : ''),
+      transaction_date: paymentDate
+    });
+
+    return { payment };
+  };
+
+  return existingTx ? run(existingTx) : prisma.$transaction(run);
+}
+
+/**
  * Reallocates any unallocated (advance or freed-from-deleted-bill) customer payment
- * amounts FIFO against the client's active pending sales.
+ * amounts FIFO against the client's active pending sales, while ensuring already-refunded
+ * excess cash is never re-allocated onto new invoices.
  */
 async function reallocateClientUnallocatedPayments(db, { company_id, client_id }) {
   const run = async (tx) => {
@@ -522,9 +651,24 @@ async function reallocateClientUnallocatedPayments(db, { company_id, client_id }
       }
     });
 
+    const totalRefunded = round2(
+      payments
+        .filter(p => p.transaction_type === 'REFUND')
+        .reduce((sum, p) => sum + (p.amount || 0), 0)
+    );
+    let remainingRefundOffset = 0;
+    if (totalRefunded > EPSILON) {
+      const creditNotesTotal = tx.sale && typeof tx.sale.aggregate === 'function'
+        ? await getClientCreditNotesTotal(tx, { company_id, client_id })
+        : 0;
+      remainingRefundOffset = Math.max(0, round2(totalRefunded - creditNotesTotal));
+    }
+
     let totalReallocated = 0;
 
     for (const p of payments) {
+      if (p.transaction_type === 'REFUND') continue;
+
       const inactiveAllocIds = (p.allocations || [])
         .filter(a => a.sale && a.sale.is_active === false)
         .map(a => a.id);
@@ -539,10 +683,15 @@ async function reallocateClientUnallocatedPayments(db, { company_id, client_id }
       const freeAmount = round2(p.amount - allocatedSum);
       if (freeAmount <= EPSILON) continue;
 
+      const consumedByRefund = Math.min(freeAmount, remainingRefundOffset);
+      remainingRefundOffset = round2(remainingRefundOffset - consumedByRefund);
+      const allocatableAmount = round2(freeAmount - consumedByRefund);
+      if (allocatableAmount <= EPSILON) continue;
+
       const pendingSales = await getPendingSales(tx, { company_id, client_id });
       if (pendingSales.length === 0) break;
 
-      const { allocations } = planFifoAllocation(pendingSales, freeAmount);
+      const { allocations } = planFifoAllocation(pendingSales, allocatableAmount);
       if (allocations.length === 0) continue;
 
       const existingBySaleId = new Map(activeAllocations.map(a => [a.sale_id, a]));
@@ -575,7 +724,8 @@ async function reallocateClientUnallocatedPayments(db, { company_id, client_id }
 
 /**
  * Reallocates any unallocated (freed-from-deleted-purchase) vendor payment
- * amounts FIFO against the vendor's active pending purchases.
+ * amounts FIFO against the vendor's active pending purchases, while ensuring
+ * already-refunded excess cash is never re-allocated onto new bills.
  */
 async function reallocateVendorUnallocatedPayments(db, { company_id, vendor_id }) {
   const run = async (tx) => {
@@ -592,9 +742,24 @@ async function reallocateVendorUnallocatedPayments(db, { company_id, vendor_id }
       }
     });
 
+    const totalRefunded = round2(
+      payments
+        .filter(p => p.transaction_type === 'REFUND')
+        .reduce((sum, p) => sum + (p.amount || 0), 0)
+    );
+    let remainingRefundOffset = 0;
+    if (totalRefunded > EPSILON) {
+      const debitNotesTotal = tx.purchase && typeof tx.purchase.aggregate === 'function'
+        ? await getVendorCreditNotesTotal(tx, { company_id, vendor_id })
+        : 0;
+      remainingRefundOffset = Math.max(0, round2(totalRefunded - debitNotesTotal));
+    }
+
     let totalReallocated = 0;
 
     for (const p of payments) {
+      if (p.transaction_type === 'REFUND') continue;
+
       const inactiveAllocIds = (p.allocations || [])
         .filter(a => a.purchase && a.purchase.is_active === false)
         .map(a => a.id);
@@ -609,10 +774,15 @@ async function reallocateVendorUnallocatedPayments(db, { company_id, vendor_id }
       const freeAmount = round2(p.amount - allocatedSum);
       if (freeAmount <= EPSILON) continue;
 
+      const consumedByRefund = Math.min(freeAmount, remainingRefundOffset);
+      remainingRefundOffset = round2(remainingRefundOffset - consumedByRefund);
+      const allocatableAmount = round2(freeAmount - consumedByRefund);
+      if (allocatableAmount <= EPSILON) continue;
+
       const pendingPurchases = await getPendingPurchases(tx, { company_id, vendor_id });
       if (pendingPurchases.length === 0) break;
 
-      const { allocations } = planVendorFifoAllocation(pendingPurchases, freeAmount);
+      const { allocations } = planVendorFifoAllocation(pendingPurchases, allocatableAmount);
       if (allocations.length === 0) continue;
 
       const existingByPurchaseId = new Map(activeAllocations.map(a => [a.purchase_id, a]));
@@ -775,6 +945,104 @@ async function trimPurchaseAllocationsToCap(tx, { company_id, vendor_id, purchas
   return { freedAmount, totalReallocated };
 }
 
+async function getClientAccountBalances(db, { company_id, client_id }) {
+  const [pendingSales, creditNotesTotal, payments] = await Promise.all([
+    getPendingSales(db, { company_id, client_id }),
+    getClientCreditNotesTotal(db, { company_id, client_id }),
+    db.payment.findMany({
+      where: {
+        client_id,
+        OR: [{ company_id }, { client: { company_id } }]
+      },
+      select: {
+        transaction_type: true,
+        amount: true,
+        sale_id: true,
+        allocations: {
+          where: { sale: { is_active: true } },
+          select: { allocated_amount: true }
+        }
+      }
+    })
+  ]);
+
+  const invoicePending = round2(pendingSales.reduce((s, sale) => s + (sale.pending_amount || 0), 0));
+  let unallocatedPayments = 0;
+  let totalRefunded = 0;
+
+  for (const p of payments) {
+    if (p.transaction_type === 'REFUND') {
+      totalRefunded = round2(totalRefunded + (p.amount || 0));
+    } else if (p.allocations && p.allocations.length > 0) {
+      const allocated = round2(p.allocations.reduce((s, a) => s + (a.allocated_amount || 0), 0));
+      const excess = round2(p.amount - allocated);
+      if (excess > EPSILON) unallocatedPayments = round2(unallocatedPayments + excess);
+    } else if (!p.sale_id) {
+      unallocatedPayments = round2(unallocatedPayments + (p.amount || 0));
+    }
+  }
+
+  const netBalance = round2(invoicePending - creditNotesTotal - unallocatedPayments + totalRefunded);
+  return {
+    pendingSales,
+    invoicePending,
+    creditNotesTotal,
+    unallocatedPayments,
+    totalRefunded,
+    outstanding: Math.max(0, netBalance),
+    advanceBalance: Math.max(0, round2(-netBalance))
+  };
+}
+
+async function getVendorAccountBalances(db, { company_id, vendor_id }) {
+  const [pendingPurchases, debitNotesTotal, payments] = await Promise.all([
+    getPendingPurchases(db, { company_id, vendor_id }),
+    getVendorCreditNotesTotal(db, { company_id, vendor_id }),
+    db.vendorPayment.findMany({
+      where: {
+        vendor_id,
+        OR: [{ company_id }, { vendor: { company_id } }]
+      },
+      select: {
+        transaction_type: true,
+        amount: true,
+        purchase_id: true,
+        allocations: {
+          where: { purchase: { is_active: true } },
+          select: { allocated_amount: true }
+        }
+      }
+    })
+  ]);
+
+  const invoicePending = round2(pendingPurchases.reduce((s, p) => s + (p.pending_amount || 0), 0));
+  let unallocatedPayments = 0;
+  let totalRefunded = 0;
+
+  for (const p of payments) {
+    if (p.transaction_type === 'REFUND') {
+      totalRefunded = round2(totalRefunded + (p.amount || 0));
+    } else if (p.allocations && p.allocations.length > 0) {
+      const allocated = round2(p.allocations.reduce((s, a) => s + (a.allocated_amount || 0), 0));
+      const excess = round2(p.amount - allocated);
+      if (excess > EPSILON) unallocatedPayments = round2(unallocatedPayments + excess);
+    } else if (!p.purchase_id) {
+      unallocatedPayments = round2(unallocatedPayments + (p.amount || 0));
+    }
+  }
+
+  const netBalance = round2(invoicePending - debitNotesTotal - unallocatedPayments + totalRefunded);
+  return {
+    pendingPurchases,
+    invoicePending,
+    debitNotesTotal,
+    unallocatedPayments,
+    totalRefunded,
+    outstanding: Math.max(0, netBalance),
+    advanceBalance: Math.max(0, round2(-netBalance))
+  };
+}
+
 module.exports = {
   AllocationError,
   planFifoAllocation,
@@ -782,7 +1050,9 @@ module.exports = {
   recalculateSaleTotals,
   getPendingSales,
   getClientCreditNotesTotal,
+  getClientAccountBalances,
   receivePayment,
+  recordClientRefund,
   reallocateClientUnallocatedPayments,
   trimSaleAllocationsToCap,
 
@@ -790,8 +1060,10 @@ module.exports = {
   recalculatePurchaseTotals,
   getPendingPurchases,
   getVendorCreditNotesTotal,
+  getVendorAccountBalances,
   validateManualVendorAllocations,
   recordVendorPayment,
+  recordVendorRefund,
   reallocateVendorUnallocatedPayments,
   trimPurchaseAllocationsToCap
 };

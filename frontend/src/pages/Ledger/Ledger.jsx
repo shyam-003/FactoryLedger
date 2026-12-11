@@ -27,6 +27,10 @@ const TYPE_CONFIG = {
     label: 'Payment In',
     badge: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-900/40'
   },
+  CLIENT_REFUND: {
+    label: 'Client Refund',
+    badge: 'bg-pink-500/10 text-pink-600 dark:text-pink-400 border-pink-200 dark:border-pink-900/40'
+  },
   PURCHASE: {
     label: 'Purchase Bill',
     badge: 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-200 dark:border-purple-900/40'
@@ -34,6 +38,10 @@ const TYPE_CONFIG = {
   PAYMENT_OUT: {
     label: 'Vendor Payment',
     badge: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-900/40'
+  },
+  VENDOR_REFUND: {
+    label: 'Vendor Refund',
+    badge: 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-200 dark:border-teal-900/40'
   },
   EXPENSE: {
     label: 'Expense',
@@ -114,10 +122,19 @@ function Ledger() {
       if (typeFilter !== 'ALL') {
         if (typeFilter === 'SALES' && entry.type !== 'SALE') return false;
         if (typeFilter === 'PURCHASES' && entry.type !== 'PURCHASE') return false;
-        if (typeFilter === 'RECEIPTS' && entry.type !== 'PAYMENT_IN' && entry.type !== 'MANUAL_IN') return false;
+        if (typeFilter === 'REFUNDS' && entry.type !== 'CLIENT_REFUND' && entry.type !== 'VENDOR_REFUND') return false;
+        if (
+          typeFilter === 'RECEIPTS' &&
+          entry.type !== 'PAYMENT_IN' &&
+          entry.type !== 'VENDOR_REFUND' &&
+          entry.type !== 'MANUAL_IN'
+        ) {
+          return false;
+        }
         if (
           typeFilter === 'PAYMENTS' &&
           entry.type !== 'PAYMENT_OUT' &&
+          entry.type !== 'CLIENT_REFUND' &&
           entry.type !== 'EXPENSE' &&
           entry.type !== 'SALARY' &&
           entry.type !== 'MANUAL_OUT'
@@ -209,7 +226,8 @@ function Ledger() {
             { key: 'SALES', label: 'Sales Invoices' },
             { key: 'RECEIPTS', label: 'Customer Payments' },
             { key: 'PURCHASES', label: 'Purchases' },
-            { key: 'PAYMENTS', label: 'All Payouts' }
+            { key: 'PAYMENTS', label: 'All Payouts' },
+            { key: 'REFUNDS', label: 'Refunds' }
           ].map((tab) => (
             <button
               key={tab.key}

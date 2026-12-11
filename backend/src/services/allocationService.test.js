@@ -4,6 +4,8 @@ const {
   AllocationError,
   planVendorFifoAllocation,
   validateManualVendorAllocations,
+  recordClientRefund,
+  recordVendorRefund,
   reallocateClientUnallocatedPayments,
   trimSaleAllocationsToCap,
   reallocateVendorUnallocatedPayments,
@@ -490,5 +492,221 @@ describe('vendor purchase reallocation on edit/delete', () => {
     expect(purchasesState.get('pur-2').paid_amount).toBe(2000);
     expect(purchasesState.get('pur-2').pending_amount).toBe(3000);
     expect(purchasesState.get('pur-2').status).toBe('PARTIAL');
+  });
+});
+
+describe('client & vendor refunds', () => {
+  test('recordClientRefund creates a REFUND payment and OUTGOING ledger entry', async () => {
+    const mockTx = {
+      client: {
+        findFirst: jest.fn(async () => ({ id: 'client-1', name: 'Acme Corp' }))
+      },
+      payment: {
+        create: jest.fn(async ({ data }) => ({ id: 'rf-1', ...data }))
+      },
+      ledgerEntry: {
+        create: jest.fn(async ({ data }) => ({ id: 'le-1', ...data }))
+      }
+    };
+
+    const res = await recordClientRefund({
+      company_id: 'comp-1',
+      client_id: 'client-1',
+      amount: 2500,
+      payment_method: 'UPI',
+      payment_date: '2026-05-10',
+      reference_number: 'UTR-77',
+      notes: 'Excess advance returned'
+    }, mockTx);
+
+    expect(res.payment).toMatchObject({
+      id: 'rf-1',
+      client_id: 'client-1',
+      transaction_type: 'REFUND',
+      amount: 2500,
+      payment_method: 'UPI'
+    });
+    expect(mockTx.ledgerEntry.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        transaction_type: 'OUTGOING',
+        reference_type: 'ClientRefund',
+        reference_id: 'rf-1',
+        amount: 2500
+      })
+    }));
+  });
+
+  test('recordVendorRefund creates a REFUND vendorPayment and INCOME ledger entry', async () => {
+    const mockTx = {
+      vendor: {
+        findFirst: jest.fn(async () => ({ id: 'vendor-1', name: 'Steel Corp' }))
+      },
+      vendorPayment: {
+        create: jest.fn(async ({ data }) => ({ id: 'vrf-1', ...data }))
+      },
+      ledgerEntry: {
+        create: jest.fn(async ({ data }) => ({ id: 'le-2', ...data }))
+      }
+    };
+
+    const res = await recordVendorRefund({
+      company_id: 'comp-1',
+      vendor_id: 'vendor-1',
+      amount: 1800,
+      payment_method: 'NEFT',
+      payment_date: '2026-05-12',
+      reference_number: 'NEFT-88',
+      notes: 'Returned damaged rods'
+    }, mockTx);
+
+    expect(res.payment).toMatchObject({
+      id: 'vrf-1',
+      vendor_id: 'vendor-1',
+      transaction_type: 'REFUND',
+      amount: 1800,
+      payment_method: 'NEFT'
+    });
+    expect(mockTx.ledgerEntry.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        transaction_type: 'INCOME',
+        reference_type: 'VendorRefund',
+        reference_id: 'vrf-1',
+        amount: 1800
+      })
+    }));
+  });
+
+  test('reallocateClientUnallocatedPayments does NOT reallocate already-refunded advance onto new invoices', async () => {
+    const salesState = new Map([
+      ['sale-1', { id: 'sale-1', total_amount: 10000, received_amount: 10000, pending_amount: 0, status: 'PAID', is_active: true, date: new Date('2026-05-01') }],
+      ['sale-2', { id: 'sale-2', total_amount: 8000, received_amount: 0, pending_amount: 8000, status: 'PENDING', is_active: true, date: new Date('2026-05-10') }]
+    ]);
+    const allocationsState = [
+      { id: 'alloc-1', payment_id: 'pay-1', sale_id: 'sale-1', allocated_amount: 10000, sale: { is_active: true } }
+    ];
+
+    // Client paid 15000 (10000 allocated, 5000 advance) and was refunded 3000 -> only 2000 remains allocatable
+    const mockTx = {
+      payment: {
+        findMany: jest.fn(async () => [
+          {
+            id: 'pay-1',
+            transaction_type: 'PAYMENT',
+            amount: 15000,
+            sale_id: null,
+            allocations: allocationsState.filter(a => a.payment_id === 'pay-1')
+          },
+          {
+            id: 'rf-1',
+            transaction_type: 'REFUND',
+            amount: 3000,
+            sale_id: null,
+            allocations: []
+          }
+        ])
+      },
+      sale: {
+        aggregate: jest.fn(async () => ({ _sum: { total_amount: 0 } })),
+        findMany: jest.fn(async () =>
+          Array.from(salesState.values()).filter(s => s.is_active && s.pending_amount > 0.001)
+        ),
+        findUnique: jest.fn(async ({ where }) => salesState.get(where.id)),
+        update: jest.fn(async ({ where, data }) => {
+          const updated = { ...salesState.get(where.id), ...data };
+          salesState.set(where.id, updated);
+          return updated;
+        })
+      },
+      paymentAllocation: {
+        deleteMany: jest.fn(async () => ({ count: 0 })),
+        create: jest.fn(async ({ data }) => {
+          const row = { id: `alloc-${allocationsState.length + 1}`, ...data, sale: { is_active: true } };
+          allocationsState.push(row);
+          return row;
+        }),
+        update: jest.fn(async ({ where, data }) => {
+          const row = allocationsState.find(a => a.id === where.id);
+          Object.assign(row, data);
+          return row;
+        }),
+        aggregate: jest.fn(async ({ where }) => ({
+          _sum: {
+            allocated_amount: allocationsState
+              .filter(a => a.sale_id === where.sale_id)
+              .reduce((s, a) => s + a.allocated_amount, 0)
+          }
+        }))
+      }
+    };
+
+    const res = await reallocateClientUnallocatedPayments(mockTx, {
+      company_id: 'comp-1',
+      client_id: 'client-1'
+    });
+
+    expect(res.totalReallocated).toBe(2000);
+    expect(salesState.get('sale-2').received_amount).toBe(2000);
+    expect(salesState.get('sale-2').pending_amount).toBe(6000);
+    expect(salesState.get('sale-2').status).toBe('PARTIAL');
+  });
+
+  test('reallocateVendorUnallocatedPayments skips fully refunded vendor advance', async () => {
+    const purchasesState = new Map([
+      ['pur-1', { id: 'pur-1', total_amount: 10000, paid_amount: 10000, pending_amount: 0, status: 'PAID', is_active: true, date: new Date('2026-05-01') }],
+      ['pur-2', { id: 'pur-2', total_amount: 6000, paid_amount: 0, pending_amount: 6000, status: 'PENDING', is_active: true, date: new Date('2026-05-12') }]
+    ]);
+    const allocationsState = [
+      { id: 'valloc-1', payment_id: 'vpay-1', purchase_id: 'pur-1', allocated_amount: 10000, purchase: { is_active: true } }
+    ];
+
+    // Paid 15000 (5000 advance) and vendor refunded full 5000 -> 0 allocatable to pur-2
+    const mockTx = {
+      vendorPayment: {
+        findMany: jest.fn(async () => [
+          {
+            id: 'vpay-1',
+            transaction_type: 'PAYMENT',
+            amount: 15000,
+            purchase_id: null,
+            allocations: allocationsState.filter(a => a.payment_id === 'vpay-1')
+          },
+          {
+            id: 'vrf-1',
+            transaction_type: 'REFUND',
+            amount: 5000,
+            purchase_id: null,
+            allocations: []
+          }
+        ])
+      },
+      purchase: {
+        aggregate: jest.fn(async () => ({ _sum: { total_amount: 0 } })),
+        findMany: jest.fn(async () =>
+          Array.from(purchasesState.values()).filter(p => p.is_active && p.pending_amount > 0.001)
+        ),
+        findUnique: jest.fn(async ({ where }) => purchasesState.get(where.id)),
+        update: jest.fn(async ({ where, data }) => {
+          const updated = { ...purchasesState.get(where.id), ...data };
+          purchasesState.set(where.id, updated);
+          return updated;
+        })
+      },
+      vendorPaymentAllocation: {
+        deleteMany: jest.fn(async () => ({ count: 0 })),
+        create: jest.fn(),
+        update: jest.fn(),
+        aggregate: jest.fn()
+      }
+    };
+
+    const res = await reallocateVendorUnallocatedPayments(mockTx, {
+      company_id: 'comp-1',
+      vendor_id: 'vendor-1'
+    });
+
+    expect(res.totalReallocated).toBe(0);
+    expect(purchasesState.get('pur-2').paid_amount).toBe(0);
+    expect(purchasesState.get('pur-2').pending_amount).toBe(6000);
+    expect(mockTx.vendorPaymentAllocation.create).not.toHaveBeenCalled();
   });
 });

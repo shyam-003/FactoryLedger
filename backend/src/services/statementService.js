@@ -499,6 +499,29 @@ function buildStatementRows(invoices, payments, openingBalance = 0, noteLabel = 
   }
 
   for (const payment of payments) {
+    if (payment.transaction_type === 'REFUND') {
+      rows.push({
+        date: new Date(payment.payment_date),
+        type: 'Refund',
+        reference: payment.reference_number || shortRef('RFND', payment.id),
+        description: cleanText(payment.notes, 'Refund'),
+        payment_method: cleanText(payment.payment_method, ''),
+        taxable_amount: null,
+        cgst_amount: null,
+        sgst_amount: null,
+        igst_amount: null,
+        transport_amount: null,
+        round_off: null,
+        debit: payment.amount,
+        credit: null,
+        status: '',
+        notes: cleanText(payment.notes, ''),
+        created_at: payment.created_at || null,
+        sortTier: 1
+      });
+      continue;
+    }
+
     const saleIds = payment.sale_ids || (payment.sale_id ? [payment.sale_id] : []);
     const invoiceRefs = saleIds.map(saleId => shortRef('INV', saleId)).join(', ');
     rows.push({
@@ -603,7 +626,9 @@ function generateStatement({ company, client, invoices, payments, openingBalance
   const totalTransport = round2(invoices.reduce((sum, inv) => sum + invSign(inv) * (inv.transport_amount || 0), 0));
   const totalRoundOff = round2(invoices.reduce((sum, inv) => sum + invSign(inv) * (inv.round_off || 0), 0));
   const totalWorkValue = round2(invoices.reduce((sum, inv) => sum + invSign(inv) * (inv.total_amount || 0), 0));
-  const totalReceived = round2(payments.reduce((sum, p) => sum + (p.amount || 0), 0));
+  const totalReceived = round2(
+    payments.reduce((sum, p) => sum + (p.transaction_type === 'REFUND' ? -(p.amount || 0) : (p.amount || 0)), 0)
+  );
   const outstanding = round2(openingBal + totalWorkValue - totalReceived);
 
   const TAX_KEYS = new Set(['taxable_amount', 'cgst_amount', 'sgst_amount', 'igst_amount', 'transport_amount', 'round_off']);
@@ -703,6 +728,8 @@ function generateStatement({ company, client, invoices, payments, openingBalance
           cell.alignment = { horizontal: 'right', vertical: 'middle' };
           if (col.key === 'credit' && entry.type === 'Payment') {
             cell.font = { size: 10, color: { argb: 'FF' + COLOR_INCOME } };
+          } else if (col.key === 'debit' && entry.type === 'Refund') {
+            cell.font = { size: 10, color: { argb: 'FF' + COLOR_OUTGOING } };
           }
         } else {
           cell.alignment = { horizontal: 'left', vertical: 'middle' };

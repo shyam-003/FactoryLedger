@@ -34,6 +34,7 @@ router.get('/', async (req, res) => {
           },
           payments: {
             select: {
+              transaction_type: true,
               amount: true,
               purchase_id: true,
               allocations: {
@@ -52,6 +53,7 @@ router.get('/', async (req, res) => {
         let invoice_pending = 0;
         let debit_notes_total = 0;
         let unallocated_payments = 0;
+        let total_refunded = 0;
 
         vendor.purchases.forEach(purchase => {
           const isNote = purchase.document_type === 'DEBIT_NOTE' || purchase.document_type === 'CREDIT_NOTE';
@@ -66,7 +68,9 @@ router.get('/', async (req, res) => {
         });
 
         (vendor.payments || []).forEach(p => {
-          if (p.allocations && p.allocations.length > 0) {
+          if (p.transaction_type === 'REFUND') {
+            total_refunded = round2(total_refunded + (p.amount || 0));
+          } else if (p.allocations && p.allocations.length > 0) {
             const allocated = round2(p.allocations.reduce((s, a) => s + (a.allocated_amount || 0), 0));
             const excess = round2(p.amount - allocated);
             if (excess > 0.001) unallocated_payments = round2(unallocated_payments + excess);
@@ -75,19 +79,24 @@ router.get('/', async (req, res) => {
           }
         });
 
-        const total_paid_amount = round2(purchases_paid + unallocated_payments);
-        const net_balance = round2(invoice_pending - debit_notes_total - unallocated_payments);
+        const total_paid_amount = round2(purchases_paid + unallocated_payments - total_refunded);
+        const net_balance = round2(invoice_pending - debit_notes_total - unallocated_payments + total_refunded);
         const total_pending = Math.max(0, net_balance);
         const advance_balance = Math.max(0, round2(-net_balance));
+        const allocatable_unallocated = Math.max(
+          0,
+          round2(unallocated_payments - Math.max(0, round2(total_refunded - debit_notes_total)))
+        );
         const { purchases, payments, ...vendorData } = vendor;
 
         return {
           ...vendorData,
           total_purchased_amount,
           total_paid_amount,
+          total_refunded,
           total_pending,
           advance_balance,
-          _hasUnallocatedWithPending: invoice_pending > 0.001 && unallocated_payments > 0.001
+          _hasUnallocatedWithPending: invoice_pending > 0.001 && allocatable_unallocated > 0.001
         };
       });
 
@@ -188,6 +197,7 @@ router.get('/:id', async (req, res) => {
         entry = {
           id: a.payment_id,
           payment_id: a.payment_id,
+          transaction_type: a.payment.transaction_type || 'PAYMENT',
           amount: round2(a.payment.amount),
           allocated_amount: 0,
           payment_amount: round2(a.payment.amount),
@@ -208,18 +218,22 @@ router.get('/:id', async (req, res) => {
       }
     }
 
-    // Payments without allocation rows (legacy direct-linked or pure advance payments)
+    // Payments without allocation rows (legacy direct-linked, pure advance payments, or refunds)
     for (const p of periodLegacyPayments) {
       if (paymentHistoryById.has(p.id)) continue;
-      const isPureAdvance = !p.purchase_id;
-      const refLabel = p.purchase?.invoice_number
-        ? `#${p.purchase.invoice_number}`
-        : (p.purchase?.description || (isPureAdvance ? 'Advance / On Account' : '—'));
+      const isRefund = p.transaction_type === 'REFUND';
+      const isPureAdvance = !isRefund && !p.purchase_id;
+      const refLabel = isRefund
+        ? 'Refund from Vendor'
+        : p.purchase?.invoice_number
+          ? `#${p.purchase.invoice_number}`
+          : (p.purchase?.description || (isPureAdvance ? 'Advance / On Account' : '—'));
       paymentHistoryById.set(p.id, {
         id: p.id,
         payment_id: p.id,
+        transaction_type: p.transaction_type || 'PAYMENT',
         amount: round2(p.amount),
-        allocated_amount: isPureAdvance ? 0 : round2(p.amount),
+        allocated_amount: isRefund || isPureAdvance ? 0 : round2(p.amount),
         payment_amount: round2(p.amount),
         payment_method: p.payment_method,
         payment_date: p.payment_date,
@@ -230,8 +244,17 @@ router.get('/:id', async (req, res) => {
     }
 
     let unallocated_advance = 0;
+    let total_refunded = 0;
     const payment_history = Array.from(paymentHistoryById.values())
       .map(({ _refs, ...entry }) => {
+        if (entry.transaction_type === 'REFUND') {
+          total_refunded = round2(total_refunded + entry.payment_amount);
+          return {
+            ...entry,
+            unallocated_amount: 0,
+            purchase_ref: _refs.length > 0 ? _refs.join(', ') : 'Refund from Vendor'
+          };
+        }
         const unallocated = Math.max(0, round2(entry.payment_amount - entry.allocated_amount));
         if (unallocated > 0.001) {
           unallocated_advance = round2(unallocated_advance + unallocated);
@@ -300,8 +323,8 @@ router.get('/:id', async (req, res) => {
       };
     });
 
-    total_paid_amount = round2(total_paid_amount + unallocated_advance);
-    const net_balance = round2(invoice_pending - debit_notes_total - unallocated_advance);
+    total_paid_amount = round2(total_paid_amount + unallocated_advance - total_refunded);
+    const net_balance = round2(invoice_pending - debit_notes_total - unallocated_advance + total_refunded);
     const total_pending = Math.max(0, net_balance);
     const advance_balance = Math.max(0, round2(-net_balance));
 
@@ -311,6 +334,7 @@ router.get('/:id', async (req, res) => {
       payment_history,
       total_purchased_amount,
       total_paid_amount,
+      total_refunded,
       total_pending,
       advance_balance
     });
@@ -415,6 +439,7 @@ router.get('/:id/export', async (req, res) => {
       if (!entry) {
         entry = {
           id: a.payment_id,
+          transaction_type: a.payment.transaction_type || 'PAYMENT',
           sale_ids: [],
           amount: 0,
           payment_method: a.payment.payment_method,
@@ -428,11 +453,16 @@ router.get('/:id/export', async (req, res) => {
       entry.sale_ids.push(a.purchase_id);
     }
 
-    // Payments that predate the allocation model and have no allocation rows
+    // Payments that predate the allocation model, advances, or refunds without allocation rows
     for (const p of legacyPayments) {
-      if (paymentsById.has(p.id)) continue;
+      if (paymentsById.has(p.id)) {
+        const existing = paymentsById.get(p.id);
+        existing.amount = round2(p.amount);
+        continue;
+      }
       paymentsById.set(p.id, {
         id: p.id,
+        transaction_type: p.transaction_type || 'PAYMENT',
         sale_ids: p.purchase_id ? [p.purchase_id] : [],
         amount: p.amount,
         payment_method: p.payment_method,
@@ -447,7 +477,7 @@ router.get('/:id/export', async (req, res) => {
     // Opening balance: this vendor's outstanding as of just before the period.
     let openingBalance = 0;
     if (startDate) {
-      const [priorBills, priorCreditNotes, priorAllocations] = await Promise.all([
+      const [priorBills, priorCreditNotes, priorPayments, priorRefunds] = await Promise.all([
         prisma.purchase.aggregate({
           where: { vendor_id: id, company_id: req.user.company_id, is_active: true, document_type: 'INVOICE', date: { lt: startDate } },
           _sum: { total_amount: true }
@@ -456,18 +486,30 @@ router.get('/:id/export', async (req, res) => {
           where: { vendor_id: id, company_id: req.user.company_id, is_active: true, document_type: { in: ['DEBIT_NOTE', 'CREDIT_NOTE'] }, date: { lt: startDate } },
           _sum: { total_amount: true }
         }),
-        prisma.vendorPaymentAllocation.aggregate({
+        prisma.vendorPayment.aggregate({
           where: {
-            purchase: { vendor_id: id, company_id: req.user.company_id, is_active: true },
-            payment: { payment_date: { lt: startDate } }
+            vendor_id: id,
+            transaction_type: 'PAYMENT',
+            OR: [{ company_id: req.user.company_id }, { vendor: { company_id: req.user.company_id } }],
+            payment_date: { lt: startDate }
           },
-          _sum: { allocated_amount: true }
+          _sum: { amount: true }
+        }),
+        prisma.vendorPayment.aggregate({
+          where: {
+            vendor_id: id,
+            transaction_type: 'REFUND',
+            OR: [{ company_id: req.user.company_id }, { vendor: { company_id: req.user.company_id } }],
+            payment_date: { lt: startDate }
+          },
+          _sum: { amount: true }
         })
       ]);
       openingBalance = round2(
         (priorBills._sum.total_amount || 0) -
         (priorCreditNotes._sum.total_amount || 0) -
-        (priorAllocations._sum.allocated_amount || 0)
+        (priorPayments._sum.amount || 0) +
+        (priorRefunds._sum.amount || 0)
       );
     }
 
@@ -626,7 +668,11 @@ router.delete('/:id', async (req, res) => {
       });
       if (payments.length) {
         await tx.ledgerEntry.updateMany({
-          where: { company_id: req.user.company_id, reference_type: 'VendorPayment', reference_id: { in: payments.map(p => p.id) } },
+          where: {
+            company_id: req.user.company_id,
+            reference_type: { in: ['VendorPayment', 'VendorRefund'] },
+            reference_id: { in: payments.map(p => p.id) }
+          },
           data: { is_active: false }
         });
       }

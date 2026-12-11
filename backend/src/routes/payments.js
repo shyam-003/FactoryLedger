@@ -4,9 +4,9 @@ const { auth } = require('../middleware/auth');
 const {
   AllocationError,
   planFifoAllocation,
-  getPendingSales,
-  getClientCreditNotesTotal,
+  getClientAccountBalances,
   receivePayment,
+  recordClientRefund,
   reallocateClientUnallocatedPayments
 } = require('../services/allocationService');
 const logger = require('../utils/logger');
@@ -40,18 +40,15 @@ router.get('/preview', async (req, res) => {
       return res.status(404).json({ error: 'Client not found' });
     }
 
-    const [pendingSales, creditNotesTotal] = await Promise.all([
-      getPendingSales(prisma, {
-        company_id: req.user.company_id,
-        client_id
-      }),
-      getClientCreditNotesTotal(prisma, {
-        company_id: req.user.company_id,
-        client_id
-      })
-    ]);
-    const invoicePending = round2(pendingSales.reduce((s, sale) => s + sale.pending_amount, 0));
-    const outstanding = Math.max(0, round2(invoicePending - creditNotesTotal));
+    const {
+      pendingSales,
+      outstanding,
+      advanceBalance,
+      totalRefunded
+    } = await getClientAccountBalances(prisma, {
+      company_id: req.user.company_id,
+      client_id
+    });
 
     let preview = null;
     if (amount !== undefined && amount !== null && String(amount).trim() !== '') {
@@ -74,16 +71,39 @@ router.get('/preview', async (req, res) => {
       };
     }
 
-    res.json({ client, pending_sales: pendingSales, outstanding, preview });
+    res.json({
+      client,
+      pending_sales: pendingSales,
+      outstanding,
+      advance_balance: advanceBalance,
+      total_refunded: totalRefunded,
+      preview
+    });
   } catch (error) {
     handleAllocationError(res, error, 'Failed to build allocation preview');
   }
 });
 
-// Receive a customer payment (auto FIFO or manual allocation)
+// Receive a customer payment (auto FIFO or manual allocation) or record a client refund
 router.post('/', async (req, res) => {
-  const { client_id, amount, payment_method, payment_date, reference_number, notes, mode, allocations } = req.body;
+  const {
+    client_id, amount, payment_method, payment_date, reference_number, notes, mode, allocations, transaction_type
+  } = req.body;
   try {
+    if (String(transaction_type || '').toUpperCase() === 'REFUND') {
+      const result = await recordClientRefund({
+        company_id: req.user.company_id,
+        client_id,
+        amount,
+        payment_method,
+        payment_date,
+        reference_number,
+        notes
+      });
+      logger.info(`Refund of ₹${result.payment.amount} paid to client ${client_id} by user ${req.user.email}`);
+      return res.status(201).json(result);
+    }
+
     const result = await receivePayment({
       company_id: req.user.company_id,
       client_id,
@@ -105,33 +125,66 @@ router.post('/', async (req, res) => {
   }
 });
 
-// Update payment details
+// Record a client refund (money returned to customer)
+router.post('/refund', async (req, res) => {
+  const { client_id, amount, payment_method, payment_date, reference_number, notes } = req.body;
+  try {
+    const result = await recordClientRefund({
+      company_id: req.user.company_id,
+      client_id,
+      amount,
+      payment_method,
+      payment_date,
+      reference_number,
+      notes
+    });
+    logger.info(`Refund of ₹${result.payment.amount} paid to client ${client_id} by user ${req.user.email}`);
+    res.status(201).json(result);
+  } catch (error) {
+    handleAllocationError(res, error, 'Failed to record client refund');
+  }
+});
+
+// Update payment or refund details
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  const { payment_method, payment_date, notes } = req.body;
+  const { payment_method, payment_date, reference_number, notes } = req.body;
   try {
     const payment = await prisma.payment.findFirst({
       where: {
         id,
         OR: [{ company_id: req.user.company_id }, { client: { company_id: req.user.company_id } }]
-      }
+      },
+      include: { client: { select: { name: true } } }
     });
     if (!payment) return res.status(404).json({ error: 'Payment record not found' });
+
+    const isRefund = payment.transaction_type === 'REFUND';
+    const nextMethod = payment_method || payment.payment_method;
+    const nextDate = payment_date ? new Date(payment_date) : payment.payment_date;
+    const nextRef = reference_number !== undefined ? (String(reference_number).trim() || null) : payment.reference_number;
 
     const updated = await prisma.$transaction(async (tx) => {
       const p = await tx.payment.update({
         where: { id },
         data: {
-          payment_method: payment_method || payment.payment_method,
-          payment_date: payment_date ? new Date(payment_date) : payment.payment_date,
+          payment_method: nextMethod,
+          payment_date: nextDate,
+          reference_number: nextRef,
           notes: notes !== undefined ? notes : payment.notes
         }
       });
       await tx.ledgerEntry.updateMany({
-        where: { company_id: req.user.company_id, reference_type: { in: ['CustomerPayment', 'Payment'] }, reference_id: id },
+        where: {
+          company_id: req.user.company_id,
+          reference_type: { in: ['CustomerPayment', 'Payment', 'ClientRefund'] },
+          reference_id: id
+        },
         data: {
-          transaction_date: payment_date ? new Date(payment_date) : payment.payment_date,
-          description: `Customer Payment received (${payment_method || payment.payment_method})`
+          transaction_date: nextDate,
+          description: isRefund
+            ? `Refund paid to ${payment.client?.name || 'client'}${nextRef ? ` (Ref: ${nextRef})` : ''}`
+            : `Customer Payment received (${nextMethod})`
         }
       });
       return p;
@@ -144,7 +197,7 @@ router.put('/:id', async (req, res) => {
   }
 });
 
-// Delete customer payment and reverse allocations
+// Delete customer payment or refund and reverse allocations
 router.delete('/:id', async (req, res) => {
   const { id } = req.params;
   try {
@@ -185,7 +238,11 @@ router.delete('/:id', async (req, res) => {
 
       // Deactivate/delete ledger entries
       await tx.ledgerEntry.deleteMany({
-        where: { company_id: req.user.company_id, reference_type: { in: ['CustomerPayment', 'Payment'] }, reference_id: id }
+        where: {
+          company_id: req.user.company_id,
+          reference_type: { in: ['CustomerPayment', 'Payment', 'ClientRefund'] },
+          reference_id: id
+        }
       });
 
       // Reallocate any other unallocated/advance customer payments FIFO onto reopened invoices
@@ -197,7 +254,11 @@ router.delete('/:id', async (req, res) => {
       }
     });
 
-    res.json({ message: 'Payment deleted and allocations reversed' });
+    res.json({
+      message: payment.transaction_type === 'REFUND'
+        ? 'Client refund deleted successfully'
+        : 'Payment deleted and allocations reversed'
+    });
   } catch (error) {
     logger.error('Failed to delete payment', error);
     res.status(500).json({ error: 'Failed to delete payment' });

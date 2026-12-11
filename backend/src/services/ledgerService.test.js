@@ -97,6 +97,7 @@ describe('ledgerService', () => {
         findMany: jest.fn().mockResolvedValue([
           {
             id: 'pay-201',
+            transaction_type: 'PAYMENT',
             payment_date: new Date('2026-03-02'),
             amount: 20000,
             payment_method: 'NEFT',
@@ -105,7 +106,9 @@ describe('ledgerService', () => {
             allocations: [{ sale_id: 'sale-101', allocated_amount: 20000 }]
           }
         ]),
-        aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 10000 } })
+        aggregate: jest.fn(({ where }) => Promise.resolve({
+          _sum: { amount: where?.transaction_type === 'REFUND' ? 0 : 10000 }
+        }))
       },
       purchase: {
         findMany: jest.fn().mockResolvedValue([
@@ -125,6 +128,7 @@ describe('ledgerService', () => {
         findMany: jest.fn().mockResolvedValue([
           {
             id: 'vpay-401',
+            transaction_type: 'PAYMENT',
             payment_date: new Date('2026-03-04'),
             amount: 15000,
             payment_method: 'UPI',
@@ -132,7 +136,9 @@ describe('ledgerService', () => {
             allocations: [{ purchase_id: 'pur-301', allocated_amount: 15000 }]
           }
         ]),
-        aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 5000 } })
+        aggregate: jest.fn(({ where }) => Promise.resolve({
+          _sum: { amount: where?.transaction_type === 'REFUND' ? 0 : 5000 }
+        }))
       },
       expense: {
         findMany: jest.fn().mockResolvedValue([
@@ -177,6 +183,79 @@ describe('ledgerService', () => {
       'PURCHASE',
       'PAYMENT_OUT',
       'EXPENSE'
+    ]);
+  });
+
+  test('getUnifiedDaybookEntries records client refunds as debit (money out) and vendor refunds as credit (money in)', async () => {
+    const mockPrisma = {
+      sale: { findMany: jest.fn().mockResolvedValue([]) },
+      payment: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'crf-1',
+            transaction_type: 'REFUND',
+            payment_date: new Date('2026-04-02'),
+            amount: 3000,
+            payment_method: 'UPI',
+            reference_number: 'UPI-RF',
+            notes: 'Returned client advance',
+            client_id: 'c1',
+            client: { id: 'c1', name: 'Tata Motors' },
+            allocations: []
+          }
+        ]),
+        aggregate: jest.fn(({ where }) => Promise.resolve({
+          _sum: { amount: where?.transaction_type === 'REFUND' ? 1000 : 10000 }
+        }))
+      },
+      purchase: { findMany: jest.fn().mockResolvedValue([]) },
+      vendorPayment: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'vrf-1',
+            transaction_type: 'REFUND',
+            payment_date: new Date('2026-04-03'),
+            amount: 1500,
+            payment_method: 'NEFT',
+            reference_number: 'NEFT-VRF',
+            notes: 'Vendor refunded excess',
+            vendor_id: 'v1',
+            vendor: { id: 'v1', name: 'Steel Corp' },
+            allocations: []
+          }
+        ]),
+        aggregate: jest.fn(({ where }) => Promise.resolve({
+          _sum: { amount: where?.transaction_type === 'REFUND' ? 500 : 4000 }
+        }))
+      },
+      expense: {
+        findMany: jest.fn().mockResolvedValue([]),
+        aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } })
+      },
+      salaryPayment: {
+        findMany: jest.fn().mockResolvedValue([]),
+        aggregate: jest.fn().mockResolvedValue({ _sum: { amount_paid: 0 } })
+      },
+      ledgerEntry: {
+        findMany: jest.fn().mockResolvedValue([]),
+        aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } })
+      }
+    };
+
+    const result = await getUnifiedDaybookEntries(mockPrisma, {
+      company_id: 'company-1',
+      startDate: new Date('2026-04-01'),
+      endDate: new Date('2026-04-30')
+    });
+
+    // Opening = (10000 + 500) - (4000 + 1000) = 5500
+    expect(result.summary.openingBalance).toBe(5500);
+    expect(result.summary.moneyIn).toBe(1500);
+    expect(result.summary.moneyOut).toBe(3000);
+    expect(result.summary.closingBalance).toBe(4000); // 5500 - 3000 + 1500
+    expect(result.entries.map(e => [e.type, e.debit, e.credit, e.balance])).toEqual([
+      ['CLIENT_REFUND', 3000, null, 2500],
+      ['VENDOR_REFUND', null, 1500, 4000]
     ]);
   });
 });

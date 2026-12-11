@@ -53,6 +53,7 @@ const TRANSACTION_TYPE_GROUPS = [
     label: 'Money out',
     options: [
       { key: 'VENDOR_PAYMENT', apiType: 'VENDOR_PAYMENT', label: 'Purchase', submitLabel: 'Save Purchase Payment' },
+      { key: 'CLIENT_REFUND', apiType: 'CLIENT_REFUND', label: 'Client Refund', submitLabel: 'Save Client Refund' },
       { key: 'EXPENSE', apiType: 'EXPENSE', label: 'Expense', submitLabel: 'Save Expense' },
       { key: 'SALARY', apiType: 'SALARY', label: 'Salary', submitLabel: 'Save Salary' },
       { key: 'BANK_OTHER_OUT', apiType: 'BANK_OTHER', label: 'Personal', submitLabel: 'Save Personal Entry' }
@@ -63,6 +64,7 @@ const TRANSACTION_TYPE_GROUPS = [
     label: 'Money in',
     options: [
       { key: 'CLIENT_PAYMENT', apiType: 'CLIENT_PAYMENT', label: 'Sales', submitLabel: 'Save Sales Receipt' },
+      { key: 'VENDOR_REFUND', apiType: 'VENDOR_REFUND', label: 'Vendor Refund', submitLabel: 'Save Vendor Refund' },
       { key: 'BANK_OTHER_IN', apiType: 'BANK_OTHER', label: 'Other', submitLabel: 'Save Entry' }
     ]
   }
@@ -76,7 +78,9 @@ const TRANSACTION_TYPE_MAP = Object.fromEntries(
 
 const SOURCE_BADGE = {
   CLIENT_PAYMENT: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-900/40',
+  CLIENT_REFUND: 'bg-pink-500/10 text-pink-600 dark:text-pink-400 border-pink-200 dark:border-pink-900/40',
   VENDOR_PAYMENT: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-900/40',
+  VENDOR_REFUND: 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-200 dark:border-teal-900/40',
   EXPENSE: 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-900/40',
   SALARY: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-900/40',
   BANK_TX: 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-200 dark:border-sky-900/40'
@@ -128,6 +132,7 @@ export default function BankBook() {
   const [entryForm, setEntryForm] = useState(() => createInitialEntryForm(today));
   const [partyInput, setPartyInput] = useState('');
   const [partyOutstanding, setPartyOutstanding] = useState(null);
+  const [partyAdvance, setPartyAdvance] = useState(null);
   const [loadingOutstanding, setLoadingOutstanding] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -204,32 +209,45 @@ export default function BankBook() {
     fetchBankBook();
   }, [filter]);
 
-  // Fetch live outstanding balance when a vendor or client is picked
+  // Fetch live outstanding & advance balance when a vendor or client is picked
   useEffect(() => {
     let active = true;
     const loadOutstanding = async () => {
-      if (entryForm.tx_type === 'VENDOR_PAYMENT' && entryForm.vendor_id) {
+      if ((entryForm.tx_type === 'VENDOR_PAYMENT' || entryForm.tx_type === 'VENDOR_REFUND') && entryForm.vendor_id) {
         setLoadingOutstanding(true);
         try {
           const res = await api.get('/vendor-payments/preview', { params: { vendor_id: entryForm.vendor_id } });
-          if (active) setPartyOutstanding(res.data.outstanding ?? 0);
+          if (active) {
+            setPartyOutstanding(res.data.outstanding ?? 0);
+            setPartyAdvance(res.data.advance_balance ?? 0);
+          }
         } catch {
-          if (active) setPartyOutstanding(null);
+          if (active) {
+            setPartyOutstanding(null);
+            setPartyAdvance(null);
+          }
         } finally {
           if (active) setLoadingOutstanding(false);
         }
-      } else if (entryForm.tx_type === 'CLIENT_PAYMENT' && entryForm.client_id) {
+      } else if ((entryForm.tx_type === 'CLIENT_PAYMENT' || entryForm.tx_type === 'CLIENT_REFUND') && entryForm.client_id) {
         setLoadingOutstanding(true);
         try {
           const res = await api.get('/payments/preview', { params: { client_id: entryForm.client_id } });
-          if (active) setPartyOutstanding(res.data.outstanding ?? 0);
+          if (active) {
+            setPartyOutstanding(res.data.outstanding ?? 0);
+            setPartyAdvance(res.data.advance_balance ?? 0);
+          }
         } catch {
-          if (active) setPartyOutstanding(null);
+          if (active) {
+            setPartyOutstanding(null);
+            setPartyAdvance(null);
+          }
         } finally {
           if (active) setLoadingOutstanding(false);
         }
       } else {
         setPartyOutstanding(null);
+        setPartyAdvance(null);
       }
     };
     loadOutstanding();
@@ -241,6 +259,7 @@ export default function BankBook() {
   const handleTxTypeChange = (tx_type) => {
     setPartyInput('');
     setPartyOutstanding(null);
+    setPartyAdvance(null);
     const keepingCategory =
       (entryForm.tx_type === 'EXPENSE' && tx_type === 'BANK_OTHER_OUT') ||
       (entryForm.tx_type === 'BANK_OTHER_OUT' && tx_type === 'EXPENSE');
@@ -278,7 +297,9 @@ export default function BankBook() {
   const openEditModal = (entry) => {
     let tx_type = 'VENDOR_PAYMENT';
     if (entry.source === 'CLIENT_PAYMENT') tx_type = 'CLIENT_PAYMENT';
+    else if (entry.source === 'CLIENT_REFUND') tx_type = 'CLIENT_REFUND';
     else if (entry.source === 'VENDOR_PAYMENT') tx_type = 'VENDOR_PAYMENT';
+    else if (entry.source === 'VENDOR_REFUND') tx_type = 'VENDOR_REFUND';
     else if (entry.source === 'EXPENSE') tx_type = 'EXPENSE';
     else if (entry.source === 'SALARY') tx_type = 'SALARY';
     else if (entry.source === 'BANK_TX') {
@@ -307,10 +328,10 @@ export default function BankBook() {
         : '');
 
     let initialPartyText = '';
-    if (tx_type === 'VENDOR_PAYMENT') {
+    if (tx_type === 'VENDOR_PAYMENT' || tx_type === 'VENDOR_REFUND') {
       const v = vendors.find((x) => x.id === entry.party_id);
       initialPartyText = v?.name || entry.party || '';
-    } else if (tx_type === 'CLIENT_PAYMENT') {
+    } else if (tx_type === 'CLIENT_PAYMENT' || tx_type === 'CLIENT_REFUND') {
       const c = clients.find((x) => x.id === entry.party_id);
       initialPartyText = c?.name || entry.party || '';
     } else if (tx_type === 'SALARY') {
@@ -326,10 +347,11 @@ export default function BankBook() {
     });
     setPartyInput(initialPartyText);
     setPartyOutstanding(null);
+    setPartyAdvance(null);
     setEntryForm({
       tx_type,
-      vendor_id: tx_type === 'VENDOR_PAYMENT' ? (entry.party_id || '') : '',
-      client_id: tx_type === 'CLIENT_PAYMENT' ? (entry.party_id || '') : '',
+      vendor_id: (tx_type === 'VENDOR_PAYMENT' || tx_type === 'VENDOR_REFUND') ? (entry.party_id || '') : '',
+      client_id: (tx_type === 'CLIENT_PAYMENT' || tx_type === 'CLIENT_REFUND') ? (entry.party_id || '') : '',
       employee_id: tx_type === 'SALARY' ? (entry.party_id || '') : '',
       month: tx_type === 'SALARY' ? (entry.month || '') : '',
       category: initialCategory,
@@ -351,14 +373,14 @@ export default function BankBook() {
       return;
     }
 
-    if (entryForm.tx_type === 'VENDOR_PAYMENT') {
+    if (entryForm.tx_type === 'VENDOR_PAYMENT' || entryForm.tx_type === 'VENDOR_REFUND') {
       if (!entryForm.vendor_id) {
         toast.error('Please select an existing vendor');
         return;
       }
     }
 
-    if (entryForm.tx_type === 'CLIENT_PAYMENT') {
+    if (entryForm.tx_type === 'CLIENT_PAYMENT' || entryForm.tx_type === 'CLIENT_REFUND') {
       if (!entryForm.client_id) {
         toast.error('Please select an existing client');
         return;
@@ -387,8 +409,8 @@ export default function BankBook() {
         payment_method: entryForm.payment_method,
         date: entryForm.date,
         notes: entryForm.notes.trim(),
-        client_id: entryForm.tx_type === 'CLIENT_PAYMENT' ? entryForm.client_id : undefined,
-        vendor_id: entryForm.tx_type === 'VENDOR_PAYMENT' ? entryForm.vendor_id : undefined,
+        client_id: (entryForm.tx_type === 'CLIENT_PAYMENT' || entryForm.tx_type === 'CLIENT_REFUND') ? entryForm.client_id : undefined,
+        vendor_id: (entryForm.tx_type === 'VENDOR_PAYMENT' || entryForm.tx_type === 'VENDOR_REFUND') ? entryForm.vendor_id : undefined,
         employee_id: entryForm.tx_type === 'SALARY' ? entryForm.employee_id : undefined,
         month: entryForm.tx_type === 'SALARY' ? entryForm.month.trim() : undefined,
         category:
@@ -411,7 +433,9 @@ export default function BankBook() {
 
         const syncMessages = {
           CLIENT_PAYMENT: 'Sales receipt saved and synced to Client Payment History!',
+          CLIENT_REFUND: 'Client refund saved and synced to Client Payment History!',
           VENDOR_PAYMENT: 'Purchase payment saved and synced to Vendor Payment History!',
+          VENDOR_REFUND: 'Vendor refund saved and synced to Vendor Payment History!',
           SALARY: 'Salary payment saved and synced to Employee Profile!',
           EXPENSE: 'Expense saved and synced to Expenses!',
           BANK_OTHER_OUT: 'Saved to Bank Book (excluded from Company Expenses)!',
@@ -455,6 +479,24 @@ export default function BankBook() {
           </>
         ),
         confirmLabel: 'Delete Payment'
+      },
+      CLIENT_REFUND: {
+        title: 'Delete Client Refund',
+        message: (
+          <>
+            Are you sure you want to delete this refund to <strong className="text-foreground">{entry.party || 'this client'}</strong>? Their account balance will be updated automatically.
+          </>
+        ),
+        confirmLabel: 'Delete Refund'
+      },
+      VENDOR_REFUND: {
+        title: 'Delete Vendor Refund',
+        message: (
+          <>
+            Are you sure you want to delete this refund from <strong className="text-foreground">{entry.party || 'this vendor'}</strong>? Their account balance will be updated automatically.
+          </>
+        ),
+        confirmLabel: 'Delete Refund'
       },
       SALARY: {
         title: 'Delete Salary Payment',
@@ -523,7 +565,13 @@ export default function BankBook() {
 
   const filteredEntries = useMemo(() => {
     return entries.filter((entry) => {
-      if (sourceFilter !== 'ALL' && entry.source !== sourceFilter) return false;
+      if (sourceFilter !== 'ALL') {
+        if (sourceFilter === 'REFUNDS') {
+          if (entry.source !== 'CLIENT_REFUND' && entry.source !== 'VENDOR_REFUND') return false;
+        } else if (entry.source !== sourceFilter) {
+          return false;
+        }
+      }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         return (
@@ -636,6 +684,7 @@ export default function BankBook() {
             { key: 'ALL', label: 'All Entries' },
             { key: 'CLIENT_PAYMENT', label: 'Client Receipts' },
             { key: 'VENDOR_PAYMENT', label: 'Vendor Payments' },
+            { key: 'REFUNDS', label: 'Refunds' },
             { key: 'EXPENSE', label: 'Expenses / Charges' },
             { key: 'SALARY', label: 'Salaries' },
             { key: 'BANK_TX', label: 'Personal / Other' }
@@ -845,7 +894,7 @@ export default function BankBook() {
                     )}
                     <span>{group.label}</span>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="flex flex-wrap gap-2">
                     {group.options.map((opt) => {
                       const isActive = entryForm.tx_type === opt.key;
                       return (
@@ -853,7 +902,7 @@ export default function BankBook() {
                           key={opt.key}
                           type="button"
                           onClick={() => handleTxTypeChange(opt.key)}
-                          className={`px-3 py-2 rounded-lg border text-sm font-medium transition-all text-center ${isActive
+                          className={`px-3 py-2 rounded-lg border text-sm font-medium transition-all text-center whitespace-nowrap ${isActive
                             ? 'bg-primary text-primary-foreground border-primary shadow-sm'
                             : 'bg-card text-foreground border-border hover:bg-background hover:border-primary/40'
                             }`}
@@ -985,6 +1034,102 @@ export default function BankBook() {
                   }
                   return 'Settles oldest pending sales invoices (FIFO) and records any extra as client Advance / Credit.';
                 })()}
+              </p>
+            </div>
+          )}
+
+          {entryForm.tx_type === 'CLIENT_REFUND' && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="bb_refund_client">Client *</Label>
+                {entryForm.client_id && (
+                  <span className="text-xs text-muted-foreground">
+                    {loadingOutstanding ? 'Checking balance...' : partyAdvance !== null ? (
+                      <>
+                        Advance: <strong className="text-primary">{formatINR(partyAdvance)}</strong>
+                        {partyAdvance > 0 && (
+                          <button
+                            type="button"
+                            className="ml-1.5 text-primary hover:underline font-medium"
+                            onClick={() => setEntryForm({ ...entryForm, amount: String(partyAdvance) })}
+                          >
+                            Fill full
+                          </button>
+                        )}
+                      </>
+                    ) : null}
+                  </span>
+                )}
+              </div>
+              <PartyCombobox
+                id="bb_refund_client"
+                items={clients}
+                selectedId={entryForm.client_id}
+                inputValue={partyInput}
+                required
+                allowCreate={false}
+                entityLabel="client"
+                placeholder="Search client..."
+                onInputChange={(text) => {
+                  setPartyInput(text);
+                  const exact = clients.find(c => c.name.trim().toLowerCase() === text.trim().toLowerCase());
+                  setEntryForm({ ...entryForm, client_id: exact ? exact.id : '' });
+                }}
+                onSelect={(client) => {
+                  setPartyInput(client.name);
+                  setEntryForm({ ...entryForm, client_id: client.id });
+                }}
+              />
+              <p className="text-xs text-muted-foreground">
+                Returns excess advance or credit balance to this client — synced automatically to Client Payment History &amp; Ledger.
+              </p>
+            </div>
+          )}
+
+          {entryForm.tx_type === 'VENDOR_REFUND' && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="bb_refund_vendor">Vendor *</Label>
+                {entryForm.vendor_id && (
+                  <span className="text-xs text-muted-foreground">
+                    {loadingOutstanding ? 'Checking balance...' : partyAdvance !== null ? (
+                      <>
+                        Advance: <strong className="text-primary">{formatINR(partyAdvance)}</strong>
+                        {partyAdvance > 0 && (
+                          <button
+                            type="button"
+                            className="ml-1.5 text-primary hover:underline font-medium"
+                            onClick={() => setEntryForm({ ...entryForm, amount: String(partyAdvance) })}
+                          >
+                            Fill full
+                          </button>
+                        )}
+                      </>
+                    ) : null}
+                  </span>
+                )}
+              </div>
+              <PartyCombobox
+                id="bb_refund_vendor"
+                items={vendors}
+                selectedId={entryForm.vendor_id}
+                inputValue={partyInput}
+                required
+                allowCreate={false}
+                entityLabel="vendor"
+                placeholder="Search vendor..."
+                onInputChange={(text) => {
+                  setPartyInput(text);
+                  const exact = vendors.find(v => v.name.trim().toLowerCase() === text.trim().toLowerCase());
+                  setEntryForm({ ...entryForm, vendor_id: exact ? exact.id : '' });
+                }}
+                onSelect={(vendor) => {
+                  setPartyInput(vendor.name);
+                  setEntryForm({ ...entryForm, vendor_id: vendor.id });
+                }}
+              />
+              <p className="text-xs text-muted-foreground">
+                Records money received back from this vendor — synced automatically to Vendor Payment History &amp; Ledger.
               </p>
             </div>
           )}

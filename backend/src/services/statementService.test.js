@@ -637,4 +637,55 @@ describe('generateSalesStatement & generatePurchasesStatement GST columns', () =
     expect(custSheet.getCell('M18').value).toBe(2360);
     expect(custSheet.getCell('N18').value).toBe(9440);
   });
+
+  test('renders Refund rows in Debit column and nets refunds out of Total Received/Paid in account statements', () => {
+    const custWb = generateCustomerStatement({
+      company: { name: 'Test Factory' },
+      client: { name: 'Alpha Corp' },
+      invoices: [
+        invoice({
+          id: 'inv-1',
+          invoice_number: 'INV-01',
+          total_amount: 10000,
+          taxable_amount: 10000,
+          date: new Date('2026-04-01')
+        })
+      ],
+      payments: [
+        payment({
+          id: 'pay-1',
+          transaction_type: 'PAYMENT',
+          amount: 15000,
+          payment_method: 'NEFT',
+          payment_date: new Date('2026-04-05')
+        }),
+        payment({
+          id: 'rf-1',
+          transaction_type: 'REFUND',
+          amount: 5000,
+          payment_method: 'NEFT',
+          payment_date: new Date('2026-04-08'),
+          notes: 'Excess advance returned'
+        })
+      ],
+      openingBalance: 0,
+      periodLabel: 'April 2026'
+    });
+
+    const sheet = custWb.getWorksheet('Customer Statement');
+    // Row 17 = Invoice (Debit 10000, Balance 10000)
+    expect(sheet.getCell('L17').value).toBe(10000);
+    expect(sheet.getCell('N17').value).toBe(10000);
+    // Row 18 = Payment (Credit 15000, Balance -5000)
+    expect(sheet.getCell('M18').value).toBe(15000);
+    expect(sheet.getCell('N18').value).toBe(-5000);
+    // Row 19 = Refund (Type='Refund', Debit 5000, Balance 0)
+    expect(sheet.getCell('B19').value).toBe('Refund');
+    expect(sheet.getCell('L19').value).toBe(5000);
+    expect(sheet.getCell('M19').value).toBeNull();
+    expect(sheet.getCell('N19').value).toBe(0);
+    // Summary cards: Total Received = 10000 (15000 - 5000), Outstanding = 0
+    expect(sheet.getCell('G13').value).toBe(10000);
+    expect(sheet.getCell('I13').value).toBe(0);
+  });
 });

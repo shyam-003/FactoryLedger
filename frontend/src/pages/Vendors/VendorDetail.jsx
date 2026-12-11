@@ -1,5 +1,5 @@
 import { format } from 'date-fns';
-import { ArrowDownRight, ArrowLeft, Banknote, Building, Clock, Edit2, FileSpreadsheet, HandCoins, Lock, MapPin, Pencil, Phone, Trash2 } from 'lucide-react';
+import { ArrowDownRight, ArrowLeft, Banknote, Building, Clock, Edit2, FileSpreadsheet, HandCoins, Lock, MapPin, Pencil, Phone, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Link, useParams } from 'react-router-dom';
@@ -7,6 +7,7 @@ import { useConfirm } from '../../components/ConfirmDialog';
 import DateRangeFilter from '../../components/DateRangeFilter';
 import ExportStatementDialog from '../../components/ExportStatementDialog';
 import RecordVendorPaymentDialog from '../../components/RecordVendorPaymentDialog';
+import RefundDialog from '../../components/RefundDialog';
 import TaxBreakdownFields from '../../components/TaxBreakdownFields';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
@@ -36,6 +37,7 @@ export default function VendorDetail() {
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isPayOpen, setIsPayOpen] = useState(false);
+  const [isRefundOpen, setIsRefundOpen] = useState(false);
   const [isEditPaymentOpen, setIsEditPaymentOpen] = useState(false);
   const [editingPayment, setEditingPayment] = useState(null);
   const [isEditPurchaseOpen, setIsEditPurchaseOpen] = useState(false);
@@ -154,31 +156,35 @@ export default function VendorDetail() {
   const handleEditPayment = async (e) => {
     e.preventDefault();
     if (!editingPayment) return;
+    const isRefund = editingPayment.transaction_type === 'REFUND';
     try {
       await api.put(`/vendor-payments/${editingPayment.id}`, editPaymentForm);
-      toast.success('Vendor payment updated successfully');
+      toast.success(isRefund ? 'Vendor refund updated successfully' : 'Vendor payment updated successfully');
       setIsEditPaymentOpen(false);
       fetchVendor();
     } catch (error) {
       console.error('Failed to edit vendor payment', error);
-      toast.error(error.response?.data?.error || 'Failed to update vendor payment');
+      toast.error(error.response?.data?.error || (isRefund ? 'Failed to update vendor refund' : 'Failed to update vendor payment'));
     }
   };
 
-  const handleDeletePayment = async (id) => {
+  const handleDeletePayment = async (payment) => {
+    const isRefund = payment.transaction_type === 'REFUND';
     const confirmed = await confirm({
-      title: 'Delete Vendor Payment',
-      message: 'Are you sure you want to delete this vendor payment? Allocated purchase balances will be reverted.',
-      confirmLabel: 'Delete Payment'
+      title: isRefund ? 'Delete Vendor Refund' : 'Delete Vendor Payment',
+      message: isRefund
+        ? 'Are you sure you want to delete this vendor refund? The refunded amount will be restored to the vendor account balance.'
+        : 'Are you sure you want to delete this vendor payment? Allocated purchase balances will be reverted.',
+      confirmLabel: isRefund ? 'Delete Refund' : 'Delete Payment'
     });
     if (!confirmed) return;
     try {
-      await api.delete(`/vendor-payments/${id}`);
-      toast.success('Vendor payment deleted successfully');
+      await api.delete(`/vendor-payments/${payment.id}`);
+      toast.success(isRefund ? 'Vendor refund deleted successfully' : 'Vendor payment deleted successfully');
       fetchVendor();
     } catch (error) {
       console.error('Failed to delete vendor payment', error);
-      toast.error(error.response?.data?.error || 'Failed to delete vendor payment');
+      toast.error(error.response?.data?.error || (isRefund ? 'Failed to delete vendor refund' : 'Failed to delete vendor payment'));
     }
   };
 
@@ -216,9 +222,12 @@ export default function VendorDetail() {
             </p>
           </div>
         </div>
-        <div className="flex gap-2 sm:ml-auto">
+        <div className="flex flex-wrap gap-2 sm:ml-auto">
           <Button onClick={() => setIsPayOpen(true)}>
             <HandCoins size={16} className="mr-1.5" /> Pay Vendor
+          </Button>
+          <Button variant="outline" onClick={() => setIsRefundOpen(true)}>
+            <RotateCcw size={16} className="mr-1.5" /> Record Refund
           </Button>
           <Button variant="outline" onClick={() => setIsExportOpen(true)}>
             <FileSpreadsheet size={16} className="mr-1.5" /> Export Statement
@@ -248,6 +257,11 @@ export default function VendorDetail() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold text-emerald-600">₹{vendor.total_paid_amount.toLocaleString('en-IN')}</div>
+            {(vendor.total_refunded || 0) > 0 && (
+              <div className="text-xs text-muted-foreground mt-1">
+                Net after {formatINR(vendor.total_refunded)} refunded
+              </div>
+            )}
           </CardContent>
         </Card>
         <Card>
@@ -257,8 +271,17 @@ export default function VendorDetail() {
           </CardHeader>
           <CardContent>
             {!(vendor.total_pending > 0) && (vendor.advance_balance || 0) > 0 ? (
-              <div className="text-2xl font-bold text-primary">
-                Advance {formatINR(vendor.advance_balance)}
+              <div>
+                <div className="text-2xl font-bold text-primary">
+                  Advance {formatINR(vendor.advance_balance)}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsRefundOpen(true)}
+                  className="text-xs font-medium text-primary hover:underline mt-1 inline-flex items-center gap-1"
+                >
+                  <RotateCcw size={12} /> Record refund received
+                </button>
               </div>
             ) : (
               <>
@@ -383,31 +406,45 @@ export default function VendorDetail() {
                 {(vendor.payment_history || []).length === 0 ? (
                   <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">No payment history found</td></tr>
                 ) : (
-                  (vendor.payment_history || []).map(payment => (
+                  (vendor.payment_history || []).map(payment => {
+                    const isRefund = payment.transaction_type === 'REFUND';
+                    return (
                     <tr key={payment.id} className="bg-card hover:bg-muted/50 transition-colors">
                       <td className="px-6 py-4 whitespace-nowrap text-muted-foreground">
                         {format(new Date(payment.payment_date), 'dd MMM yyyy')}
                       </td>
-                      <td className="px-6 py-4 font-medium max-w-[200px] truncate" title={payment.purchase_ref}>{payment.purchase_ref}</td>
+                      <td className="px-6 py-4 font-medium max-w-[220px]" title={payment.purchase_ref}>
+                        <div className="flex items-center gap-2 min-w-0">
+                          {isRefund && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-teal-500/10 text-teal-700 border border-teal-200 shrink-0">
+                              Refund
+                            </span>
+                          )}
+                          <span className="truncate">{payment.purchase_ref}</span>
+                        </div>
+                      </td>
                       <td className="px-6 py-4">
                         <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-slate-100 text-slate-800">
                           {payment.payment_method}
                         </span>
                       </td>
                       <td className="px-6 py-4 text-muted-foreground">{payment.notes || '-'}</td>
-                      <td className="px-6 py-4 text-right font-medium text-emerald-600">₹{payment.amount.toLocaleString('en-IN')}</td>
+                      <td className={`px-6 py-4 text-right font-medium whitespace-nowrap ${isRefund ? 'text-teal-600' : 'text-emerald-600'}`}>
+                        {isRefund ? `-₹${payment.amount.toLocaleString('en-IN')}` : `₹${payment.amount.toLocaleString('en-IN')}`}
+                      </td>
                       <td className="px-6 py-4 text-right">
                         <div className="flex justify-end gap-1">
-                          <Button variant="ghost" size="icon" onClick={() => openEditPayment(payment)} title="Edit Payment">
+                          <Button variant="ghost" size="icon" onClick={() => openEditPayment(payment)} title={isRefund ? 'Edit Refund' : 'Edit Payment'}>
                             <Pencil size={16} />
                           </Button>
-                          <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-700 hover:bg-red-50" onClick={() => handleDeletePayment(payment.id)} title="Delete Payment">
+                          <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-700 hover:bg-red-50" onClick={() => handleDeletePayment(payment)} title={isRefund ? 'Delete Refund' : 'Delete Payment'}>
                             <Trash2 size={16} />
                           </Button>
                         </div>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -493,6 +530,15 @@ export default function VendorDetail() {
         vendorName={vendor.name}
         onSaved={fetchVendor}
       />
+      {/* Record Vendor Refund Dialog */}
+      <RefundDialog
+        isOpen={isRefundOpen}
+        onClose={() => setIsRefundOpen(false)}
+        partyType="vendor"
+        partyId={id}
+        partyName={vendor.name}
+        onSaved={fetchVendor}
+      />
       {/* Edit Purchase / Debit Note Modal */}
       <Modal
         isOpen={isEditPurchaseOpen}
@@ -568,8 +614,12 @@ export default function VendorDetail() {
           </div>
         </form>
       </Modal>
-      {/* Edit Vendor Payment Modal */}
-      <Modal isOpen={isEditPaymentOpen} onClose={() => setIsEditPaymentOpen(false)} title="Edit Vendor Payment">
+      {/* Edit Vendor Payment / Refund Modal */}
+      <Modal
+        isOpen={isEditPaymentOpen}
+        onClose={() => setIsEditPaymentOpen(false)}
+        title={editingPayment?.transaction_type === 'REFUND' ? 'Edit Vendor Refund' : 'Edit Vendor Payment'}
+      >
         <form onSubmit={handleEditPayment} className="space-y-4 pt-2">
           <div className="space-y-2">
             <Label htmlFor="v_pay_method">Payment Method</Label>
@@ -579,9 +629,15 @@ export default function VendorDetail() {
               value={editPaymentForm.payment_method}
               onChange={e => setEditPaymentForm({ ...editPaymentForm, payment_method: e.target.value })}
             >
+              {editPaymentForm.payment_method && !['Cash', 'Bank Transfer', 'UPI', 'NEFT', 'RTGS', 'IMPS', 'Cheque', 'Other', 'CASH', 'BANK', 'CHEQUE'].includes(editPaymentForm.payment_method) && (
+                <option value={editPaymentForm.payment_method}>{editPaymentForm.payment_method}</option>
+              )}
               <option value="CASH">Cash</option>
               <option value="BANK">Bank Transfer</option>
               <option value="UPI">UPI</option>
+              <option value="NEFT">NEFT</option>
+              <option value="RTGS">RTGS</option>
+              <option value="IMPS">IMPS</option>
               <option value="CHEQUE">Cheque</option>
             </select>
           </div>

@@ -19,3 +19,20 @@
 
 211 missing
 252 missing
+
+
+10. bank book full page reloading upon inserting a record in between records
+
+11. merging 2 clients or vendors
+
+12. make log file to see logs during production
+
+13. cmd + s on app screen
+
+14. how to add return payment to any client, if got extra
+
+15. why this popup- Sales receipt saved and synced to Client Payment History!,- do not get removed automatically
+
+16. look at valwoods debit vs credit on app vs report
+
+17. make apply gst on transport default option

@@ -44,7 +44,7 @@ async function getBankBookEntries(prisma, { company_id, startDate, endDate }) {
           client: { is: { is_active: true } },
           payment_date: { lt: startDate }
         },
-        select: { amount: true, payment_method: true }
+        select: { amount: true, payment_method: true, transaction_type: true }
       }),
       prisma.vendorPayment.findMany({
         where: {
@@ -52,7 +52,7 @@ async function getBankBookEntries(prisma, { company_id, startDate, endDate }) {
           vendor: { is: { is_active: true } },
           payment_date: { lt: startDate }
         },
-        select: { amount: true, payment_method: true }
+        select: { amount: true, payment_method: true, transaction_type: true }
       }),
       prisma.expense.findMany({
         where: { company_id, is_active: true, date: { lt: startDate } },
@@ -75,10 +75,16 @@ async function getBankBookEntries(prisma, { company_id, startDate, endDate }) {
     let priorIn = 0;
     let priorOut = 0;
     for (const p of priorCust) {
-      if (isBankPaymentMethod(p.payment_method)) priorIn = round2(priorIn + (p.amount || 0));
+      if (isBankPaymentMethod(p.payment_method)) {
+        if (p.transaction_type === 'REFUND') priorOut = round2(priorOut + (p.amount || 0));
+        else priorIn = round2(priorIn + (p.amount || 0));
+      }
     }
     for (const vp of priorVend) {
-      if (isBankPaymentMethod(vp.payment_method)) priorOut = round2(priorOut + (vp.amount || 0));
+      if (isBankPaymentMethod(vp.payment_method)) {
+        if (vp.transaction_type === 'REFUND') priorIn = round2(priorIn + (vp.amount || 0));
+        else priorOut = round2(priorOut + (vp.amount || 0));
+      }
     }
     for (const exp of priorExp) {
       if (isBankPaymentMethod(exp.payment_method)) priorOut = round2(priorOut + (exp.amount || 0));
@@ -149,6 +155,25 @@ async function getBankBookEntries(prisma, { company_id, startDate, endDate }) {
 
   for (const p of customerPayments) {
     if (!isBankPaymentMethod(p.payment_method)) continue;
+    if (p.transaction_type === 'REFUND') {
+      rows.push({
+        id: p.id,
+        source: 'CLIENT_REFUND',
+        date: p.payment_date,
+        created_at: p.created_at,
+        type_label: 'Client Refund',
+        category: 'Client Refund',
+        party: p.client?.name || 'Client',
+        party_id: p.client_id,
+        reference: p.reference_number || shortRef('CRFD', p.id),
+        description: p.notes || 'Refund paid to client',
+        payment_method: p.payment_method || 'BANK',
+        debit: round2(p.amount),
+        credit: null,
+        notes: p.notes || ''
+      });
+      continue;
+    }
     const refs = (p.allocations || [])
       .map(a => a.sale?.invoice_number ? `#${a.sale.invoice_number}` : (a.sale?.work_description || shortRef('INV', a.sale_id)))
       .filter(Boolean)
@@ -173,6 +198,25 @@ async function getBankBookEntries(prisma, { company_id, startDate, endDate }) {
 
   for (const vp of vendorPayments) {
     if (!isBankPaymentMethod(vp.payment_method)) continue;
+    if (vp.transaction_type === 'REFUND') {
+      rows.push({
+        id: vp.id,
+        source: 'VENDOR_REFUND',
+        date: vp.payment_date,
+        created_at: vp.created_at,
+        type_label: 'Vendor Refund',
+        category: 'Vendor Refund',
+        party: vp.vendor?.name || 'Vendor',
+        party_id: vp.vendor_id,
+        reference: vp.reference_number || shortRef('VRFD', vp.id),
+        description: vp.notes || 'Refund received from vendor',
+        payment_method: vp.payment_method || 'BANK',
+        debit: null,
+        credit: round2(vp.amount),
+        notes: vp.notes || ''
+      });
+      continue;
+    }
     const refs = (vp.allocations || [])
       .map(a => a.purchase?.invoice_number ? `#${a.purchase.invoice_number}` : (a.purchase?.description || shortRef('PUR', a.purchase_id)))
       .filter(Boolean)
