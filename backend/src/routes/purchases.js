@@ -310,7 +310,7 @@ router.post('/', async (req, res) => {
         }, tx);
       }
 
-      if (!isDebitNote) {
+      if (!isCreditNote) {
         await reallocateVendorUnallocatedPayments(tx, {
           company_id: req.user.company_id,
           vendor_id
@@ -543,7 +543,7 @@ router.put('/:id', async (req, res) => {
           purchase_id: id,
           newTotal
         });
-      } else if (!isDebitNote && newPending > AMOUNT_EPSILON) {
+      } else if (!isCreditNote && newPending > AMOUNT_EPSILON) {
         await reallocateVendorUnallocatedPayments(tx, {
           company_id: req.user.company_id,
           vendor_id: purchase.vendor_id
