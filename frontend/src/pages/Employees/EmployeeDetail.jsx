@@ -317,7 +317,7 @@ export default function EmployeeDetail() {
             present += 1;
           }
           if (rec.overtime_hours > 0) {
-            overtimeHours += Number(rec.overtime_hours);
+            overtimeHours = Math.round((overtimeHours + Number(rec.overtime_hours)) * 100) / 100;
           }
         } else if (statusOnDay === 'ON_LEAVE') {
           workingDays += 1;
@@ -344,7 +344,7 @@ export default function EmployeeDetail() {
         present: acc.present + curr.present,
         absent: acc.absent + curr.absent,
         halfDay: acc.halfDay + curr.halfDay,
-        overtimeHours: acc.overtimeHours + curr.overtimeHours,
+        overtimeHours: Math.round((acc.overtimeHours + curr.overtimeHours) * 100) / 100,
       }),
       { workingDays: 0, present: 0, absent: 0, halfDay: 0, overtimeHours: 0 }
     );
@@ -697,7 +697,7 @@ export default function EmployeeDetail() {
                                           } else if (record.status === 'OVERTIME') {
                                             statusNode = (
                                               <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-100 text-blue-800 border border-blue-200">
-                                                Leave
+                                                Overtime
                                               </span>
                                             );
                                           }

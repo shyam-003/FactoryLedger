@@ -1,10 +1,52 @@
 import { addMonths, eachDayOfInterval, endOfMonth, endOfWeek, format, isSameDay, startOfMonth, startOfWeek, subMonths } from 'date-fns';
-import { ChevronLeft, ChevronRight, AlertCircle, CheckCircle2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import api from '../../lib/api';
+import { isValidDecimalInput } from '../../utils/amount';
 import toast from 'react-hot-toast';
+
+const getEffectiveStatusAtDate = (statusHistory, targetDateObj) => {
+  if (!statusHistory || statusHistory.length === 0) return 'ACTIVE';
+  const endOfTargetDate = new Date(targetDateObj);
+  endOfTargetDate.setHours(23, 59, 59, 999);
+
+  const validHistory = statusHistory.filter(h => new Date(h.effectiveDate) <= endOfTargetDate);
+  if (validHistory.length === 0) return 'ACTIVE';
+
+  validHistory.sort((a, b) => {
+    const dDiff = new Date(b.effectiveDate) - new Date(a.effectiveDate);
+    if (dDiff !== 0) return dDiff;
+    return new Date(b.created_at || b.effectiveDate) - new Date(a.created_at || a.effectiveDate);
+  });
+
+  return validHistory[0].status;
+};
+
+const isEmployeeVisibleInMonth = (emp, monthDate) => {
+  const year = monthDate.getFullYear();
+  const month = monthDate.getMonth();
+  const monthStart = new Date(year, month, 1, 0, 0, 0, 0);
+  const monthEnd = new Date(year, month + 1, 0, 23, 59, 59, 999);
+  const history = emp.status_history || [];
+
+  const terminatedInThisMonth = history.some((h) => {
+    if ((h.status || '').toUpperCase() !== 'TERMINATED') return false;
+    const eff = new Date(h.effectiveDate);
+    return eff >= monthStart && eff <= monthEnd;
+  });
+  if (terminatedInThisMonth) return true;
+
+  const day = new Date(monthStart);
+  while (day <= monthEnd) {
+    if (getEffectiveStatusAtDate(history, day) !== 'TERMINATED') {
+      return true;
+    }
+    day.setDate(day.getDate() + 1);
+  }
+  return false;
+};
 
 export default function Attendance() {
   const [currentMonth, setCurrentMonth] = useState(new Date());
@@ -12,6 +54,7 @@ export default function Attendance() {
 
   const [employees, setEmployees] = useState([]);
   const [attendanceForDate, setAttendanceForDate] = useState({});
+  const [overtimeForDate, setOvertimeForDate] = useState({});
   const [monthlyStats, setMonthlyStats] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -36,8 +79,12 @@ export default function Attendance() {
       const dateResp = await api.get(`/attendance?date=${dateString}`);
 
       const dateMap = {};
+      const otMap = {};
       dateResp.data.forEach(record => {
         dateMap[record.employee_id] = record.status;
+        if (record.status === 'OVERTIME' && record.overtime_hours > 0) {
+          otMap[record.employee_id] = String(record.overtime_hours);
+        }
       });
 
       const startOfSelected = new Date(selectedDate);
@@ -50,25 +97,9 @@ export default function Attendance() {
         return d;
       };
 
-      const getEffectiveStatusAtDate = (statusHistory, targetDateObj) => {
-        if (!statusHistory || statusHistory.length === 0) return 'ACTIVE';
-        const endOfTargetDate = new Date(targetDateObj);
-        endOfTargetDate.setHours(23, 59, 59, 999);
-
-        const validHistory = statusHistory.filter(h => new Date(h.effectiveDate) <= endOfTargetDate);
-        if (validHistory.length === 0) return 'ACTIVE';
-
-        validHistory.sort((a, b) => {
-          const dDiff = new Date(b.effectiveDate) - new Date(a.effectiveDate);
-          if (dDiff !== 0) return dDiff;
-          return new Date(b.created_at || b.effectiveDate) - new Date(a.created_at || a.effectiveDate);
-        });
-
-        return validHistory[0].status;
-      };
-
-      // Set attendance for date directly from database records
+      // Set attendance and overtime hours for date directly from database records
       setAttendanceForDate(dateMap);
+      setOvertimeForDate(otMap);
 
       // Calculate monthly stats by fetching the whole month
       const monthString = format(currentMonth, 'yyyy-MM');
@@ -81,7 +112,10 @@ export default function Attendance() {
           recordsMap[record.employee_id] = {};
         }
         const dStr = format(new Date(record.date), 'yyyy-MM-dd');
-        recordsMap[record.employee_id][dStr] = record.status;
+        recordsMap[record.employee_id][dStr] = {
+          status: record.status,
+          overtime_hours: Number(record.overtime_hours || 0)
+        };
       });
 
       const getDaysOfCurrentMonth = (dateObj) => {
@@ -105,7 +139,7 @@ export default function Attendance() {
       const stats = {};
       emps.forEach(emp => {
         const joinedStart = getJoinedStart(emp);
-        let present = 0, absent = 0, half = 0, leave = 0;
+        let present = 0, absent = 0, half = 0, overtimeHours = 0;
 
         daysInMonthList.forEach(day => {
           const dayStart = new Date(day);
@@ -114,20 +148,31 @@ export default function Attendance() {
           const isFuture = day > today;
           const statusOnDay = getEffectiveStatusAtDate(emp.status_history, day);
 
-          // Only count attendance if employee was ACTIVE/ON_LEAVE and record exists
+          // Only count attendance if employee was ACTIVE/ON_LEAVE and record exists (or ON_LEAVE -> absent)
           if (!isBeforeJoining && !isFuture && statusOnDay !== 'TERMINATED') {
             const dStr = format(day, 'yyyy-MM-dd');
-            const status = recordsMap[emp.id]?.[dStr];
-            
-            if (status === 'PRESENT') present++;
-            else if (status === 'ABSENT') absent++;
-            else if (status === 'HALF_DAY') half++;
-            else if (status === 'OVERTIME') leave++;
-            else if (statusOnDay === 'ON_LEAVE') leave++;
+            const rec = recordsMap[emp.id]?.[dStr];
+
+            if (rec) {
+              if (rec.status === 'PRESENT') {
+                present++;
+              } else if (rec.status === 'OVERTIME') {
+                present++;
+                if (rec.overtime_hours > 0) {
+                  overtimeHours = Math.round((overtimeHours + rec.overtime_hours) * 100) / 100;
+                }
+              } else if (rec.status === 'ABSENT') {
+                absent++;
+              } else if (rec.status === 'HALF_DAY') {
+                half++;
+              }
+            } else if (statusOnDay === 'ON_LEAVE') {
+              absent++;
+            }
           }
         });
 
-        stats[emp.id] = { present, absent, half, leave };
+        stats[emp.id] = { present, absent, half, overtimeHours };
       });
       setMonthlyStats(stats);
 
@@ -139,14 +184,37 @@ export default function Attendance() {
   };
 
   const markAttendance = (empId, status) => {
-    setAttendanceForDate(prev => ({
+    const isAlreadySelected = attendanceForDate[empId] === status;
+    setAttendanceForDate(prev => {
+      const next = { ...prev };
+      if (isAlreadySelected) {
+        delete next[empId];
+      } else {
+        next[empId] = status;
+      }
+      return next;
+    });
+    if (isAlreadySelected || status !== 'OVERTIME') {
+      setOvertimeForDate(prev => {
+        if (!(empId in prev)) return prev;
+        const next = { ...prev };
+        delete next[empId];
+        return next;
+      });
+    }
+  };
+
+  const handleOvertimeHoursChange = (empId, rawValue) => {
+    if (!isValidDecimalInput(rawValue)) return;
+    setOvertimeForDate(prev => ({
       ...prev,
-      [empId]: status
+      [empId]: rawValue
     }));
   };
 
   const handleMarkAll = (status) => {
     const nextMap = { ...attendanceForDate };
+    const nextOtMap = { ...overtimeForDate };
     const startOfSelected = new Date(selectedDate);
     startOfSelected.setHours(0, 0, 0, 0);
 
@@ -162,36 +230,47 @@ export default function Attendance() {
         } else {
           nextMap[emp.id] = status;
         }
+        delete nextOtMap[emp.id];
       }
     });
     setAttendanceForDate(nextMap);
+    setOvertimeForDate(nextOtMap);
   };
 
   const handleSave = async () => {
+    const dateString = format(selectedDate, 'yyyy-MM-dd');
+    const startOfSelected = new Date(selectedDate);
+    startOfSelected.setHours(0, 0, 0, 0);
+    const records = [];
+
+    for (const emp of employees) {
+      const joinedDate = emp.joining_date ? new Date(emp.joining_date) : null;
+      if (joinedDate) joinedDate.setHours(0,0,0,0);
+      const isBeforeJoining = joinedDate && startOfSelected < joinedDate;
+      const isActiveOnDate = (emp.status || 'ACTIVE') === 'ACTIVE';
+
+      if (!isBeforeJoining && isActiveOnDate) {
+        const status = attendanceForDate[emp.id] || 'CLEAR';
+        let overtime_hours = 0;
+        if (status === 'OVERTIME') {
+          const parsedHours = parseFloat(overtimeForDate[emp.id]);
+          if (!Number.isFinite(parsedHours) || parsedHours <= 0 || parsedHours > 24) {
+            toast.error(`Please enter valid overtime hours (greater than 0 and up to 24) for ${emp.name}`);
+            return;
+          }
+          overtime_hours = Math.round(parsedHours * 100) / 100;
+        }
+        records.push({
+          employee_id: emp.id,
+          status,
+          overtime_hours,
+          notes: ''
+        });
+      }
+    }
+
     setSaving(true);
     try {
-      const dateString = format(selectedDate, 'yyyy-MM-dd');
-      const startOfSelected = new Date(selectedDate);
-      startOfSelected.setHours(0, 0, 0, 0);
-      const records = [];
-
-      employees.forEach(emp => {
-        const joinedDate = emp.joining_date ? new Date(emp.joining_date) : null;
-        if (joinedDate) joinedDate.setHours(0,0,0,0);
-        const isBeforeJoining = joinedDate && startOfSelected < joinedDate;
-        const isActiveOnDate = (emp.status || 'ACTIVE') === 'ACTIVE';
-
-        if (!isBeforeJoining && isActiveOnDate) {
-          const status = attendanceForDate[emp.id] || 'CLEAR';
-          records.push({
-            employee_id: emp.id,
-            status,
-            overtime_hours: 0,
-            notes: ''
-          });
-        }
-      });
-
       await api.post('/attendance/bulk', {
         date: dateString,
         records
@@ -209,6 +288,23 @@ export default function Attendance() {
 
   const nextMonth = () => setCurrentMonth(addMonths(currentMonth, 1));
   const prevMonth = () => setCurrentMonth(subMonths(currentMonth, 1));
+
+  const dailyEmployees = useMemo(
+    () => employees.filter(emp => isEmployeeVisibleInMonth(emp, selectedDate)),
+    [employees, selectedDate]
+  );
+
+  const monthlyEmployees = useMemo(
+    () => employees.filter(emp => isEmployeeVisibleInMonth(emp, currentMonth)),
+    [employees, currentMonth]
+  );
+
+  const monthBadgeRefDate = useMemo(() => {
+    const monthEnd = endOfMonth(currentMonth);
+    const nowEnd = new Date();
+    nowEnd.setHours(23, 59, 59, 999);
+    return monthEnd > nowEnd ? nowEnd : monthEnd;
+  }, [currentMonth]);
 
   const renderCalendar = () => {
     const monthStart = startOfMonth(currentMonth);
@@ -304,10 +400,14 @@ export default function Attendance() {
                   <div className="py-8 text-center text-muted-foreground font-medium italic">
                     Cannot record or modify attendance for future dates.
                   </div>
-                ) : employees.length === 0 ? (
-                  <div className="py-8 text-center text-muted-foreground">No employees found. Add employees first.</div>
+                ) : dailyEmployees.length === 0 ? (
+                  <div className="py-8 text-center text-muted-foreground">
+                    {employees.length === 0
+                      ? 'No employees found. Add employees first.'
+                      : `No active employees in ${format(selectedDate, 'MMMM yyyy')}.`}
+                  </div>
                 ) : (
-                  employees.map(emp => {
+                  dailyEmployees.map(emp => {
                     const status = attendanceForDate[emp.id];
                     const joinedDate = emp.joining_date ? new Date(emp.joining_date) : null;
                     const isBeforeJoining = joinedDate && selectedDate < new Date(joinedDate.setHours(0,0,0,0));
@@ -333,8 +433,9 @@ export default function Attendance() {
                             <span className="w-2 h-2 rounded-full bg-amber-500"></span> Employee on Leave
                           </div>
                         ) : (
-                          <div className="flex flex-wrap gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
+                              type="button"
                               onClick={() => markAttendance(emp.id, 'PRESENT')}
                               className={`px-3 py-1 text-xs font-semibold rounded-full border transition-colors ${status === 'PRESENT' ? 'text-white' : 'bg-transparent text-muted-foreground border-border hover:bg-muted'}`}
                               style={status === 'PRESENT' ? { backgroundColor: '#10b981', borderColor: '#059669' } : {}}
@@ -342,6 +443,7 @@ export default function Attendance() {
                               Present
                             </button>
                             <button
+                              type="button"
                               onClick={() => markAttendance(emp.id, 'ABSENT')}
                               className={`px-3 py-1 text-xs font-semibold rounded-full border transition-colors ${status === 'ABSENT' ? 'text-white' : 'bg-transparent text-muted-foreground border-border hover:bg-muted'}`}
                               style={status === 'ABSENT' ? { backgroundColor: '#ef4444', borderColor: '#dc2626' } : {}}
@@ -349,6 +451,7 @@ export default function Attendance() {
                               Absent
                             </button>
                             <button
+                              type="button"
                               onClick={() => markAttendance(emp.id, 'HALF_DAY')}
                               className={`px-3 py-1 text-xs font-semibold rounded-full border transition-colors ${status === 'HALF_DAY' ? 'text-white' : 'bg-transparent text-muted-foreground border-border hover:bg-muted'}`}
                               style={status === 'HALF_DAY' ? { backgroundColor: '#f97316', borderColor: '#ea580c' } : {}}
@@ -356,12 +459,29 @@ export default function Attendance() {
                               Half Day
                             </button>
                             <button
+                              type="button"
                               onClick={() => markAttendance(emp.id, 'OVERTIME')}
                               className={`px-3 py-1 text-xs font-semibold rounded-full border transition-colors ${status === 'OVERTIME' ? 'text-white' : 'bg-transparent text-muted-foreground border-border hover:bg-muted'}`}
                               style={status === 'OVERTIME' ? { backgroundColor: '#3b82f6', borderColor: '#2563eb' } : {}}
                             >
-                              Leave
+                              Overtime
                             </button>
+                            {status === 'OVERTIME' && (
+                              <div className="inline-flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  min="0.5"
+                                  max="24"
+                                  aria-label={`Overtime hours for ${emp.name}`}
+                                  placeholder="OT hrs"
+                                  value={overtimeForDate[emp.id] ?? ''}
+                                  onChange={(e) => handleOvertimeHoursChange(emp.id, e.target.value)}
+                                  className="h-7 w-20 rounded-md border border-blue-300 bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                                />
+                                <span className="text-xs text-muted-foreground">hrs</span>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -385,30 +505,41 @@ export default function Attendance() {
                       <th className="px-4 py-3 font-medium">Present</th>
                       <th className="px-4 py-3 font-medium">Absent</th>
                       <th className="px-4 py-3 font-medium">Half</th>
-                      <th className="px-4 py-3 font-medium">Leave</th>
+                      <th className="px-4 py-3 font-medium">Overtime (hrs)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {employees.map(emp => {
-                      const stats = monthlyStats[emp.id] || { present: 0, absent: 0, half: 0, leave: 0 };
-                      return (
-                        <tr key={emp.id} className="hover:bg-muted/50 transition-colors">
-                          <td className="px-4 py-3 font-medium flex items-center gap-2">
-                            {emp.name}
-                            {(emp.status || 'ACTIVE') === 'TERMINATED' && (
-                              <span className="text-[10px] bg-red-100 text-red-800 px-1.5 py-0.5 rounded font-normal">Terminated</span>
-                            )}
-                            {(emp.status || 'ACTIVE') === 'ON_LEAVE' && (
-                              <span className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-normal">On Leave</span>
-                            )}
-                          </td>
-                          <td className="px-4 py-3 text-emerald-600 font-medium">{stats.present}</td>
-                          <td className="px-4 py-3 text-red-600 font-medium">{stats.absent}</td>
-                          <td className="px-4 py-3 text-orange-600 font-medium">{stats.half}</td>
-                          <td className="px-4 py-3 text-blue-600 font-medium">{stats.leave}</td>
-                        </tr>
-                      );
-                    })}
+                    {monthlyEmployees.length === 0 ? (
+                      <tr>
+                        <td colSpan="5" className="px-4 py-6 text-center text-muted-foreground">
+                          No active employees in {format(currentMonth, 'MMMM yyyy')}.
+                        </td>
+                      </tr>
+                    ) : (
+                      monthlyEmployees.map(emp => {
+                        const stats = monthlyStats[emp.id] || { present: 0, absent: 0, half: 0, overtimeHours: 0 };
+                        const monthStatus = getEffectiveStatusAtDate(emp.status_history, monthBadgeRefDate);
+                        return (
+                          <tr key={emp.id} className="hover:bg-muted/50 transition-colors">
+                            <td className="px-4 py-3 font-medium flex items-center gap-2">
+                              {emp.name}
+                              {monthStatus === 'TERMINATED' && (
+                                <span className="text-[10px] bg-red-100 text-red-800 px-1.5 py-0.5 rounded font-normal">Terminated</span>
+                              )}
+                              {monthStatus === 'ON_LEAVE' && (
+                                <span className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-normal">On Leave</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-emerald-600 font-medium">{stats.present}</td>
+                            <td className="px-4 py-3 text-red-600 font-medium">{stats.absent}</td>
+                            <td className="px-4 py-3 text-orange-600 font-medium">{stats.half}</td>
+                            <td className="px-4 py-3 text-blue-600 font-medium">
+                              {stats.overtimeHours > 0 ? `${stats.overtimeHours} hrs` : '—'}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
                   </tbody>
                 </table>
               </div>

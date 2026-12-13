@@ -8,24 +8,73 @@ const router = express.Router();
 router.use(auth);
 router.use(isOwner);
 
+const VALID_STATUSES = new Set(['PRESENT', 'ABSENT', 'HALF_DAY', 'OVERTIME']);
+const VALID_BULK_STATUSES = new Set(['PRESENT', 'ABSENT', 'HALF_DAY', 'OVERTIME', 'CLEAR']);
+
+function getUtcDayBounds(dateInput) {
+  const str = String(dateInput || '').trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
+  if (match) {
+    const [, y, m, d] = match.map(Number);
+    return {
+      start: new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0)),
+      end: new Date(Date.UTC(y, m - 1, d, 23, 59, 59, 999))
+    };
+  }
+  const parsed = new Date(dateInput);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const start = new Date(Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate(), 0, 0, 0, 0));
+  const end = new Date(Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate(), 23, 59, 59, 999));
+  return { start, end };
+}
+
+function getUtcMonthBounds(monthStr) {
+  const match = /^(\d{4})-(\d{2})$/.exec(String(monthStr || '').trim());
+  if (!match) return null;
+  const [, y, m] = match.map(Number);
+  if (m < 1 || m > 12) return null;
+  return {
+    start: new Date(Date.UTC(y, m - 1, 1, 0, 0, 0, 0)),
+    end: new Date(Date.UTC(y, m, 0, 23, 59, 59, 999))
+  };
+}
+
+function parseOvertimeHours(status, rawHours) {
+  if (status !== 'OVERTIME') {
+    return { value: 0 };
+  }
+  const num = Number(rawHours);
+  if (rawHours === undefined || rawHours === null || String(rawHours).trim() === '' || !Number.isFinite(num)) {
+    return { error: 'Overtime hours are required when status is Overtime.' };
+  }
+  if (num <= 0 || num > 24) {
+    return { error: 'Overtime hours must be greater than 0 and at most 24.' };
+  }
+  return { value: Math.round(num * 100) / 100 };
+}
+
 // Get attendance records
 router.get('/', async (req, res) => {
-  const { month, date } = req.query; 
+  const { month, date } = req.query;
   try {
-    let whereClause = { company_id: req.user.company_id, employee: { is: { is_active: true } } };
+    const whereClause = { company_id: req.user.company_id, employee: { is: { is_active: true } } };
     if (date) {
-      const targetDate = new Date(date);
-      // specific day
+      const bounds = getUtcDayBounds(date);
+      if (!bounds) {
+        return res.status(400).json({ error: 'Invalid date parameter.' });
+      }
       whereClause.date = {
-        gte: new Date(targetDate.setHours(0, 0, 0, 0)),
-        lte: new Date(targetDate.setHours(23, 59, 59, 999))
+        gte: bounds.start,
+        lte: bounds.end
       };
     } else if (month) {
-      const startDate = new Date(`${month}-01`);
-      const endDate = new Date(startDate.getFullYear(), startDate.getMonth() + 1, 0);
+      const bounds = getUtcMonthBounds(month);
+      if (!bounds) {
+        return res.status(400).json({ error: 'Invalid month parameter. Expected YYYY-MM.' });
+      }
       whereClause.date = {
-        gte: startDate,
-        lte: endDate
+        gte: bounds.start,
+        lte: bounds.end
       };
     }
 
@@ -47,6 +96,14 @@ router.get('/', async (req, res) => {
 router.post('/', async (req, res) => {
   const { employee_id, date, status, overtime_hours, notes } = req.body;
   try {
+    if (!VALID_STATUSES.has(status)) {
+      return res.status(400).json({ error: 'Invalid attendance status. Must be PRESENT, ABSENT, HALF_DAY, or OVERTIME.' });
+    }
+    const otResult = parseOvertimeHours(status, overtime_hours);
+    if (otResult.error) {
+      return res.status(400).json({ error: otResult.error });
+    }
+
     const employee = await prisma.employee.findFirst({
       where: { id: employee_id, company_id: req.user.company_id, is_active: true }
     });
@@ -54,15 +111,21 @@ router.post('/', async (req, res) => {
       return res.status(404).json({ error: 'Employee not found in your company.' });
     }
 
-    const attDate = new Date(date);
+    const bounds = getUtcDayBounds(date);
+    if (!bounds) {
+      return res.status(400).json({ error: 'Invalid attendance date.' });
+    }
     const today = new Date();
     today.setHours(23, 59, 59, 999);
-    if (attDate > today) {
+    if (bounds.start > today) {
       return res.status(400).json({ error: 'Cannot record attendance for a future date.' });
     }
 
-    if (employee.joining_date && attDate < new Date(new Date(employee.joining_date).setHours(0,0,0,0))) {
-      return res.status(400).json({ error: 'Cannot record attendance before joining date.' });
+    if (employee.joining_date) {
+      const joinBounds = getUtcDayBounds(new Date(employee.joining_date).toISOString().split('T')[0]);
+      if (joinBounds && bounds.start < joinBounds.start) {
+        return res.status(400).json({ error: 'Cannot record attendance before joining date.' });
+      }
     }
 
     // Check if record exists on this day
@@ -70,8 +133,8 @@ router.post('/', async (req, res) => {
       where: {
         employee_id,
         date: {
-          gte: new Date(attDate.setHours(0, 0, 0, 0)),
-          lte: new Date(attDate.setHours(23, 59, 59, 999))
+          gte: bounds.start,
+          lte: bounds.end
         }
       }
     });
@@ -82,7 +145,7 @@ router.post('/', async (req, res) => {
         where: { id: existing.id },
         data: {
           status,
-          overtime_hours: parseFloat(overtime_hours || 0),
+          overtime_hours: otResult.value,
           notes
         }
       });
@@ -91,9 +154,9 @@ router.post('/', async (req, res) => {
         data: {
           company_id: req.user.company_id,
           employee_id,
-          date: new Date(date),
+          date: bounds.start,
           status,
-          overtime_hours: parseFloat(overtime_hours || 0),
+          overtime_hours: otResult.value,
           notes
         }
       });
@@ -111,10 +174,17 @@ router.post('/bulk', async (req, res) => {
   const { date, records } = req.body;
   // records: [{ employee_id, status, overtime_hours, notes }]
   try {
-    const targetDate = new Date(date);
+    if (!Array.isArray(records)) {
+      return res.status(400).json({ error: 'Attendance records must be an array.' });
+    }
+
+    const bounds = getUtcDayBounds(date);
+    if (!bounds) {
+      return res.status(400).json({ error: 'Invalid attendance date.' });
+    }
     const today = new Date();
     today.setHours(23, 59, 59, 999);
-    if (targetDate > today) {
+    if (bounds.start > today) {
       return res.status(400).json({ error: 'Cannot record attendance for a future date.' });
     }
 
@@ -122,69 +192,83 @@ router.post('/bulk', async (req, res) => {
     const employeeIds = records.map(r => r.employee_id);
     const employees = await prisma.employee.findMany({
       where: { id: { in: employeeIds }, company_id: req.user.company_id, is_active: true },
-      select: { id: true, joining_date: true }
+      select: { id: true, name: true, joining_date: true }
     });
 
     const empMap = {};
     employees.forEach(emp => {
-      empMap[emp.id] = emp.joining_date;
+      empMap[emp.id] = emp;
     });
 
-    // Check if we have any invalid employee IDs
+    // Validate every record before writing
+    const normalizedRecords = [];
     for (const record of records) {
-      if (empMap[record.employee_id] === undefined) {
+      const emp = empMap[record.employee_id];
+      if (!emp) {
         return res.status(400).json({ error: `Employee ${record.employee_id} not found in your company.` });
       }
-      
-      const joiningDate = empMap[record.employee_id];
-      if (joiningDate && targetDate < new Date(new Date(joiningDate).setHours(0,0,0,0))) {
-        return res.status(400).json({ error: `Cannot record attendance before employee joining date.` });
+      if (!VALID_BULK_STATUSES.has(record.status)) {
+        return res.status(400).json({ error: `Invalid attendance status "${record.status}" for ${emp.name}.` });
       }
-    }
-
-    const startOfTarget = new Date(date);
-    startOfTarget.setHours(0, 0, 0, 0);
-    const endOfTarget = new Date(date);
-    endOfTarget.setHours(23, 59, 59, 999);
-
-    // Process each record
-    for (const record of records) {
-      const existing = await prisma.attendance.findFirst({
-        where: {
-          employee_id: record.employee_id,
-          date: {
-            gte: startOfTarget,
-            lte: endOfTarget
-          }
+      if (emp.joining_date) {
+        const joinBounds = getUtcDayBounds(new Date(emp.joining_date).toISOString().split('T')[0]);
+        if (joinBounds && bounds.start < joinBounds.start) {
+          return res.status(400).json({ error: `Cannot record attendance before ${emp.name}'s joining date.` });
         }
+      }
+      const otResult = parseOvertimeHours(record.status, record.overtime_hours);
+      if (otResult.error) {
+        return res.status(400).json({ error: `${emp.name}: ${otResult.error}` });
+      }
+      normalizedRecords.push({
+        employee_id: record.employee_id,
+        status: record.status,
+        overtime_hours: otResult.value,
+        notes: record.notes
       });
-
-      if (record.status === 'CLEAR') {
-        if (existing) {
-          await prisma.attendance.delete({ where: { id: existing.id } });
-        }
-      } else if (existing) {
-        await prisma.attendance.update({
-          where: { id: existing.id },
-          data: {
-            status: record.status,
-            overtime_hours: parseFloat(record.overtime_hours || 0),
-            notes: record.notes
-          }
-        });
-      } else {
-        await prisma.attendance.create({
-          data: {
-            company_id: req.user.company_id,
-            employee_id: record.employee_id,
-            date: new Date(date),
-            status: record.status,
-            overtime_hours: parseFloat(record.overtime_hours || 0),
-            notes: record.notes
-          }
-        });
-      }
     }
+
+    // Process all records atomically
+    await prisma.$transaction(async (tx) => {
+      for (const record of normalizedRecords) {
+        const existing = await tx.attendance.findFirst({
+          where: {
+            employee_id: record.employee_id,
+            date: {
+              gte: bounds.start,
+              lte: bounds.end
+            }
+          }
+        });
+
+        if (record.status === 'CLEAR') {
+          if (existing) {
+            await tx.attendance.delete({ where: { id: existing.id } });
+          }
+        } else if (existing) {
+          await tx.attendance.update({
+            where: { id: existing.id },
+            data: {
+              status: record.status,
+              overtime_hours: record.overtime_hours,
+              notes: record.notes
+            }
+          });
+        } else {
+          await tx.attendance.create({
+            data: {
+              company_id: req.user.company_id,
+              employee_id: record.employee_id,
+              date: bounds.start,
+              status: record.status,
+              overtime_hours: record.overtime_hours,
+              notes: record.notes
+            }
+          });
+        }
+      }
+    });
+
     res.status(200).json({ message: 'Attendance recorded successfully' });
   } catch (error) {
     console.error(error);
