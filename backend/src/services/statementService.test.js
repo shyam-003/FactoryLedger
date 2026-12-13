@@ -87,7 +87,7 @@ describe('buildStatementRows', () => {
 
 describe('generateCustomerStatement', () => {
   const company = { name: 'Test Factory', phone: '123', gst_number: 'GST123', city: 'Jodhpur' };
-  const client = { name: 'Acme Co', phone: '456', address: 'MG Road' };
+  const client = { name: 'Acme Co', gst_number: '27CLIENT0001Z5', phone: '456', address: 'MG Road' };
 
   test('builds a workbook with the Customer Statement sheet, omitting Status and Notes columns', async () => {
     const workbook = generateCustomerStatement({
@@ -101,8 +101,10 @@ describe('generateCustomerStatement', () => {
     expect(sheet).toBeDefined();
     expect(sheet.getCell('A1').value).toBe('TEST FACTORY');
     expect(sheet.getCell('A2').value).toBe('CUSTOMER ACCOUNT STATEMENT');
+    expect(sheet.getCell('A11').value).toBe('GST Number');
+    expect(sheet.getCell('C11').value).toBe('27CLIENT0001Z5');
 
-    const headerRow = sheet.getRow(15).values.filter(Boolean);
+    const headerRow = sheet.getRow(19).values.filter(Boolean);
     expect(headerRow).not.toContain('Notes');
     expect(headerRow).not.toContain('Status');
     expect(headerRow).toEqual([
@@ -139,17 +141,17 @@ describe('generateCustomerStatement', () => {
       periodLabel: 'This Month'
     });
     const sheet = workbook.getWorksheet('Customer Statement');
-    // Row 16 is the first row after the header (row 15)
-    expect(sheet.getCell('D16').value).toBe('Balance Brought Forward');
-    expect(sheet.getCell('N16').value).toBe(3000);
+    // Row 20 is the first row after the header (row 19)
+    expect(sheet.getCell('D20').value).toBe('Balance Brought Forward');
+    expect(sheet.getCell('N20').value).toBe(3000);
     // The invoice row after it should carry the balance forward, not restart at 0
-    expect(sheet.getCell('N17').value).toBe(13000);
+    expect(sheet.getCell('N21').value).toBe(13000);
   });
 });
 
 describe('generateVendorStatement', () => {
-  const company = { name: 'Test Factory', phone: '123', gst_number: 'GST123', city: 'Jodhpur' };
-  const vendor = { name: 'Acme Supplies', phone: '456', address: 'MG Road' };
+  const company = { name: 'Test Factory', phone: '123', email: 'ops@factory.in', gst_number: 'GST123', city: 'Jodhpur' };
+  const vendor = { name: 'Acme Supplies', company_name: 'Acme Pvt Ltd', gst_number: '27VENDOR001Z5', phone: '456', address: 'MG Road', notes: 'Preferred' };
 
   test('includes GST columns for purchase bills and dashes for vendor payments', () => {
     const workbook = generateVendorStatement({
@@ -157,6 +159,7 @@ describe('generateVendorStatement', () => {
       client: vendor,
       invoices: [
         invoice({
+          id: 'pur-0001',
           invoice_number: 'BILL-01',
           taxable_amount: 1000,
           cgst_amount: 90,
@@ -168,11 +171,11 @@ describe('generateVendorStatement', () => {
           date: new Date('2026-01-10')
         })
       ],
-      payments: [payment({ amount: 500, payment_date: new Date('2026-01-12') })],
+      payments: [payment({ id: 'vpay-0001', sale_id: 'pur-0001', amount: 500, payment_date: new Date('2026-01-12') })],
       periodLabel: 'All Time'
     });
     const sheet = workbook.getWorksheet('Vendor Statement');
-    const headerRow = sheet.getRow(15).values.filter(Boolean);
+    const headerRow = sheet.getRow(19).values.filter(Boolean);
     expect(headerRow).not.toContain('Notes');
     expect(headerRow).not.toContain('Status');
     expect(headerRow).toContain('Taxable (₹)');
@@ -182,19 +185,238 @@ describe('generateVendorStatement', () => {
     expect(headerRow).toContain('Transport (₹)');
     expect(headerRow).toContain('Round Off (₹)');
 
-    // Row 17 is the purchase bill row (row 16 is opening balance)
-    expect(sheet.getCell('C17').value).toBe('BILL-01');
-    expect(sheet.getCell('F17').value).toBe(1000);
-    expect(sheet.getCell('G17').value).toBe(90);
-    expect(sheet.getCell('H17').value).toBe(90);
-    expect(sheet.getCell('J17').value).toBe(50);
-    expect(sheet.getCell('L17').value).toBe(1230);
+    // Row 21 is the purchase bill row (row 20 is opening balance)
+    expect(sheet.getCell('C21').value).toBe('BILL-01');
+    expect(sheet.getCell('F21').value).toBe(1000);
+    expect(sheet.getCell('G21').value).toBe(90);
+    expect(sheet.getCell('H21').value).toBe(90);
+    expect(sheet.getCell('J21').value).toBe(50);
+    expect(sheet.getCell('L21').value).toBe(1230);
 
-    // Row 18 is the payment row — GST/transport/round-off columns must show dash
+    // Row 22 is the payment row — GST/transport/round-off columns must show dash
     ['F', 'G', 'H', 'I', 'J', 'K'].forEach(col => {
-      expect(sheet.getCell(`${col}18`).value).toBe('—');
+      expect(sheet.getCell(`${col}22`).value).toBe('—');
     });
-    expect(sheet.getCell('M18').value).toBe(500);
+    expect(sheet.getCell('C22').value).toBe('PMT-VPAY-000');
+    expect(sheet.getCell('D22').value).toBe('Payment against BILL-01');
+    expect(sheet.getCell('M22').value).toBe(500);
+  });
+
+  test('stacks FROM above VENDOR DETAILS with GST and horizontal statement info below (no Statement Details box, no Currency)', () => {
+    const workbook = generateVendorStatement({
+      company,
+      client: vendor,
+      invoices: [],
+      payments: [],
+      periodLabel: '01 Apr 2026 – 31 Mar 2027'
+    });
+    const sheet = workbook.getWorksheet('Vendor Statement');
+
+    // FROM box (rows 4-7): Company Name, GST Number, Address (no Phone, no Email)
+    expect(sheet.getCell('A4').value).toBe('FROM (COMPANY DETAILS)');
+    expect(sheet.getCell('A5').value).toBe('Company Name');
+    expect(sheet.getCell('C5').value).toBe('Test Factory');
+    expect(sheet.getCell('A6').value).toBe('GST Number');
+    expect(sheet.getCell('C6').value).toBe('GST123');
+    expect(sheet.getCell('A7').value).toBe('Address');
+    expect(sheet.getCell('C7').value).toBe('Jodhpur');
+
+    // VENDOR DETAILS box (rows 9-12): Vendor Name, GST Number, Address (no Company Name, Phone, Notes)
+    expect(sheet.getCell('A9').value).toBe('VENDOR DETAILS');
+    expect(sheet.getCell('A10').value).toBe('Vendor Name');
+    expect(sheet.getCell('C10').value).toBe('Acme Supplies');
+    expect(sheet.getCell('A11').value).toBe('GST Number');
+    expect(sheet.getCell('C11').value).toBe('27VENDOR001Z5');
+    expect(sheet.getCell('A12').value).toBe('Address');
+    expect(sheet.getCell('C12').value).toBe('MG Road');
+
+    // No side-by-side STATEMENT DETAILS box in column F
+    expect(sheet.getCell('F4').value).toBeNull();
+
+    // Horizontal simple text row below Vendor (row 14) with Statement Period & Generated On, no Currency
+    const infoText = String(sheet.getCell('A14').value || '');
+    expect(infoText).toContain('Statement Period: 01 Apr 2026 – 31 Mar 2027');
+    expect(infoText).toContain('Generated On:');
+    expect(infoText).not.toContain('Currency');
+    expect(sheet.getCell('A14').border).toBeUndefined();
+
+    // Summary cards at rows 16-17, table header at row 19, printTitlesRow updated
+    expect(sheet.getCell('A16').value).toBe('Taxable Value');
+    expect(sheet.getCell('A19').value).toBe('Date');
+    expect(sheet.pageSetup.printTitlesRow).toBe('19:19');
+  });
+
+  test('never creates extra columns beyond the selected columns count', () => {
+    // 3 columns selected with all 5 summary cards -> wraps cards within cols A..C only
+    const threeColWb = generateVendorStatement({
+      company,
+      client: vendor,
+      invoices: [invoice({ id: 'p1', invoice_number: 'B-1', total_amount: 500, taxable_amount: 500 })],
+      payments: [],
+      openingBalance: 100,
+      periodLabel: 'This Month',
+      columns: 'date,reference,balance'
+    });
+    const threeSheet = threeColWb.getWorksheet('Vendor Statement');
+    expect(threeSheet.columnCount).toBe(3);
+    // Summary cards wrap into 2 rows (rows 16-17 = 3 cards, rows 18-19 = 2 cards), table header at row 21
+    expect(threeSheet.getCell('A16').value).toBe('Taxable Value');
+    expect(threeSheet.getCell('B16').value).toBe('Total GST');
+    expect(threeSheet.getCell('C16').value).toBe('Total Purchase Value');
+    expect(threeSheet.getCell('A18').value).toBe('Total Paid');
+    expect(threeSheet.getCell('C18').value).toBe('Outstanding Balance');
+    expect(threeSheet.getCell('D16').value).toBeNull();
+    expect(threeSheet.getRow(21).values.filter(Boolean)).toEqual(['Date', 'Reference', 'Running Balance (₹)']);
+    expect(threeSheet.pageSetup.printTitlesRow).toBe('21:21');
+
+    // 5 columns selected with 5 summary cards -> all 5 cards fit on 1 row across A..E, zero extra cols
+    const fiveColWb = generateVendorStatement({
+      company,
+      client: vendor,
+      invoices: [],
+      payments: [],
+      periodLabel: 'This Month',
+      columns: 'date,type,reference,debit,balance'
+    });
+    const fiveSheet = fiveColWb.getWorksheet('Vendor Statement');
+    expect(fiveSheet.columnCount).toBe(5);
+    expect(fiveSheet.getCell('A16').value).toBe('Taxable Value');
+    expect(fiveSheet.getCell('E16').value).toBe('Outstanding Balance');
+    expect(fiveSheet.getCell('F16').value).toBeNull();
+    expect(fiveSheet.getRow(19).values.filter(Boolean)).toEqual([
+      'Date', 'Type', 'Reference', 'Debit (₹)', 'Running Balance (₹)'
+    ]);
+  });
+
+  test('supports customizing which fields and summary cards appear in the header (subset and none)', () => {
+    const subsetWb = generateVendorStatement({
+      company,
+      client: vendor,
+      invoices: [invoice({ id: 'p1', invoice_number: 'B-1', total_amount: 500, taxable_amount: 500 })],
+      payments: [],
+      openingBalance: 100,
+      periodLabel: 'This Month',
+      headerFields: 'company_name,party_name,statement_period,summary_total_value,summary_outstanding'
+    });
+    const subsetSheet = subsetWb.getWorksheet('Vendor Statement');
+
+    // FROM (rows 4-5), gap row 6, VENDOR DETAILS (rows 7-8), gap row 9, Statement info row 10
+    expect(subsetSheet.getCell('A4').value).toBe('FROM (COMPANY DETAILS)');
+    expect(subsetSheet.getCell('A5').value).toBe('Company Name');
+    expect(subsetSheet.getCell('A7').value).toBe('VENDOR DETAILS');
+    expect(subsetSheet.getCell('A8').value).toBe('Vendor Name');
+    expect(subsetSheet.getCell('A10').value).toBe('Statement Period: This Month');
+    // Only the 2 selected summary cards at rows 12-13 (A:B and C:D)
+    expect(subsetSheet.getCell('A12').value).toBe('Total Purchase Value');
+    expect(subsetSheet.getCell('A13').value).toBe(500);
+    expect(subsetSheet.getCell('C12').value).toBe('Outstanding Balance');
+    expect(subsetSheet.getCell('C13').value).toBe(600);
+    expect(subsetSheet.getCell('E12').value).toBeNull();
+    // Table header at row 15, opening balance at row 16
+    expect(subsetSheet.getCell('A15').value).toBe('Date');
+    expect(subsetSheet.getCell('D16').value).toBe('Balance Brought Forward');
+    expect(subsetSheet.getCell('N16').value).toBe(100);
+    expect(subsetSheet.pageSetup.printTitlesRow).toBe('15:15');
+
+    // Omitting all summary cards shifts the table straight up below the horizontal info row
+    const noCardsWb = generateVendorStatement({
+      company,
+      client: vendor,
+      invoices: [],
+      payments: [],
+      periodLabel: 'This Month',
+      headerFields: 'company_name,party_name,statement_period'
+    });
+    const noCardsSheet = noCardsWb.getWorksheet('Vendor Statement');
+    expect(noCardsSheet.getCell('A10').value).toBe('Statement Period: This Month');
+    expect(noCardsSheet.getCell('A12').value).toBe('Date');
+    expect(noCardsSheet.pageSetup.printTitlesRow).toBe('12:12');
+
+    // Hiding all header details and summary cards ("none")
+    const noneWb = generateVendorStatement({
+      company,
+      client: vendor,
+      invoices: [],
+      payments: [],
+      periodLabel: 'All Time',
+      headerFields: 'none'
+    });
+    const noneSheet = noneWb.getWorksheet('Vendor Statement');
+    expect(noneSheet.getCell('A4').value).toBe('Date');
+    expect(noneSheet.pageSetup.printTitlesRow).toBe('4:4');
+  });
+
+  test('renders vendor Credit Notes (including legacy DEBIT_NOTE records) as credits with negated tax values and vendor payment phrasing', () => {
+    const workbook = generateVendorStatement({
+      company,
+      client: vendor,
+      invoices: [
+        invoice({
+          id: 'p-1',
+          document_type: 'INVOICE',
+          invoice_number: 'BILL-10',
+          taxable_amount: 10000,
+          cgst_amount: 900,
+          sgst_amount: 900,
+          total_amount: 11800,
+          date: new Date('2026-04-01')
+        }),
+        invoice({
+          id: 'cn-1',
+          document_type: 'DEBIT_NOTE',
+          invoice_number: 'CN-01',
+          work_description: 'Damaged goods return',
+          taxable_amount: 1000,
+          cgst_amount: 90,
+          sgst_amount: 90,
+          total_amount: 1180,
+          date: new Date('2026-04-02')
+        })
+      ],
+      payments: [
+        payment({
+          id: 'vp-1',
+          sale_id: null,
+          sale_ids: [],
+          amount: 5000,
+          payment_method: 'NEFT',
+          payment_date: new Date('2026-04-03')
+        }),
+        payment({
+          id: 'vp-2',
+          sale_id: 'older-bill-id',
+          invoice_refs: ['OLD-BILL-99'],
+          amount: 1000,
+          payment_method: 'UPI',
+          payment_date: new Date('2026-04-04')
+        })
+      ],
+      openingBalance: 0,
+      periodLabel: 'April 2026'
+    });
+
+    const sheet = workbook.getWorksheet('Vendor Statement');
+    // Row 22 = Credit Note: Type='Credit Note', negated taxable/GST, Credit=1180, Balance=10620
+    expect(sheet.getCell('B22').value).toBe('Credit Note');
+    expect(sheet.getCell('F22').value).toBe(-1000);
+    expect(sheet.getCell('L22').value).toBeNull();
+    expect(sheet.getCell('M22').value).toBe(1180);
+    expect(sheet.getCell('N22').value).toBe(10620);
+
+    // Row 23 = Unallocated vendor payment: PMT prefix and "Payment made" description
+    expect(sheet.getCell('C23').value).toBe('PMT-VP-1');
+    expect(sheet.getCell('D23').value).toBe('Payment made');
+    expect(sheet.getCell('M23').value).toBe(5000);
+    expect(sheet.getCell('N23').value).toBe(5620);
+
+    // Row 24 = Payment with explicit invoice_refs
+    expect(sheet.getCell('D24').value).toBe('Payment against OLD-BILL-99');
+    expect(sheet.getCell('N24').value).toBe(4620);
+
+    // Summary cards at row 17: Total Purchase Value = 10620, Total Paid = 6000, Outstanding = 4620
+    expect(sheet.getCell('E17').value).toBe(10620);
+    expect(sheet.getCell('G17').value).toBe(6000);
+    expect(sheet.getCell('I17').value).toBe(4620);
   });
 });
 
@@ -289,7 +511,7 @@ describe('generateLedgerStatement', () => {
     expect(sheet.getCell('A1').value).toBe('TEST FACTORY');
     expect(sheet.getCell('A2').value).toBe('MASTER BUSINESS LEDGER & DAYBOOK');
 
-    const headerRow = sheet.getRow(15).values.filter(Boolean);
+    const headerRow = sheet.getRow(14).values.filter(Boolean);
     expect(headerRow).toEqual([
       'Date',
       'Type',
@@ -309,13 +531,13 @@ describe('generateLedgerStatement', () => {
       'Running Balance (₹)'
     ]);
 
-    // Row 17 = SALE -> populated GST values
-    expect(sheet.getCell('F17').value).toBe(42372.88);
-    expect(sheet.getCell('G17').value).toBe(3813.56);
-    expect(sheet.getCell('H17').value).toBe(3813.56);
+    // Row 16 = SALE -> populated GST values
+    expect(sheet.getCell('F16').value).toBe(42372.88);
+    expect(sheet.getCell('G16').value).toBe(3813.56);
+    expect(sheet.getCell('H16').value).toBe(3813.56);
 
-    // Rows 18 (PAYMENT_IN), 19 (EXPENSE), 20 (SALARY) -> dashes in F..K
-    [18, 19, 20].forEach(rowNum => {
+    // Rows 17 (PAYMENT_IN), 18 (EXPENSE), 19 (SALARY) -> dashes in F..K
+    [17, 18, 19].forEach(rowNum => {
       ['F', 'G', 'H', 'I', 'J', 'K'].forEach(col => {
         expect(sheet.getCell(`${col}${rowNum}`).value).toBe('—');
       });
@@ -355,7 +577,7 @@ describe('generateSalesStatement & generatePurchasesStatement GST columns', () =
     });
 
     const sheet = workbook.getWorksheet('Sales Report');
-    const headerRow = sheet.getRow(15).values.filter(Boolean);
+    const headerRow = sheet.getRow(14).values.filter(Boolean);
     expect(headerRow).toEqual([
       'Date',
       'Invoice #',
@@ -373,13 +595,13 @@ describe('generateSalesStatement & generatePurchasesStatement GST columns', () =
       'Payment Method',
       'Status'
     ]);
-    expect(sheet.getCell('B16').value).toBe('INV-2026-01');
-    expect(sheet.getCell('E16').value).toBe(1000.5);
-    expect(sheet.getCell('F16').value).toBe(90.05);
-    expect(sheet.getCell('G16').value).toBe(90.05);
-    expect(sheet.getCell('I16').value).toBe(50);
-    expect(sheet.getCell('J16').value).toBe(0.4);
-    expect(sheet.getCell('K16').value).toBe(1231);
+    expect(sheet.getCell('B15').value).toBe('INV-2026-01');
+    expect(sheet.getCell('E15').value).toBe(1000.5);
+    expect(sheet.getCell('F15').value).toBe(90.05);
+    expect(sheet.getCell('G15').value).toBe(90.05);
+    expect(sheet.getCell('I15').value).toBe(50);
+    expect(sheet.getCell('J15').value).toBe(0.4);
+    expect(sheet.getCell('K15').value).toBe(1231);
   });
 
   test('exports Purchases Report with invoice number, GST, transport, and round-off columns', () => {
@@ -411,7 +633,7 @@ describe('generateSalesStatement & generatePurchasesStatement GST columns', () =
     });
 
     const sheet = workbook.getWorksheet('Purchases Report');
-    const headerRow = sheet.getRow(15).values.filter(Boolean);
+    const headerRow = sheet.getRow(14).values.filter(Boolean);
     expect(headerRow).toEqual([
       'Date',
       'Invoice #',
@@ -429,12 +651,12 @@ describe('generateSalesStatement & generatePurchasesStatement GST columns', () =
       'Pending (₹)',
       'Status'
     ]);
-    expect(sheet.getCell('B16').value).toBe('BILL-88');
-    expect(sheet.getCell('F16').value).toBe(2000);
-    expect(sheet.getCell('I16').value).toBe(360);
-    expect(sheet.getCell('J16').value).toBe(100.25);
-    expect(sheet.getCell('K16').value).toBe(-0.25);
-    expect(sheet.getCell('L16').value).toBe(2460);
+    expect(sheet.getCell('B15').value).toBe('BILL-88');
+    expect(sheet.getCell('F15').value).toBe(2000);
+    expect(sheet.getCell('I15').value).toBe(360);
+    expect(sheet.getCell('J15').value).toBe(100.25);
+    expect(sheet.getCell('K15').value).toBe(-0.25);
+    expect(sheet.getCell('L15').value).toBe(2460);
   });
 
   test('exports only selected columns when columns param excludes IGST and Round Off', () => {
@@ -467,7 +689,8 @@ describe('generateSalesStatement & generatePurchasesStatement GST columns', () =
     });
 
     const sheet = workbook.getWorksheet('Sales Report');
-    const headerRow = sheet.getRow(15).values.filter(Boolean);
+    expect(sheet.columnCount).toBe(8);
+    const headerRow = sheet.getRow(14).values.filter(Boolean);
     expect(headerRow).toEqual([
       'Date',
       'Invoice #',
@@ -480,16 +703,16 @@ describe('generateSalesStatement & generatePurchasesStatement GST columns', () =
     ]);
     expect(headerRow).not.toContain('IGST (₹)');
     expect(headerRow).not.toContain('Round Off (₹)');
-    // Row 16 data cells align with filtered columns: D=Taxable, E=CGST, F=SGST, G=Total
-    expect(sheet.getCell('B16').value).toBe('INV-101');
+    // Row 15 data cells align with filtered columns: D=Taxable, E=CGST, F=SGST, G=Total
+    expect(sheet.getCell('B15').value).toBe('INV-101');
+    expect(sheet.getCell('D15').value).toBe(1000);
+    expect(sheet.getCell('E15').value).toBe(90);
+    expect(sheet.getCell('F15').value).toBe(90);
+    expect(sheet.getCell('G15').value).toBe(1230);
+    // Row 16 TOTAL row aligns under the filtered numeric columns
+    expect(sheet.getCell('A16').value).toBe('TOTAL');
     expect(sheet.getCell('D16').value).toBe(1000);
-    expect(sheet.getCell('E16').value).toBe(90);
-    expect(sheet.getCell('F16').value).toBe(90);
     expect(sheet.getCell('G16').value).toBe(1230);
-    // Row 17 TOTAL row aligns under the filtered numeric columns
-    expect(sheet.getCell('A17').value).toBe('TOTAL');
-    expect(sheet.getCell('D17').value).toBe(1000);
-    expect(sheet.getCell('G17').value).toBe(1230);
   });
 
   test('customer statement respects selected columns without breaking opening balance row', () => {
@@ -519,7 +742,8 @@ describe('generateSalesStatement & generatePurchasesStatement GST columns', () =
     });
 
     const sheet = workbook.getWorksheet('Customer Statement');
-    const headerRow = sheet.getRow(15).values.filter(Boolean);
+    expect(sheet.columnCount).toBe(8);
+    const headerRow = sheet.getRow(19).values.filter(Boolean);
     expect(headerRow).toEqual([
       'Date',
       'Reference',
@@ -530,12 +754,12 @@ describe('generateSalesStatement & generatePurchasesStatement GST columns', () =
       'Debit (₹)',
       'Running Balance (₹)'
     ]);
-    // Opening row (row 16): C=Balance Brought Forward, H=500
-    expect(sheet.getCell('C16').value).toBe('Balance Brought Forward');
-    expect(sheet.getCell('H16').value).toBe(500);
-    // Data row (row 17): G=11800, H=12300
-    expect(sheet.getCell('G17').value).toBe(11800);
-    expect(sheet.getCell('H17').value).toBe(12300);
+    // Opening row (row 20): C=Balance Brought Forward, H=500
+    expect(sheet.getCell('C20').value).toBe('Balance Brought Forward');
+    expect(sheet.getCell('H20').value).toBe(500);
+    // Data row (row 21): G=11800, H=12300
+    expect(sheet.getCell('G21').value).toBe(11800);
+    expect(sheet.getCell('H21').value).toBe(12300);
   });
 
   test('subtracts Credit Note values in Sales Report and Customer Statement Excel exports', () => {
@@ -584,17 +808,17 @@ describe('generateSalesStatement & generatePurchasesStatement GST columns', () =
     });
 
     const salesSheet = salesWb.getWorksheet('Sales Report');
-    // Row 17 = Credit Note -> negative values + CREDIT NOTE badge
-    expect(salesSheet.getCell('E17').value).toBe(-2000);
-    expect(salesSheet.getCell('F17').value).toBe(-180);
-    expect(salesSheet.getCell('G17').value).toBe(-180);
-    expect(salesSheet.getCell('K17').value).toBe(-2360);
-    expect(salesSheet.getCell('O17').value).toBe('CREDIT NOTE');
-    // Row 18 = TOTAL -> Net Taxable 8000, Net CGST 720, Net SGST 720, Net Sales 9440
-    expect(salesSheet.getCell('E18').value).toBe(8000);
-    expect(salesSheet.getCell('F18').value).toBe(720);
-    expect(salesSheet.getCell('G18').value).toBe(720);
-    expect(salesSheet.getCell('K18').value).toBe(9440);
+    // Row 16 = Credit Note -> negative values + CREDIT NOTE badge
+    expect(salesSheet.getCell('E16').value).toBe(-2000);
+    expect(salesSheet.getCell('F16').value).toBe(-180);
+    expect(salesSheet.getCell('G16').value).toBe(-180);
+    expect(salesSheet.getCell('K16').value).toBe(-2360);
+    expect(salesSheet.getCell('O16').value).toBe('CREDIT NOTE');
+    // Row 17 = TOTAL -> Net Taxable 8000, Net CGST 720, Net SGST 720, Net Sales 9440
+    expect(salesSheet.getCell('E17').value).toBe(8000);
+    expect(salesSheet.getCell('F17').value).toBe(720);
+    expect(salesSheet.getCell('G17').value).toBe(720);
+    expect(salesSheet.getCell('K17').value).toBe(9440);
 
     const custWb = generateCustomerStatement({
       company: { name: 'Test Factory' },
@@ -631,11 +855,11 @@ describe('generateSalesStatement & generatePurchasesStatement GST columns', () =
     });
 
     const custSheet = custWb.getWorksheet('Customer Statement');
-    // Row 18 = Credit Note: Type='Credit Note', Credit=2360, Running Balance=9440
-    expect(custSheet.getCell('B18').value).toBe('Credit Note');
-    expect(custSheet.getCell('F18').value).toBe(-2000);
-    expect(custSheet.getCell('M18').value).toBe(2360);
-    expect(custSheet.getCell('N18').value).toBe(9440);
+    // Row 22 = Credit Note: Type='Credit Note', Credit=2360, Running Balance=9440
+    expect(custSheet.getCell('B22').value).toBe('Credit Note');
+    expect(custSheet.getCell('F22').value).toBe(-2000);
+    expect(custSheet.getCell('M22').value).toBe(2360);
+    expect(custSheet.getCell('N22').value).toBe(9440);
   });
 
   test('renders Refund rows in Debit column and nets refunds out of Total Received/Paid in account statements', () => {
@@ -673,19 +897,19 @@ describe('generateSalesStatement & generatePurchasesStatement GST columns', () =
     });
 
     const sheet = custWb.getWorksheet('Customer Statement');
-    // Row 17 = Invoice (Debit 10000, Balance 10000)
-    expect(sheet.getCell('L17').value).toBe(10000);
-    expect(sheet.getCell('N17').value).toBe(10000);
-    // Row 18 = Payment (Credit 15000, Balance -5000)
-    expect(sheet.getCell('M18').value).toBe(15000);
-    expect(sheet.getCell('N18').value).toBe(-5000);
-    // Row 19 = Refund (Type='Refund', Debit 5000, Balance 0)
-    expect(sheet.getCell('B19').value).toBe('Refund');
-    expect(sheet.getCell('L19').value).toBe(5000);
-    expect(sheet.getCell('M19').value).toBeNull();
-    expect(sheet.getCell('N19').value).toBe(0);
-    // Summary cards: Total Received = 10000 (15000 - 5000), Outstanding = 0
-    expect(sheet.getCell('G13').value).toBe(10000);
-    expect(sheet.getCell('I13').value).toBe(0);
+    // Row 21 = Invoice (Debit 10000, Balance 10000)
+    expect(sheet.getCell('L21').value).toBe(10000);
+    expect(sheet.getCell('N21').value).toBe(10000);
+    // Row 22 = Payment (Credit 15000, Balance -5000)
+    expect(sheet.getCell('M22').value).toBe(15000);
+    expect(sheet.getCell('N22').value).toBe(-5000);
+    // Row 23 = Refund (Type='Refund', Debit 5000, Balance 0)
+    expect(sheet.getCell('B23').value).toBe('Refund');
+    expect(sheet.getCell('L23').value).toBe(5000);
+    expect(sheet.getCell('M23').value).toBeNull();
+    expect(sheet.getCell('N23').value).toBe(0);
+    // Summary cards at row 17: Total Received = 10000 (15000 - 5000), Outstanding = 0
+    expect(sheet.getCell('G17').value).toBe(10000);
+    expect(sheet.getCell('I17').value).toBe(0);
   });
 });

@@ -145,7 +145,7 @@ export default function RefundDialog({ isOpen, onClose, partyType = 'client', pa
         <p className="text-xs text-muted-foreground">
           {isClient
             ? 'Record money returned back to this client (e.g. returning excess advance or settling a credit note).'
-            : 'Record money received back from this vendor (e.g. refund of advance paid or settlement of a debit note).'}
+            : 'Record money received back from this vendor (e.g. refund of advance paid or settlement of a credit note).'}
         </p>
 
         <div className="grid grid-cols-2 gap-4">

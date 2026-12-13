@@ -360,7 +360,7 @@ async function getUnifiedDaybookEntries(prisma, { company_id, startDate, endDate
     });
   }
 
-  // Purchases & Purchase Debit Notes
+  // Purchases & Purchase Credit Notes
   for (const pur of purchases) {
     const isNote = pur.document_type === 'DEBIT_NOTE' || pur.document_type === 'CREDIT_NOTE';
     const sign = isNote ? -1 : 1;
@@ -368,13 +368,13 @@ async function getUnifiedDaybookEntries(prisma, { company_id, startDate, endDate
       id: pur.id,
       date: pur.date,
       type: 'PURCHASE',
-      document_type: pur.document_type || 'INVOICE',
-      type_label: isNote ? 'Purchase Debit Note' : 'Purchase Bill',
-      category: isNote ? 'Debit Note' : (pur.category || 'Purchase'),
-      reference: pur.invoice_number || shortRef(isNote ? 'DN' : 'PUR', pur.id),
+      document_type: isNote ? 'CREDIT_NOTE' : (pur.document_type || 'INVOICE'),
+      type_label: isNote ? 'Purchase Credit Note' : 'Purchase Bill',
+      category: isNote ? 'Credit Note' : (pur.category || 'Purchase'),
+      reference: pur.invoice_number || shortRef(isNote ? 'CN' : 'PUR', pur.id),
       party: pur.vendor?.name || pur.vendor?.company_name || 'Vendor',
       party_id: pur.vendor_id,
-      description: pur.description || pur.category || (isNote ? 'Purchase debit note' : 'Purchase bill'),
+      description: pur.description || pur.category || (isNote ? 'Purchase credit note' : 'Purchase bill'),
       taxable_amount: round2(sign * (pur.taxable_amount || pur.total_amount)),
       cgst_amount: round2(sign * (pur.cgst_amount || 0)),
       sgst_amount: round2(sign * (pur.sgst_amount || 0)),
@@ -385,7 +385,7 @@ async function getUnifiedDaybookEntries(prisma, { company_id, startDate, endDate
       debit: null,
       credit: null,
       payment_method: '—',
-      status: isNote ? 'DEBIT_NOTE' : (pur.status || 'PENDING'),
+      status: isNote ? 'CREDIT_NOTE' : (pur.status || 'PENDING'),
       notes: pur.notes || '',
       sort_tier: 1
     });

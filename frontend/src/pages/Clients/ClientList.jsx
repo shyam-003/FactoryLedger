@@ -22,6 +22,7 @@ export default function ClientList() {
   const [formData, setFormData] = useState({
     name: '',
     company_name: '',
+    gst_number: '',
     phone: '',
     address: '',
     notes: ''
@@ -55,7 +56,7 @@ export default function ClientList() {
       await api.post('/clients', formData);
       toast.success('Client saved successfully.');
       setIsModalOpen(false);
-      setFormData({ name: '', company_name: '', phone: '', address: '', notes: '' });
+      setFormData({ name: '', company_name: '', gst_number: '', phone: '', address: '', notes: '' });
       fetchClients();
     } catch (error) {
       console.error('Failed to add client', error);
@@ -85,9 +86,10 @@ export default function ClientList() {
     }
   };
 
-  const filteredClients = clients.filter(c => 
-    c.name.toLowerCase().includes(search.toLowerCase()) || 
-    (c.company_name && c.company_name.toLowerCase().includes(search.toLowerCase()))
+  const filteredClients = clients.filter(c =>
+    c.name.toLowerCase().includes(search.toLowerCase()) ||
+    (c.company_name && c.company_name.toLowerCase().includes(search.toLowerCase())) ||
+    (c.gst_number && c.gst_number.toLowerCase().includes(search.toLowerCase()))
   );
 
   return (
@@ -105,7 +107,7 @@ export default function ClientList() {
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input 
               type="search" 
-              placeholder="Search clients..." 
+              placeholder="Search clients by name, company, or GST..." 
               className="pl-9"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -118,6 +120,7 @@ export default function ClientList() {
               <thead className="text-xs text-muted-foreground bg-muted/50 uppercase border-b border-border">
                 <tr>
                   <th className="px-6 py-3 font-medium">Client</th>
+                  <th className="px-6 py-3 font-medium">GST Number</th>
                   <th className="px-6 py-3 font-medium">Phone</th>
                   <th className="px-6 py-3 font-medium text-right">Total Work</th>
                   <th className="px-6 py-3 font-medium text-right">Pending Balance</th>
@@ -126,9 +129,9 @@ export default function ClientList() {
               </thead>
               <tbody className="divide-y divide-border">
                 {loading ? (
-                  <tr><td colSpan="5" className="px-6 py-8 text-center text-muted-foreground">Loading...</td></tr>
+                  <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">Loading...</td></tr>
                 ) : filteredClients.length === 0 ? (
-                  <tr><td colSpan="5" className="px-6 py-8 text-center text-muted-foreground">No clients found</td></tr>
+                  <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">No clients found</td></tr>
                 ) : (
                   filteredClients.map(client => (
                     <tr key={client.id} className="bg-card hover:bg-muted/50 transition-colors">
@@ -136,6 +139,7 @@ export default function ClientList() {
                         <div className="font-medium text-foreground">{client.name}</div>
                         {client.company_name && <div className="text-xs text-muted-foreground mt-0.5">{client.company_name}</div>}
                       </td>
+                      <td className="px-6 py-4 text-muted-foreground font-mono text-xs">{client.gst_number || '-'}</td>
                       <td className="px-6 py-4 text-muted-foreground">{client.phone || '-'}</td>
                       <td className="px-6 py-4 text-right">₹{client.total_work_value?.toLocaleString('en-IN') || 0}</td>
                       <td className="px-6 py-4 text-right whitespace-nowrap">
@@ -203,6 +207,16 @@ export default function ClientList() {
               id="company_name" 
               value={formData.company_name} 
               onChange={e => setFormData({...formData, company_name: e.target.value})} 
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="gst_number">GST Number</Label>
+            <Input
+              id="gst_number"
+              placeholder="22AAAAA0000A1Z5"
+              className="font-mono uppercase"
+              value={formData.gst_number}
+              onChange={e => setFormData({ ...formData, gst_number: e.target.value.toUpperCase() })}
             />
           </div>
           <div className="space-y-2">

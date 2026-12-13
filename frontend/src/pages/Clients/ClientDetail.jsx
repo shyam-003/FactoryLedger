@@ -1,5 +1,5 @@
 import { format } from 'date-fns';
-import { ArrowDownRight, ArrowLeft, Banknote, Building, Clock, Edit2, FileSpreadsheet, HandCoins, Lock, MapPin, Pencil, Phone, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowDownRight, ArrowLeft, Banknote, Building, Clock, Edit2, FileSpreadsheet, HandCoins, Lock, MapPin, Pencil, Phone, ReceiptText, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Link, useParams } from 'react-router-dom';
@@ -48,6 +48,7 @@ export default function ClientDetail() {
   const [editForm, setEditForm] = useState({
     name: '',
     company_name: '',
+    gst_number: '',
     phone: '',
     address: '',
     notes: ''
@@ -61,6 +62,7 @@ export default function ClientDetail() {
       setEditForm({
         name: response.data.name || '',
         company_name: response.data.company_name || '',
+        gst_number: response.data.gst_number || '',
         phone: response.data.phone || '',
         address: response.data.address || '',
         notes: response.data.notes || ''
@@ -202,8 +204,9 @@ export default function ClientDetail() {
           </Link>
           <div>
             <h1 className="text-3xl font-bold tracking-tight">{client.name}</h1>
-            <p className="text-muted-foreground mt-1 text-sm flex items-center space-x-4">
+            <p className="text-muted-foreground mt-1 text-sm flex flex-wrap items-center gap-x-4 gap-y-1">
               {client.company_name && <span className="flex items-center"><Building size={14} className="mr-1" /> {client.company_name}</span>}
+              {client.gst_number && <span className="flex items-center font-mono text-xs"><ReceiptText size={14} className="mr-1" /> GST: {client.gst_number}</span>}
               {client.phone && <span className="flex items-center"><Phone size={14} className="mr-1" /> {client.phone}</span>}
               {client.address && <span className="flex items-center"><MapPin size={14} className="mr-1" /> {client.address}</span>}
             </p>
@@ -460,6 +463,16 @@ export default function ClientDetail() {
               id="company_name"
               value={editForm.company_name}
               onChange={e => setEditForm({ ...editForm, company_name: e.target.value })}
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="gst_number">GST Number</Label>
+            <Input
+              id="gst_number"
+              placeholder="22AAAAA0000A1Z5"
+              className="font-mono uppercase"
+              value={editForm.gst_number}
+              onChange={e => setEditForm({ ...editForm, gst_number: e.target.value.toUpperCase() })}
             />
           </div>
           <div className="space-y-2">

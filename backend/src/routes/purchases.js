@@ -77,7 +77,7 @@ router.get('/', async (req, res) => {
       orderBy: [{ date: 'desc' }, { created_at: 'desc' }],
       include: {
         vendor: {
-          select: { name: true, company_name: true }
+          select: { name: true, company_name: true, gst_number: true }
         }
       }
     });
@@ -132,7 +132,8 @@ router.get('/export', async (req, res) => {
       summary,
       periodLabel,
       timezone: tz,
-      columns: req.query.columns
+      columns: req.query.columns,
+      headerFields: req.query.header_fields
     });
 
     const filename = buildExportFilename(company.name, 'Purchases Report');
@@ -179,8 +180,8 @@ router.post('/', async (req, res) => {
   } = req.body;
 
   const normalizedDocType = String(document_type || 'INVOICE').toUpperCase();
-  const isDebitNote = normalizedDocType === 'DEBIT_NOTE' || normalizedDocType === 'CREDIT_NOTE';
-  const docType = isDebitNote ? 'DEBIT_NOTE' : 'INVOICE';
+  const isCreditNote = normalizedDocType === 'CREDIT_NOTE' || normalizedDocType === 'DEBIT_NOTE';
+  const docType = isCreditNote ? 'CREDIT_NOTE' : 'INVOICE';
 
   if (!vendor_id) {
     console.error('[BACKEND] Error: vendor_id is missing!');
@@ -207,13 +208,13 @@ router.post('/', async (req, res) => {
   }
   const breakdown = breakdownResult.value;
 
-  const paidInput = isDebitNote || paid_amount === undefined || paid_amount === null || paid_amount === '' ? 0 : paid_amount;
+  const paidInput = isCreditNote || paid_amount === undefined || paid_amount === null || paid_amount === '' ? 0 : paid_amount;
   const paidResult = parseAmount(paidInput, { allowZero: true, fieldName: 'Paid amount' });
   if (paidResult.error) {
     return res.status(400).json({ error: paidResult.error });
   }
   const parsedTotal = breakdown.total_amount;
-  const parsedPaid = isDebitNote ? 0 : paidResult.value;
+  const parsedPaid = isCreditNote ? 0 : paidResult.value;
   if (parsedPaid > parsedTotal) {
     return res.status(400).json({ error: 'Paid amount must be between zero and total amount' });
   }
@@ -274,7 +275,7 @@ router.post('/', async (req, res) => {
           vendor_id,
           document_type: docType,
           invoice_number: trimmedInvoiceNumber,
-          category: category || (isDebitNote ? 'Debit Note' : 'Miscellaneous'),
+          category: category || (isCreditNote ? 'Credit Note' : 'Miscellaneous'),
           description: trimmedDescription,
           taxable_amount: breakdown.taxable_amount,
           cgst_rate: breakdown.cgst_rate,
@@ -287,16 +288,16 @@ router.post('/', async (req, res) => {
           round_off: breakdown.round_off,
           total_amount: parsedTotal,
           paid_amount: 0,
-          pending_amount: isDebitNote ? 0 : parsedTotal,
-          payment_method: isDebitNote ? null : payment_method,
-          status: isDebitNote ? 'DEBIT_NOTE' : 'PENDING',
+          pending_amount: isCreditNote ? 0 : parsedTotal,
+          payment_method: isCreditNote ? null : payment_method,
+          status: isCreditNote ? 'CREDIT_NOTE' : 'PENDING',
           date: date ? new Date(date) : undefined,
           notes
         }
       });
       // console.log('[BACKEND] Purchase created inside transaction:', newPurchase.id);
 
-      if (!isDebitNote && parsedPaid > 0) {
+      if (!isCreditNote && parsedPaid > 0) {
         await recordVendorPayment({
           company_id: req.user.company_id,
           vendor_id,
@@ -349,7 +350,7 @@ router.post('/:id/payments', async (req, res) => {
     });
     if (!purchase) return res.status(404).json({ error: 'Purchase not found' });
     if (isPurchaseNote(purchase)) {
-      return res.status(400).json({ error: 'Cannot record a payment against a Debit Note' });
+      return res.status(400).json({ error: 'Cannot record a payment against a Credit Note' });
     }
     if (!purchase.vendor?.is_active) return res.status(400).json({ error: 'Vendor is not active' });
     if (payment_date && startOfDay(payment_date) < startOfDay(purchase.date)) {
@@ -464,11 +465,11 @@ router.put('/:id', async (req, res) => {
       if (!requireNotFutureDate(res, date, 'Purchase date')) return;
     }
 
-    const isDebitNote = isPurchaseNote(purchase);
-    const needsAllocationTrim = !isDebitNote && newTotal < round2(purchase.paid_amount) - AMOUNT_EPSILON;
-    const newPending = isDebitNote ? 0 : Math.max(0, round2(newTotal - purchase.paid_amount));
-    let newStatus = isDebitNote ? 'DEBIT_NOTE' : 'PENDING';
-    if (!isDebitNote) {
+    const isCreditNote = isPurchaseNote(purchase);
+    const needsAllocationTrim = !isCreditNote && newTotal < round2(purchase.paid_amount) - AMOUNT_EPSILON;
+    const newPending = isCreditNote ? 0 : Math.max(0, round2(newTotal - purchase.paid_amount));
+    let newStatus = isCreditNote ? 'CREDIT_NOTE' : 'PENDING';
+    if (!isCreditNote) {
       if (newPending <= AMOUNT_EPSILON) newStatus = 'PAID';
       else if (purchase.paid_amount > AMOUNT_EPSILON) newStatus = 'PARTIAL';
     }

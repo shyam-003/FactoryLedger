@@ -74,7 +74,7 @@ router.get('/', async (req, res) => {
       orderBy: [{ date: 'desc' }, { created_at: 'desc' }],
       include: {
         client: {
-          select: { name: true, company_name: true }
+          select: { name: true, company_name: true, gst_number: true }
         }
       }
     });
@@ -129,7 +129,8 @@ router.get('/export', async (req, res) => {
       summary,
       periodLabel,
       timezone: tz,
-      columns: req.query.columns
+      columns: req.query.columns,
+      headerFields: req.query.header_fields
     });
 
     const filename = buildExportFilename(company.name, 'Sales Report');

@@ -19,6 +19,22 @@ const CURRENCY_FORMAT = '"₹"#,##,##0.00';
 const DATE_FORMAT = 'dd mmm yyyy';
 const round2 = (n) => Math.round(n * 100) / 100;
 
+function parseHeaderFields(headerFieldsParam) {
+  if (headerFieldsParam === undefined || headerFieldsParam === null || headerFieldsParam === '') {
+    return null;
+  }
+  if (Array.isArray(headerFieldsParam)) {
+    const cleaned = headerFieldsParam.map((f) => String(f).trim()).filter(Boolean);
+    if (cleaned.length === 1 && cleaned[0].toLowerCase() === 'none') return new Set();
+    return cleaned.length > 0 ? new Set(cleaned) : new Set();
+  }
+  const raw = String(headerFieldsParam).trim();
+  if (!raw) return null;
+  if (raw.toLowerCase() === 'none') return new Set();
+  const cleaned = raw.split(',').map((f) => f.trim()).filter(Boolean);
+  return cleaned.length > 0 ? new Set(cleaned) : null;
+}
+
 function parseSelectedColumns(columnsParam) {
   if (!columnsParam) return null;
   if (Array.isArray(columnsParam)) {
@@ -40,15 +56,27 @@ function selectActiveColumns(allColumns, selectedColumns) {
   return filtered.length > 0 ? filtered : allColumns;
 }
 
-function applyColumnWidths(sheet, columns, minHeaderCols = 9) {
+function colLetter(colNumber) {
+  let n = Math.max(1, colNumber);
+  let result = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    result = String.fromCharCode(65 + rem) + result;
+    n = Math.floor((n - 1) / 26);
+  }
+  return result;
+}
+
+function safeMergeRow(sheet, rowNumber, startColIdx, endColIdx) {
+  if (endColIdx > startColIdx) {
+    sheet.mergeCells(`${colLetter(startColIdx)}${rowNumber}:${colLetter(endColIdx)}${rowNumber}`);
+  }
+}
+
+function applyColumnWidths(sheet, columns) {
   columns.forEach((col, idx) => {
     sheet.getColumn(idx + 1).width = col.width || 16;
   });
-  for (let c = columns.length + 1; c <= minHeaderCols; c++) {
-    if (!sheet.getColumn(c).width) {
-      sheet.getColumn(c).width = 14;
-    }
-  }
 }
 
 function styleTotalRow(sheet, totalRow, columns, numericKeySet) {
@@ -56,7 +84,7 @@ function styleTotalRow(sheet, totalRow, columns, numericKeySet) {
   if (firstNumericIdx === -1) firstNumericIdx = columns.length;
 
   if (firstNumericIdx >= 2) {
-    sheet.mergeCells(`A${totalRow.number}:${String.fromCharCode(64 + firstNumericIdx)}${totalRow.number}`);
+    safeMergeRow(sheet, totalRow.number, 1, firstNumericIdx);
     totalRow.getCell(1).value = 'TOTAL';
     totalRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
   } else if (firstNumericIdx === 1) {
@@ -130,25 +158,28 @@ function applyStatusBadgeStyle(cell, statusText) {
     bg = 'FFF3E8FF'; // Soft purple pill (#F3E8FF)
     fg = 'FF6B21A8'; // Dark purple text (#6B21A8)
   }
-  cell.value = s === 'CREDIT_NOTE' ? 'CREDIT NOTE' : (s === 'DEBIT_NOTE' ? 'DEBIT NOTE' : s);
+  cell.value = (s === 'CREDIT_NOTE' || s === 'DEBIT_NOTE' || s === 'DEBIT NOTE') ? 'CREDIT NOTE' : s;
   cell.font = { name: FONT_NAME, bold: true, size: 9, color: { argb: fg } };
   cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bg } };
   cell.alignment = { horizontal: 'center', vertical: 'middle' };
 }
 
-function drawSummaryCard(sheet, startCol, endCol, title, value, colorType) {
+function drawSummaryCard(sheet, startColIdx, endColIdx, title, value, colorType, startRow = 12) {
+  const titleRow = startRow;
+  const valueRow = startRow + 1;
+  sheet.getRow(titleRow).height = 18;
+  sheet.getRow(valueRow).height = 24;
+
   // Title row
-  const titleRange = `${startCol}12:${endCol}12`;
-  sheet.mergeCells(titleRange);
-  const titleCell = sheet.getCell(`${startCol}12`);
+  safeMergeRow(sheet, titleRow, startColIdx, endColIdx);
+  const titleCell = sheet.getCell(titleRow, startColIdx);
   titleCell.value = title;
   titleCell.font = { name: FONT_NAME, bold: true, size: 9, color: { argb: 'FF4B5563' } };
   titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
 
   // Value row
-  const valueRange = `${startCol}13:${endCol}13`;
-  sheet.mergeCells(valueRange);
-  const valueCell = sheet.getCell(`${startCol}13`);
+  safeMergeRow(sheet, valueRow, startColIdx, endColIdx);
+  const valueCell = sheet.getCell(valueRow, startColIdx);
   valueCell.value = value;
   const valueColors = {
     positive: 'FF15803D',
@@ -164,9 +195,6 @@ function drawSummaryCard(sheet, startCol, endCol, title, value, colorType) {
   valueCell.numFmt = CURRENCY_FORMAT;
   valueCell.alignment = { horizontal: 'center', vertical: 'middle' };
 
-  const startColIndex = startCol.charCodeAt(0) - 64;
-  const endColIndex = endCol.charCodeAt(0) - 64;
-
   const bgColors = {
     positive: 'FFDCFCE7', // Soft Green background
     negative: 'FFFEE2E2', // Soft Red background
@@ -180,25 +208,25 @@ function drawSummaryCard(sheet, startCol, endCol, title, value, colorType) {
   const bgColor = bgColors[colorType] || 'FFF9F9F9';
   const borderColor = borderColors[colorType] || borderColors.neutral;
 
-  for (let r = 12; r <= 13; r++) {
-    for (let c = startColIndex; c <= endColIndex; c++) {
+  for (let r = titleRow; r <= valueRow; r++) {
+    for (let c = startColIdx; c <= endColIdx; c++) {
       const cell = sheet.getCell(r, c);
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgColor } };
 
       const border = {};
-      if (r === 12) border.top = { style: 'medium', color: { argb: borderColor } };
-      if (r === 13) border.bottom = { style: 'medium', color: { argb: borderColor } };
-      if (c === startColIndex) border.left = { style: 'medium', color: { argb: borderColor } };
-      if (c === endColIndex) border.right = { style: 'medium', color: { argb: borderColor } };
+      if (r === titleRow) border.top = { style: 'medium', color: { argb: borderColor } };
+      if (r === valueRow) border.bottom = { style: 'medium', color: { argb: borderColor } };
+      if (c === startColIdx) border.left = { style: 'medium', color: { argb: borderColor } };
+      if (c === endColIdx) border.right = { style: 'medium', color: { argb: borderColor } };
       cell.border = border;
     }
   }
 }
 
 function drawSectionHeader(sheet, rowNumber, title, columnCount) {
-  const lastCol = String.fromCharCode(64 + columnCount);
-  sheet.mergeCells(`A${rowNumber}:${lastCol}${rowNumber}`);
-  const cell = sheet.getCell(`A${rowNumber}`);
+  const totalCols = Math.max(columnCount, 1);
+  safeMergeRow(sheet, rowNumber, 1, totalCols);
+  const cell = sheet.getCell(rowNumber, 1);
   cell.value = title;
   cell.font = { name: FONT_NAME, bold: true, size: 11, color: { argb: COLOR_PRIMARY } };
   cell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
@@ -207,181 +235,191 @@ function drawSectionHeader(sheet, rowNumber, title, columnCount) {
   return rowNumber + 1;
 }
 
-function drawSummaryCards(sheet, cards, columnCount) {
-  let ranges;
-  if (cards.length === 5) {
-    ranges = [
-      { start: 'A', end: 'B' },
-      { start: 'C', end: 'D' },
-      { start: 'E', end: 'F' },
-      { start: 'G', end: 'H' },
-      { start: 'I', end: 'J' }
-    ];
-  } else if (cards.length === 4) {
-    ranges = [
-      { start: 'A', end: 'B' },
-      { start: 'C', end: 'D' },
-      { start: 'F', end: 'G' },
-      { start: 'H', end: 'I' }
-    ];
-  } else if (columnCount < 10) {
-    ranges = [
-      { start: 'A', end: 'B' },
-      { start: 'D', end: 'E' },
-      { start: 'G', end: 'H' }
-    ];
-  } else {
-    ranges = [
-      { start: 'A', end: 'C' },
-      { start: 'E', end: 'G' },
-      { start: 'I', end: 'J' }
-    ];
-  }
-
-  cards.forEach((card, idx) => {
-    if (idx >= ranges.length) return;
-    const range = ranges[idx];
-    drawSummaryCard(sheet, range.start, range.end, card.title, card.value, card.colorType);
-  });
+function filterSummaryCards(cards, headerFieldsParam) {
+  const selectedSet = parseHeaderFields(headerFieldsParam);
+  if (selectedSet === null) return cards;
+  return cards.filter((card) => selectedSet.has(card.key));
 }
 
-function drawHeaderAndDetails(sheet, titleText, company, partyLabel, party, periodLabel, columnCount, timezone) {
-  const maxCols = Math.max(columnCount, 9);
-  const lastCol = String.fromCharCode(64 + maxCols);
+function drawSummaryCards(sheet, cards, columnCount, startRow = 12) {
+  if (!cards || cards.length === 0) return null;
+  const totalCols = Math.max(columnCount, 1);
+  const cardsPerRow = Math.min(cards.length, totalCols);
+  let currentStartRow = startRow;
+
+  for (let offset = 0; offset < cards.length; offset += cardsPerRow) {
+    const rowCards = cards.slice(offset, offset + cardsPerRow);
+    const n = rowCards.length;
+    const spanBudget = n === 1
+      ? Math.min(totalCols, 3)
+      : Math.min(totalCols, n * 2);
+    const baseWidth = Math.floor(spanBudget / n);
+    const remainder = spanBudget % n;
+
+    let colCursor = 1;
+    rowCards.forEach((card, idx) => {
+      const width = baseWidth + (idx < remainder ? 1 : 0);
+      drawSummaryCard(
+        sheet,
+        colCursor,
+        colCursor + width - 1,
+        card.title,
+        card.value,
+        card.colorType,
+        currentStartRow
+      );
+      colCursor += width;
+    });
+
+    currentStartRow += 2;
+  }
+
+  return currentStartRow - 1;
+}
+
+function drawDetailBlock(sheet, startRow, totalCols, blockTitle, rows) {
+  const boxCols = Math.min(Math.max(totalCols, 1), 4);
+
+  sheet.getRow(startRow).height = Math.max(sheet.getRow(startRow).height || 0, 20);
+  safeMergeRow(sheet, startRow, 1, boxCols);
+  const headerCell = sheet.getCell(startRow, 1);
+  headerCell.value = blockTitle;
+  headerCell.font = { name: FONT_NAME, bold: true, size: 9, color: { argb: 'FF555555' } };
+  headerCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLOR_GREY_LIGHT } };
+  headerCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+  for (let c = 1; c <= boxCols; c++) {
+    sheet.getCell(startRow, c).border = BORDER_THIN;
+  }
+
+  let rNum = startRow + 1;
+  for (const item of rows) {
+    sheet.getRow(rNum).height = Math.max(sheet.getRow(rNum).height || 0, 18);
+    if (boxCols === 1) {
+      const cell = sheet.getCell(rNum, 1);
+      cell.value = `${item.label}: ${cleanText(item.value)}`;
+      cell.font = { name: FONT_NAME, size: 9 };
+      cell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+      cell.border = BORDER_THIN;
+    } else {
+      const labelEndCol = boxCols >= 4 ? 2 : 1;
+      const valStartCol = labelEndCol + 1;
+
+      safeMergeRow(sheet, rNum, 1, labelEndCol);
+      const lCell = sheet.getCell(rNum, 1);
+      lCell.value = item.label;
+      lCell.font = { name: FONT_NAME, bold: true, size: 9 };
+      lCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+
+      safeMergeRow(sheet, rNum, valStartCol, boxCols);
+      const vCell = sheet.getCell(rNum, valStartCol);
+      vCell.value = cleanText(item.value);
+      vCell.font = { name: FONT_NAME, size: 9 };
+      vCell.alignment = { horizontal: 'left', vertical: 'middle' };
+
+      for (let c = 1; c <= boxCols; c++) {
+        sheet.getCell(rNum, c).border = BORDER_THIN;
+      }
+    }
+    rNum++;
+  }
+
+  return rNum;
+}
+
+function drawHeaderAndDetails(sheet, titleText, company, partyLabel, party, periodLabel, columnCount, timezone, headerFields) {
+  const totalCols = Math.max(columnCount, 1);
+  const isParty = Boolean(party && party.name);
+  const selectedSet = parseHeaderFields(headerFields);
+  const isIncluded = (key, defaultOn = true) => (selectedSet === null ? defaultOn : selectedSet.has(key));
 
   sheet.views = [{ showGridLines: false }];
 
-  // 1. Merged Title Block with Brand Identity
-  sheet.mergeCells(`A1:${lastCol}1`);
-  const title = sheet.getCell('A1');
+  // 1. Merged Title Block with Brand Identity (strictly within selected columns)
+  safeMergeRow(sheet, 1, 1, totalCols);
+  const title = sheet.getCell(1, 1);
   title.value = (company.name || 'FACTORYLEDGER').toUpperCase();
   title.font = { name: FONT_NAME, size: 16, bold: true, color: { argb: COLOR_PRIMARY } };
   title.alignment = { horizontal: 'center', vertical: 'middle' };
   sheet.getRow(1).height = 28;
 
-  sheet.mergeCells(`A2:${lastCol}2`);
-  const subtitle = sheet.getCell('A2');
+  safeMergeRow(sheet, 2, 1, totalCols);
+  const subtitle = sheet.getCell(2, 1);
   subtitle.value = titleText;
   subtitle.font = { name: FONT_NAME, size: 11, bold: true, color: { argb: 'FF555555' } };
   subtitle.alignment = { horizontal: 'center', vertical: 'middle' };
   sheet.getRow(2).height = 20;
 
-  // 2. Details Box (Rows 4-8) - Sleek 2-column Key-Value Grid
-  sheet.getRow(4).height = 20;
-  for (let r = 5; r <= 8; r++) sheet.getRow(r).height = 18;
+  // 2. Configurable FROM & Party detail boxes (stacked vertically, strictly within selected columns)
+  const companyRows = [
+    { key: 'company_name', label: 'Company Name', value: company.name },
+    { key: 'company_gst', label: 'GST Number', value: company.gst_number },
+    { key: 'company_address', label: 'Address', value: formatCompanyAddress(company) }
+  ].filter((item) => isIncluded(item.key, true));
 
-  if (party && party.name) {
-    sheet.mergeCells('A4:D4');
-    const fromH = sheet.getCell('A4');
-    fromH.value = 'FROM (COMPANY DETAILS)';
-    fromH.font = { name: FONT_NAME, bold: true, size: 9, color: { argb: 'FF555555' } };
-    fromH.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLOR_GREY_LIGHT } };
-    fromH.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-    for (let c = 1; c <= 4; c++) sheet.getCell(4, c).border = BORDER_THIN;
-
-    sheet.mergeCells('F4:I4');
-    const toH = sheet.getCell('F4');
-    toH.value = (partyLabel || 'PARTY').toUpperCase() + ' DETAILS';
-    toH.font = { name: FONT_NAME, bold: true, size: 9, color: { argb: 'FF555555' } };
-    toH.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLOR_GREY_LIGHT } };
-    toH.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-    for (let c = 6; c <= 9; c++) sheet.getCell(4, c).border = BORDER_THIN;
-
-    const addDetailRow = (rNum, leftL, leftV, rightL, rightV) => {
-      sheet.mergeCells(`A${rNum}:B${rNum}`);
-      const lL = sheet.getCell(`A${rNum}`);
-      lL.value = leftL;
-      lL.font = { name: FONT_NAME, bold: true, size: 9 };
-      lL.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-
-      sheet.mergeCells(`C${rNum}:D${rNum}`);
-      const lV = sheet.getCell(`C${rNum}`);
-      lV.value = cleanText(leftV);
-      lV.font = { name: FONT_NAME, size: 9 };
-      lV.alignment = { horizontal: 'left', vertical: 'middle' };
-
-      for (let c = 1; c <= 4; c++) sheet.getCell(rNum, c).border = BORDER_THIN;
-
-      sheet.mergeCells(`F${rNum}:G${rNum}`);
-      const rL = sheet.getCell(`F${rNum}`);
-      rL.value = rightL;
-      rL.font = { name: FONT_NAME, bold: true, size: 9 };
-      rL.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-
-      sheet.mergeCells(`H${rNum}:I${rNum}`);
-      const rV = sheet.getCell(`H${rNum}`);
-      rV.value = cleanText(rightV);
-      rV.font = { name: FONT_NAME, size: 9 };
-      rV.alignment = { horizontal: 'left', vertical: 'middle' };
-
-      for (let c = 6; c <= 9; c++) sheet.getCell(rNum, c).border = BORDER_THIN;
-    };
-
-    addDetailRow(5, 'Company Name', company.name, partyLabel + ' Name', party.name);
-    addDetailRow(6, 'GST Number', company.gst_number, 'Phone', party.phone);
-    addDetailRow(7, 'Phone', company.phone, 'Address', party.address);
-    addDetailRow(8, 'Address', formatCompanyAddress(company), 'Notes', party.notes);
-  } else {
-    // 2-column balanced grid for general reports
-    sheet.mergeCells('A4:D4');
-    const fromH = sheet.getCell('A4');
-    fromH.value = 'COMPANY DETAILS';
-    fromH.font = { name: FONT_NAME, bold: true, size: 9, color: { argb: 'FF555555' } };
-    fromH.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLOR_GREY_LIGHT } };
-    fromH.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-    for (let c = 1; c <= 4; c++) sheet.getCell(4, c).border = BORDER_THIN;
-
-    sheet.mergeCells('F4:I4');
-    const infoH = sheet.getCell('F4');
-    infoH.value = 'STATEMENT OVERVIEW';
-    infoH.font = { name: FONT_NAME, bold: true, size: 9, color: { argb: 'FF555555' } };
-    infoH.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLOR_GREY_LIGHT } };
-    infoH.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-    for (let c = 6; c <= 9; c++) sheet.getCell(4, c).border = BORDER_THIN;
-
-    const addGridRow = (rNum, leftL, leftV, rightL, rightV) => {
-      sheet.mergeCells(`A${rNum}:B${rNum}`);
-      const lL = sheet.getCell(`A${rNum}`);
-      lL.value = leftL;
-      lL.font = { name: FONT_NAME, bold: true, size: 9 };
-      lL.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-
-      sheet.mergeCells(`C${rNum}:D${rNum}`);
-      const lV = sheet.getCell(`C${rNum}`);
-      lV.value = cleanText(leftV);
-      lV.font = { name: FONT_NAME, size: 9 };
-      lV.alignment = { horizontal: 'left', vertical: 'middle' };
-
-      for (let c = 1; c <= 4; c++) sheet.getCell(rNum, c).border = BORDER_THIN;
-
-      sheet.mergeCells(`F${rNum}:G${rNum}`);
-      const rL = sheet.getCell(`F${rNum}`);
-      rL.value = rightL;
-      rL.font = { name: FONT_NAME, bold: true, size: 9 };
-      rL.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-
-      sheet.mergeCells(`H${rNum}:I${rNum}`);
-      const rV = sheet.getCell(`H${rNum}`);
-      rV.value = cleanText(rightV);
-      rV.font = { name: FONT_NAME, size: 9 };
-      rV.alignment = { horizontal: 'left', vertical: 'middle' };
-
-      for (let c = 6; c <= 9; c++) sheet.getCell(rNum, c).border = BORDER_THIN;
-    };
-
-    addGridRow(5, 'Company Name', company.name, 'Report Type', titleText);
-    addGridRow(6, 'GST Number', company.gst_number, 'Statement Period', periodLabel);
-    addGridRow(7, 'Phone', company.phone, 'Generated On', formatExcelDate(new Date(), timezone));
-    addGridRow(8, 'Address', formatCompanyAddress(company), 'Currency', 'INR (₹)');
+  let partyRows = [];
+  if (isParty) {
+    const isEmployee = partyLabel === 'Employee';
+    const rawPartyRows = isEmployee
+      ? [
+          { key: 'party_name', label: 'Employee Name', value: party.name },
+          { key: 'party_address', label: 'Role & Salary', value: party.address }
+        ]
+      : [
+          { key: 'party_name', label: `${partyLabel || 'Party'} Name`, value: party.name },
+          { key: 'party_gst', label: 'GST Number', value: party.gst_number },
+          { key: 'party_address', label: 'Address', value: party.address }
+        ];
+    partyRows = rawPartyRows.filter((item) => isIncluded(item.key, true));
   }
 
-  // 3. Statement info row (Row 10)
-  sheet.getRow(10).height = 18;
-  sheet.mergeCells(`A10:${lastCol}10`);
-  const infoCell = sheet.getCell('A10');
-  infoCell.value = `Statement Period: ${periodLabel}   |   Generated On: ${formatExcelDateTime(new Date(), timezone)}   |   Currency: INR (₹)`;
-  infoCell.font = { name: FONT_NAME, size: 9, italic: true, color: { argb: 'FF666666' } };
-  infoCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+  let lastUsedRow = 2;
+  const hasBoxes = companyRows.length > 0 || partyRows.length > 0;
+  if (hasBoxes) {
+    let cursor = 4;
+    if (companyRows.length > 0) {
+      cursor = drawDetailBlock(
+        sheet,
+        cursor,
+        totalCols,
+        isParty ? 'FROM (COMPANY DETAILS)' : 'COMPANY DETAILS',
+        companyRows
+      );
+    }
+    if (companyRows.length > 0 && partyRows.length > 0) {
+      cursor += 1; // clean visual gap between FROM and Party Details
+    }
+    if (partyRows.length > 0) {
+      cursor = drawDetailBlock(
+        sheet,
+        cursor,
+        totalCols,
+        `${(partyLabel || 'PARTY').toUpperCase()} DETAILS`,
+        partyRows
+      );
+    }
+    lastUsedRow = cursor - 1;
+  }
+
+  // 3. Simple horizontal statement info text below Vendor / Company (no box, no currency)
+  const infoParts = [];
+  if (isIncluded('statement_period', true)) {
+    infoParts.push(`Statement Period: ${periodLabel}`);
+  }
+  if (isIncluded('generated_on', true)) {
+    infoParts.push(`Generated On: ${formatExcelDateTime(new Date(), timezone)}`);
+  }
+  if (infoParts.length > 0) {
+    const infoRowNumber = lastUsedRow + 2;
+    sheet.getRow(infoRowNumber).height = 18;
+    safeMergeRow(sheet, infoRowNumber, 1, totalCols);
+    const infoCell = sheet.getCell(infoRowNumber, 1);
+    infoCell.value = infoParts.join('   |   ');
+    infoCell.font = { name: FONT_NAME, size: 9, italic: true, color: { argb: 'FF666666' } };
+    infoCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+    lastUsedRow = infoRowNumber;
+  }
+
+  return { summaryStartRow: lastUsedRow + 2 };
 }
 
 function applyPremiumTableStyle(sheet, headerRowNumber, columnCount, rowCount) {
@@ -395,7 +433,7 @@ function applyPremiumTableStyle(sheet, headerRowNumber, columnCount, rowCount) {
   });
 
   const startCol = 'A';
-  const endCol = String.fromCharCode(64 + columnCount);
+  const endCol = colLetter(columnCount);
   if (rowCount > 0) {
     sheet.autoFilter = `${startCol}${headerRowNumber}:${endCol}${headerRowNumber + rowCount}`;
   }
@@ -439,7 +477,7 @@ function applyTotalRowStyle(row, columnCount) {
   }
 }
 
-function applyPremiumPageSetupAndFooter(sheet, columnCount, dataEndRowNumber, reportTitle, timezone) {
+function applyPremiumPageSetupAndFooter(sheet, columnCount, dataEndRowNumber, reportTitle, timezone, printHeaderRow = 15) {
   sheet.pageSetup = {
     orientation: 'landscape',
     fitToPage: true,
@@ -448,26 +486,26 @@ function applyPremiumPageSetupAndFooter(sheet, columnCount, dataEndRowNumber, re
     margins: { left: 0.25, right: 0.25, top: 0.25, bottom: 0.25, header: 0.1, footer: 0.1 }
   };
 
-  sheet.pageSetup.printTitlesRow = '15:15';
+  sheet.pageSetup.printTitlesRow = `${printHeaderRow}:${printHeaderRow}`;
 
   const footerRowNumber = dataEndRowNumber + 3;
-  const lastCol = String.fromCharCode(64 + Math.max(columnCount, 9));
+  const totalCols = Math.max(columnCount, 1);
 
-  sheet.mergeCells(`A${footerRowNumber}:${lastCol}${footerRowNumber}`);
-  const sepLine = sheet.getCell(`A${footerRowNumber}`);
+  safeMergeRow(sheet, footerRowNumber, 1, totalCols);
+  const sepLine = sheet.getCell(footerRowNumber, 1);
   sepLine.border = { top: { style: 'thin', color: { argb: 'FFD0D0D0' } } };
   sheet.getRow(footerRowNumber).height = 10;
 
   const fTextRow1 = footerRowNumber + 1;
-  sheet.mergeCells(`A${fTextRow1}:${lastCol}${fTextRow1}`);
-  const footerCell1 = sheet.getCell(`A${fTextRow1}`);
+  safeMergeRow(sheet, fTextRow1, 1, totalCols);
+  const footerCell1 = sheet.getCell(fTextRow1, 1);
   footerCell1.value = `Generated by FactoryLedger | Report: ${reportTitle}`;
   footerCell1.font = { name: FONT_NAME, size: 9, italic: true, color: { argb: 'FF888888' } };
   footerCell1.alignment = { horizontal: 'center', vertical: 'middle' };
 
   const fTextRow2 = fTextRow1 + 1;
-  sheet.mergeCells(`A${fTextRow2}:${lastCol}${fTextRow2}`);
-  const footerCell2 = sheet.getCell(`A${fTextRow2}`);
+  safeMergeRow(sheet, fTextRow2, 1, totalCols);
+  const footerCell2 = sheet.getCell(fTextRow2, 1);
   footerCell2.value = `Generated On: ${formatExcelDateTime(new Date(), timezone)} | This is a computer-generated statement and does not require a signature.`;
   footerCell2.font = { name: FONT_NAME, size: 8, color: { argb: 'FF888888' } };
   footerCell2.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -476,18 +514,31 @@ function applyPremiumPageSetupAndFooter(sheet, columnCount, dataEndRowNumber, re
   sheet.getRow(fTextRow2).height = 18;
 }
 
-function buildStatementRows(invoices, payments, openingBalance = 0, noteLabel = 'Credit Note') {
+function buildStatementRows(invoices, payments, openingBalance = 0, options = {}) {
   const rows = [];
+  const isVendor = typeof options === 'object' && options !== null
+    ? Boolean(options.isVendor)
+    : options === 'Debit Note';
+  const noteLabel = 'Credit Note';
+  const docPrefix = isVendor ? 'BILL' : 'INV';
+  const paymentRefPrefix = isVendor ? 'PMT' : 'RCPT';
+  const unallocatedPaymentDesc = isVendor ? 'Payment made' : 'Payment received';
+
+  const invoiceById = new Map();
+  for (const invoice of invoices) {
+    if (invoice.id && invoice.invoice_number) {
+      invoiceById.set(invoice.id, String(invoice.invoice_number).trim());
+    }
+  }
 
   for (const invoice of invoices) {
     const isNote = invoice.document_type === 'CREDIT_NOTE' || invoice.document_type === 'DEBIT_NOTE';
     const sign = isNote ? -1 : 1;
-    const notePrefix = noteLabel === 'Debit Note' ? 'DN' : 'CN';
     const taxable = invoice.taxable_amount || invoice.total_amount || 0;
     rows.push({
       date: new Date(invoice.date),
       type: isNote ? noteLabel : 'Invoice',
-      reference: invoice.invoice_number || shortRef(isNote ? notePrefix : 'INV', invoice.id),
+      reference: invoice.invoice_number || shortRef(isNote ? 'CN' : docPrefix, invoice.id),
       description: cleanText(invoice.work_description || invoice.description),
       payment_method: '',
       taxable_amount: round2(sign * taxable),
@@ -530,12 +581,15 @@ function buildStatementRows(invoices, payments, openingBalance = 0, noteLabel = 
     }
 
     const saleIds = payment.sale_ids || (payment.sale_id ? [payment.sale_id] : []);
-    const invoiceRefs = saleIds.map(saleId => shortRef('INV', saleId)).join(', ');
+    const rawRefs = Array.isArray(payment.invoice_refs) && payment.invoice_refs.length > 0
+      ? payment.invoice_refs.filter(Boolean)
+      : saleIds.map(saleId => invoiceById.get(saleId) || shortRef(docPrefix, saleId));
+    const invoiceRefs = [...new Set(rawRefs)].join(', ');
     rows.push({
       date: new Date(payment.payment_date),
       type: 'Payment',
-      reference: payment.reference_number || shortRef('RCPT', payment.id),
-      description: invoiceRefs ? `Payment against ${invoiceRefs}` : 'Payment received',
+      reference: payment.reference_number || shortRef(paymentRefPrefix, payment.id),
+      description: invoiceRefs ? `Payment against ${invoiceRefs}` : unallocatedPaymentDesc,
       payment_method: cleanText(payment.payment_method, ''),
       taxable_amount: null,
       cgst_amount: null,
@@ -614,7 +668,7 @@ const VENDOR_LABELS = {
   includeNotes: false
 };
 
-function generateStatement({ company, client, invoices, payments, openingBalance = 0, periodLabel, timezone, labels = CUSTOMER_LABELS, columns: selectedColumns }) {
+function generateStatement({ company, client, invoices, payments, openingBalance = 0, periodLabel, timezone, labels = CUSTOMER_LABELS, columns: selectedColumns, headerFields }) {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'FactoryLedger';
   workbook.created = new Date();
@@ -622,8 +676,8 @@ function generateStatement({ company, client, invoices, payments, openingBalance
   const sheet = workbook.addWorksheet(labels.partyLabel + ' Statement');
 
   const openingBal = round2(openingBalance || 0);
-  const noteLabel = labels.partyLabel === 'Vendor' ? 'Debit Note' : 'Credit Note';
-  const ledgerRows = buildStatementRows(invoices, payments, openingBal, noteLabel);
+  const isVendor = labels.partyLabel === 'Vendor';
+  const ledgerRows = buildStatementRows(invoices, payments, openingBal, { isVendor });
   const invSign = (inv) => (inv.document_type === 'CREDIT_NOTE' || inv.document_type === 'DEBIT_NOTE' ? -1 : 1);
   const totalTaxable = round2(invoices.reduce((sum, inv) => sum + invSign(inv) * (inv.taxable_amount || inv.total_amount || 0), 0));
   const totalCgst = round2(invoices.reduce((sum, inv) => sum + invSign(inv) * (inv.cgst_amount || 0), 0));
@@ -641,22 +695,25 @@ function generateStatement({ company, client, invoices, payments, openingBalance
   const TAX_KEYS = new Set(['taxable_amount', 'cgst_amount', 'sgst_amount', 'igst_amount', 'transport_amount', 'round_off']);
   const NUMERIC_KEYS = new Set([...TAX_KEYS, 'debit', 'credit', 'balance']);
   const columns = selectActiveColumns(getStatementColumns(), selectedColumns);
-  const layoutCols = Math.max(columns.length, 10);
-  applyColumnWidths(sheet, columns, layoutCols);
+  const layoutCols = columns.length;
+  applyColumnWidths(sheet, columns);
 
-  drawHeaderAndDetails(sheet, labels.title, company, labels.partyLabel, client, periodLabel, layoutCols, timezone);
+  const { summaryStartRow } = drawHeaderAndDetails(
+    sheet, labels.title, company, labels.partyLabel, client, periodLabel, layoutCols, timezone, headerFields
+  );
 
-  // Summary Cards (Row 12-13)
-  drawSummaryCards(sheet, [
-    { title: 'Taxable Value', value: totalTaxable, colorType: 'neutral' },
-    { title: 'Total GST', value: totalGst, colorType: 'neutral' },
-    { title: labels.totalValue, value: totalWorkValue, colorType: 'neutral' },
-    { title: labels.totalSettled, value: totalReceived, colorType: labels.settledColor },
-    { title: labels.outstanding, value: outstanding, colorType: outstanding > 0 ? 'negative' : 'positive' }
-  ], layoutCols);
+  // Summary Cards
+  const summaryCards = filterSummaryCards([
+    { key: 'summary_taxable', title: 'Taxable Value', value: totalTaxable, colorType: 'neutral' },
+    { key: 'summary_gst', title: 'Total GST', value: totalGst, colorType: 'neutral' },
+    { key: 'summary_total_value', title: labels.totalValue, value: totalWorkValue, colorType: 'neutral' },
+    { key: 'summary_total_settled', title: labels.totalSettled, value: totalReceived, colorType: labels.settledColor },
+    { key: 'summary_outstanding', title: labels.outstanding, value: outstanding, colorType: outstanding > 0 ? 'negative' : 'positive' }
+  ], headerFields);
+  const summaryEndRow = drawSummaryCards(sheet, summaryCards, layoutCols, summaryStartRow);
 
-  // Table row 15 (Headers)
-  const headerRowNumber = 15;
+  // Table Headers
+  const headerRowNumber = summaryEndRow !== null ? summaryEndRow + 2 : summaryStartRow;
   const headerRow = sheet.getRow(headerRowNumber);
   columns.forEach((c, idx) => {
     headerRow.getCell(idx + 1).value = c.header;
@@ -780,7 +837,7 @@ function generateStatement({ company, client, invoices, payments, openingBalance
     };
   }
 
-  applyPremiumPageSetupAndFooter(sheet, layoutCols, currentRawRow - 1, labels.title, timezone);
+  applyPremiumPageSetupAndFooter(sheet, layoutCols, currentRawRow - 1, labels.title, timezone, headerRowNumber);
 
   return workbook;
 }
@@ -788,7 +845,7 @@ function generateStatement({ company, client, invoices, payments, openingBalance
 const generateCustomerStatement = (params) => generateStatement({ ...params, labels: CUSTOMER_LABELS });
 const generateVendorStatement = (params) => generateStatement({ ...params, labels: VENDOR_LABELS });
 
-function generateLedgerStatement({ company, entries, summary, periodLabel, timezone, columns: selectedColumns }) {
+function generateLedgerStatement({ company, entries, summary, periodLabel, timezone, columns: selectedColumns, headerFields }) {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'FactoryLedger';
   workbook.created = new Date();
@@ -817,26 +874,29 @@ function generateLedgerStatement({ company, entries, summary, periodLabel, timez
   const TAX_KEYS = new Set(['taxable_amount', 'cgst_amount', 'sgst_amount', 'igst_amount', 'transport_amount', 'round_off']);
   const NUMERIC_KEYS = new Set([...TAX_KEYS, 'doc_value', 'debit', 'credit', 'balance']);
   const LEDGER_COLUMNS = selectActiveColumns(ALL_LEDGER_COLUMNS, selectedColumns);
-  const layoutCols = Math.max(LEDGER_COLUMNS.length, 10);
-  applyColumnWidths(sheet, LEDGER_COLUMNS, layoutCols);
+  const layoutCols = LEDGER_COLUMNS.length;
+  applyColumnWidths(sheet, LEDGER_COLUMNS);
 
-  drawHeaderAndDetails(sheet, 'MASTER BUSINESS LEDGER & DAYBOOK', company, null, null, periodLabel, layoutCols, timezone);
+  const { summaryStartRow } = drawHeaderAndDetails(
+    sheet, 'MASTER BUSINESS LEDGER & DAYBOOK', company, null, null, periodLabel, layoutCols, timezone, headerFields
+  );
 
   const sortedEntries = [...entries].sort((a, b) => new Date(a.date) - new Date(b.date));
 
   const openingBalance = round2(summary.openingBalance || 0);
   const closingBalance = round2(summary.closingBalance ?? (openingBalance + (summary.moneyIn || 0) - (summary.moneyOut || 0)));
 
-  // 5 Summary Cards across the columns
-  drawSummaryCards(sheet, [
-    { title: 'Total Sales (Invoices)', value: round2(summary.totalSales || 0), colorType: 'neutral' },
-    { title: 'Total Purchases (Bills)', value: round2(summary.totalPurchased || summary.totalPurchases || 0), colorType: 'neutral' },
-    { title: 'Total Money In', value: round2(summary.moneyIn || 0), colorType: 'positive' },
-    { title: 'Total Money Out', value: round2(summary.moneyOut || 0), colorType: 'negative' },
-    { title: 'Closing Cash Balance', value: closingBalance, colorType: closingBalance >= 0 ? 'positive' : 'negative' }
-  ], layoutCols);
+  // Summary Cards across the columns
+  const summaryCards = filterSummaryCards([
+    { key: 'summary_total_sales', title: 'Total Sales (Invoices)', value: round2(summary.totalSales || 0), colorType: 'neutral' },
+    { key: 'summary_total_purchases', title: 'Total Purchases (Bills)', value: round2(summary.totalPurchased || summary.totalPurchases || 0), colorType: 'neutral' },
+    { key: 'summary_money_in', title: 'Total Money In', value: round2(summary.moneyIn || 0), colorType: 'positive' },
+    { key: 'summary_money_out', title: 'Total Money Out', value: round2(summary.moneyOut || 0), colorType: 'negative' },
+    { key: 'summary_closing_balance', title: 'Closing Cash Balance', value: closingBalance, colorType: closingBalance >= 0 ? 'positive' : 'negative' }
+  ], headerFields);
+  const summaryEndRow = drawSummaryCards(sheet, summaryCards, layoutCols, summaryStartRow);
 
-  const headerRowNumber = 15;
+  const headerRowNumber = summaryEndRow !== null ? summaryEndRow + 2 : summaryStartRow;
   const headerRow = sheet.getRow(headerRowNumber);
   LEDGER_COLUMNS.forEach((c, idx) => {
     headerRow.getCell(idx + 1).value = c.header;
@@ -1004,12 +1064,12 @@ function generateLedgerStatement({ company, entries, summary, periodLabel, timez
     };
   }
 
-  applyPremiumPageSetupAndFooter(sheet, layoutCols, currentRawRow - 1, 'MASTER BUSINESS LEDGER', timezone);
+  applyPremiumPageSetupAndFooter(sheet, layoutCols, currentRawRow - 1, 'MASTER BUSINESS LEDGER', timezone, headerRowNumber);
 
   return workbook;
 }
 
-function generateSalesStatement({ company, sales: rawSales, summary, periodLabel, timezone, columns: selectedColumns }) {
+function generateSalesStatement({ company, sales: rawSales, summary, periodLabel, timezone, columns: selectedColumns, headerFields }) {
   const sales = sortInvoices(rawSales || [], 'asc');
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'FactoryLedger';
@@ -1045,8 +1105,8 @@ function generateSalesStatement({ company, sales: rawSales, summary, periodLabel
     'transport_amount', 'round_off', 'total_amount', 'received_amount', 'pending_amount'
   ]);
   const SALES_COLUMNS = selectActiveColumns(ALL_SALES_COLUMNS, selectedColumns);
-  const layoutCols = Math.max(SALES_COLUMNS.length, 10);
-  applyColumnWidths(sheet, SALES_COLUMNS, layoutCols);
+  const layoutCols = SALES_COLUMNS.length;
+  applyColumnWidths(sheet, SALES_COLUMNS);
 
   const totals = sales.reduce((acc, sale) => {
     const sign = sale.document_type === 'CREDIT_NOTE' ? -1 : 1;
@@ -1070,17 +1130,20 @@ function generateSalesStatement({ company, sales: rawSales, summary, periodLabel
   const totalReceived = summary?.totalReceived ?? 0;
   const totalPending = summary?.totalPending ?? 0;
 
-  drawHeaderAndDetails(sheet, 'SALES & WORK REPORT', company, null, null, periodLabel, layoutCols, timezone);
+  const { summaryStartRow } = drawHeaderAndDetails(
+    sheet, 'SALES & WORK REPORT', company, null, null, periodLabel, layoutCols, timezone, headerFields
+  );
 
-  drawSummaryCards(sheet, [
-    { title: 'Taxable Value', value: round2(totalTaxable), colorType: 'neutral' },
-    { title: 'Total GST', value: round2(totalGst), colorType: 'neutral' },
-    { title: 'Total Sales', value: round2(totalSales), colorType: 'neutral' },
-    { title: 'Total Received', value: round2(totalReceived), colorType: 'positive' },
-    { title: 'Total Pending', value: round2(totalPending), colorType: totalPending > 0 ? 'negative' : 'positive' }
-  ], layoutCols);
+  const summaryCards = filterSummaryCards([
+    { key: 'summary_taxable', title: 'Taxable Value', value: round2(totalTaxable), colorType: 'neutral' },
+    { key: 'summary_gst', title: 'Total GST', value: round2(totalGst), colorType: 'neutral' },
+    { key: 'summary_total_value', title: 'Total Sales', value: round2(totalSales), colorType: 'neutral' },
+    { key: 'summary_total_settled', title: 'Total Received', value: round2(totalReceived), colorType: 'positive' },
+    { key: 'summary_outstanding', title: 'Total Pending', value: round2(totalPending), colorType: totalPending > 0 ? 'negative' : 'positive' }
+  ], headerFields);
+  const summaryEndRow = drawSummaryCards(sheet, summaryCards, layoutCols, summaryStartRow);
 
-  const headerRowNumber = 15;
+  const headerRowNumber = summaryEndRow !== null ? summaryEndRow + 2 : summaryStartRow;
   const headerRow = sheet.getRow(headerRowNumber);
   SALES_COLUMNS.forEach((c, idx) => {
     headerRow.getCell(idx + 1).value = c.header;
@@ -1157,12 +1220,12 @@ function generateSalesStatement({ company, sales: rawSales, summary, periodLabel
 
   const rowCount = currentRawRow - (headerRowNumber + 1);
   applyPremiumTableStyle(sheet, headerRowNumber, SALES_COLUMNS.length, rowCount);
-  applyPremiumPageSetupAndFooter(sheet, layoutCols, currentRawRow - 1, 'SALES REPORT', timezone);
+  applyPremiumPageSetupAndFooter(sheet, layoutCols, currentRawRow - 1, 'SALES REPORT', timezone, headerRowNumber);
 
   return workbook;
 }
 
-function generatePurchasesStatement({ company, purchases: rawPurchases, summary, periodLabel, timezone, columns: selectedColumns }) {
+function generatePurchasesStatement({ company, purchases: rawPurchases, summary, periodLabel, timezone, columns: selectedColumns, headerFields }) {
   const purchases = sortInvoices(rawPurchases || [], 'asc');
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'FactoryLedger';
@@ -1198,8 +1261,8 @@ function generatePurchasesStatement({ company, purchases: rawPurchases, summary,
     'transport_amount', 'round_off', 'total_amount', 'paid_amount', 'pending_amount'
   ]);
   const PURCHASES_COLUMNS = selectActiveColumns(ALL_PURCHASES_COLUMNS, selectedColumns);
-  const layoutCols = Math.max(PURCHASES_COLUMNS.length, 10);
-  applyColumnWidths(sheet, PURCHASES_COLUMNS, layoutCols);
+  const layoutCols = PURCHASES_COLUMNS.length;
+  applyColumnWidths(sheet, PURCHASES_COLUMNS);
 
   const totals = purchases.reduce((acc, p) => {
     const sign = p.document_type === 'DEBIT_NOTE' || p.document_type === 'CREDIT_NOTE' ? -1 : 1;
@@ -1223,17 +1286,20 @@ function generatePurchasesStatement({ company, purchases: rawPurchases, summary,
   const totalPaid = summary?.totalPaid ?? 0;
   const totalPending = summary?.totalPending ?? 0;
 
-  drawHeaderAndDetails(sheet, 'PURCHASES REPORT', company, null, null, periodLabel, layoutCols, timezone);
+  const { summaryStartRow } = drawHeaderAndDetails(
+    sheet, 'PURCHASES REPORT', company, null, null, periodLabel, layoutCols, timezone, headerFields
+  );
 
-  drawSummaryCards(sheet, [
-    { title: 'Taxable Value', value: round2(totalTaxable), colorType: 'neutral' },
-    { title: 'Total GST', value: round2(totalGst), colorType: 'neutral' },
-    { title: 'Total Purchases', value: round2(totalPurchased), colorType: 'neutral' },
-    { title: 'Total Paid', value: round2(totalPaid), colorType: 'positive' },
-    { title: 'Total Pending', value: round2(totalPending), colorType: totalPending > 0 ? 'negative' : 'positive' }
-  ], layoutCols);
+  const summaryCards = filterSummaryCards([
+    { key: 'summary_taxable', title: 'Taxable Value', value: round2(totalTaxable), colorType: 'neutral' },
+    { key: 'summary_gst', title: 'Total GST', value: round2(totalGst), colorType: 'neutral' },
+    { key: 'summary_total_value', title: 'Total Purchases', value: round2(totalPurchased), colorType: 'neutral' },
+    { key: 'summary_total_settled', title: 'Total Paid', value: round2(totalPaid), colorType: 'positive' },
+    { key: 'summary_outstanding', title: 'Total Pending', value: round2(totalPending), colorType: totalPending > 0 ? 'negative' : 'positive' }
+  ], headerFields);
+  const summaryEndRow = drawSummaryCards(sheet, summaryCards, layoutCols, summaryStartRow);
 
-  const headerRowNumber = 15;
+  const headerRowNumber = summaryEndRow !== null ? summaryEndRow + 2 : summaryStartRow;
   const headerRow = sheet.getRow(headerRowNumber);
   PURCHASES_COLUMNS.forEach((c, idx) => {
     headerRow.getCell(idx + 1).value = c.header;
@@ -1268,7 +1334,7 @@ function generatePurchasesStatement({ company, purchases: rawPurchases, summary,
         total_amount: round2(sign * (p.total_amount || 0)),
         paid_amount: isNote ? 0 : round2(p.paid_amount || 0),
         pending_amount: isNote ? 0 : round2(p.pending_amount || 0),
-        status: isNote ? 'DEBIT_NOTE' : p.status,
+        status: isNote ? 'CREDIT_NOTE' : p.status,
         notes: cleanText(p.notes, '')
       };
 
@@ -1310,12 +1376,12 @@ function generatePurchasesStatement({ company, purchases: rawPurchases, summary,
 
   const rowCount = currentRawRow - (headerRowNumber + 1);
   applyPremiumTableStyle(sheet, headerRowNumber, PURCHASES_COLUMNS.length, rowCount);
-  applyPremiumPageSetupAndFooter(sheet, layoutCols, currentRawRow - 1, 'PURCHASES REPORT', timezone);
+  applyPremiumPageSetupAndFooter(sheet, layoutCols, currentRawRow - 1, 'PURCHASES REPORT', timezone, headerRowNumber);
 
   return workbook;
 }
 
-function generateEmployeeStatement({ company, employee, timezone, columns: selectedColumns }) {
+function generateEmployeeStatement({ company, employee, timezone, columns: selectedColumns, headerFields }) {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'FactoryLedger';
   workbook.created = new Date();
@@ -1323,46 +1389,51 @@ function generateEmployeeStatement({ company, employee, timezone, columns: selec
   const sheet = workbook.addWorksheet('Employee Report');
   sheet.views = [{ showGridLines: false }];
 
-  const SHEET_COLUMN_WIDTHS = [15, 22, 18, 18, 35, 14, 14, 14, 25]; // A..I
-  SHEET_COLUMN_WIDTHS.forEach((w, idx) => {
-    sheet.getColumn(idx + 1).width = w;
-  });
+  const ALL_SAL_COLUMNS = [
+    { header: 'Month', key: 'month', width: 15 },
+    { header: 'Amount Paid (₹)', key: 'amount_paid', width: 22 },
+    { header: 'Method', key: 'payment_method', width: 18 },
+    { header: 'Date Paid', key: 'payment_date', width: 18 },
+    { header: 'Notes', key: 'notes', width: 35 }
+  ];
+  const SAL_COLUMNS = selectActiveColumns(ALL_SAL_COLUMNS, selectedColumns);
+  const monthlyPayroll = [...(employee.monthly_payroll || [])].reverse(); // chronological ASC
+  const layoutCols = monthlyPayroll.length > 0 ? Math.max(SAL_COLUMNS.length, 9) : SAL_COLUMNS.length;
+
+  const SHEET_COLUMN_WIDTHS = [15, 22, 18, 18, 35, 14, 14, 14, 25];
+  for (let idx = 0; idx < layoutCols; idx++) {
+    sheet.getColumn(idx + 1).width = SAL_COLUMNS[idx]?.width || SHEET_COLUMN_WIDTHS[idx] || 16;
+  }
 
   const employeeDetails = {
     name: cleanText(employee.name),
-    phone: cleanText(employee.phone),
-    address: `Role: ${cleanText(employee.role)}  •  Salary Type: ${employee.salary_type || '—'}`,
-    notes: `Joining Date: ${employee.joining_date ? formatExcelDate(employee.joining_date, timezone) : '—'} • Base: ₹${employee.base_salary?.toLocaleString() || 0}`
+    address: `Role: ${cleanText(employee.role)}  •  Salary Type: ${employee.salary_type || '—'}`
   };
 
-  drawHeaderAndDetails(sheet, 'EMPLOYEE STATEMENT', company, 'Employee', employeeDetails, 'All Time', 9, timezone);
+  const { summaryStartRow } = drawHeaderAndDetails(
+    sheet, 'EMPLOYEE STATEMENT', company, 'Employee', employeeDetails, 'All Time', layoutCols, timezone, headerFields
+  );
 
   const totalEarned = round2(employee.total_earned || 0);
   const totalPaidVal = round2(employee.total_paid || 0);
   const netBalance = round2(totalEarned - totalPaidVal);
 
-  drawSummaryCards(sheet, [
-    { title: 'Base Salary', value: round2(employee.base_salary || 0), colorType: 'neutral' },
-    { title: 'Total Earned', value: totalEarned, colorType: 'neutral' },
-    { title: 'Total Paid', value: totalPaidVal, colorType: 'positive' },
+  const summaryCards = filterSummaryCards([
+    { key: 'summary_base_salary', title: 'Base Salary', value: round2(employee.base_salary || 0), colorType: 'neutral' },
+    { key: 'summary_total_earned', title: 'Total Earned', value: totalEarned, colorType: 'neutral' },
+    { key: 'summary_total_paid', title: 'Total Paid', value: totalPaidVal, colorType: 'positive' },
     {
+      key: 'summary_net_balance',
       title: netBalance >= 0 ? 'Pending Salary' : 'Advance Paid',
       value: Math.abs(netBalance),
       colorType: netBalance > 0 ? 'negative' : 'positive'
     }
-  ], 10);
+  ], headerFields);
+  const summaryEndRow = drawSummaryCards(sheet, summaryCards, layoutCols, summaryStartRow);
 
-  let cursor = 15;
+  let cursor = summaryEndRow !== null ? summaryEndRow + 2 : summaryStartRow;
 
   // --- Salary Payment History ---
-  const ALL_SAL_COLUMNS = [
-    { header: 'Month', key: 'month' },
-    { header: 'Amount Paid (₹)', key: 'amount_paid' },
-    { header: 'Method', key: 'payment_method' },
-    { header: 'Date Paid', key: 'payment_date' },
-    { header: 'Notes', key: 'notes' }
-  ];
-  const SAL_COLUMNS = selectActiveColumns(ALL_SAL_COLUMNS, selectedColumns);
   const NUMERIC_KEYS = new Set(['amount_paid']);
 
   cursor = drawSectionHeader(sheet, cursor, 'SALARY PAYMENT HISTORY', SAL_COLUMNS.length);
@@ -1424,7 +1495,6 @@ function generateEmployeeStatement({ company, employee, timezone, columns: selec
   applyPremiumTableStyle(sheet, salHeaderRowNumber, SAL_COLUMNS.length, tableRowCount);
 
   // --- Monthly Attendance & Salary Earned Breakdown ---
-  const monthlyPayroll = [...(employee.monthly_payroll || [])].reverse(); // chronological ASC
   if (monthlyPayroll.length > 0) {
     cursor += 2;
     const PAYROLL_COLS = [
@@ -1497,12 +1567,12 @@ function generateEmployeeStatement({ company, employee, timezone, columns: selec
     applyPremiumTableStyle(sheet, mpHeaderRowNumber, PAYROLL_COLS.length, mpRowCount);
   }
 
-  applyPremiumPageSetupAndFooter(sheet, 9, cursor - 1, 'EMPLOYEE STATEMENT', timezone);
+  applyPremiumPageSetupAndFooter(sheet, layoutCols, cursor - 1, 'EMPLOYEE STATEMENT', timezone, salHeaderRowNumber);
 
   return workbook;
 }
 
-function generateBankBookStatement({ company, entries, summary, periodLabel, timezone, columns: selectedColumns }) {
+function generateBankBookStatement({ company, entries, summary, periodLabel, timezone, columns: selectedColumns, headerFields }) {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'FactoryLedger';
   workbook.created = new Date();
@@ -1523,23 +1593,26 @@ function generateBankBookStatement({ company, entries, summary, periodLabel, tim
 
   const NUMERIC_KEYS = new Set(['debit', 'credit', 'balance']);
   const BANK_COLUMNS = selectActiveColumns(ALL_BANK_COLUMNS, selectedColumns);
-  const layoutCols = Math.max(BANK_COLUMNS.length, 9);
-  applyColumnWidths(sheet, BANK_COLUMNS, layoutCols);
+  const layoutCols = BANK_COLUMNS.length;
+  applyColumnWidths(sheet, BANK_COLUMNS);
 
-  drawHeaderAndDetails(sheet, 'BANK BOOK STATEMENT', company, null, null, periodLabel, layoutCols, timezone);
+  const { summaryStartRow } = drawHeaderAndDetails(
+    sheet, 'BANK BOOK STATEMENT', company, null, null, periodLabel, layoutCols, timezone, headerFields
+  );
 
   const openingBalance = round2(summary?.openingBalance || 0);
   const totalIn = round2(summary?.totalIn || 0);
   const totalOut = round2(summary?.totalOut || 0);
   const closingBalance = round2(summary?.closingBalance ?? (openingBalance + totalIn - totalOut));
 
-  drawSummaryCards(sheet, [
-    { title: 'Total Money In', value: totalIn, colorType: 'positive' },
-    { title: 'Total Money Out', value: totalOut, colorType: 'negative' },
-    { title: 'Closing Bank Balance', value: closingBalance, colorType: closingBalance >= 0 ? 'positive' : 'negative' }
-  ], layoutCols);
+  const summaryCards = filterSummaryCards([
+    { key: 'summary_money_in', title: 'Total Money In', value: totalIn, colorType: 'positive' },
+    { key: 'summary_money_out', title: 'Total Money Out', value: totalOut, colorType: 'negative' },
+    { key: 'summary_closing_balance', title: 'Closing Bank Balance', value: closingBalance, colorType: closingBalance >= 0 ? 'positive' : 'negative' }
+  ], headerFields);
+  const summaryEndRow = drawSummaryCards(sheet, summaryCards, layoutCols, summaryStartRow);
 
-  const headerRowNumber = 15;
+  const headerRowNumber = summaryEndRow !== null ? summaryEndRow + 2 : summaryStartRow;
   const headerRow = sheet.getRow(headerRowNumber);
   BANK_COLUMNS.forEach((c, idx) => {
     headerRow.getCell(idx + 1).value = c.header;
@@ -1639,7 +1712,7 @@ function generateBankBookStatement({ company, entries, summary, periodLabel, tim
     };
   }
 
-  applyPremiumPageSetupAndFooter(sheet, layoutCols, currentRawRow - 1, 'BANK BOOK STATEMENT', timezone);
+  applyPremiumPageSetupAndFooter(sheet, layoutCols, currentRawRow - 1, 'BANK BOOK STATEMENT', timezone, headerRowNumber);
 
   return workbook;
 }

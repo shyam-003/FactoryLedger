@@ -1,5 +1,5 @@
 import { ChevronDown, FileSpreadsheet, Loader2, RotateCcw, SlidersHorizontal } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Button } from './ui/Button';
 import { Input, Label } from './ui/Input';
@@ -107,6 +107,152 @@ const EXPORT_COLUMN_PRESETS = {
   ]
 };
 
+const COMPANY_HEADER_FIELDS = [
+  { key: 'company_name', label: 'Company Name', defaultOn: true },
+  { key: 'company_gst', label: 'GST Number', defaultOn: true },
+  { key: 'company_address', label: 'Address', defaultOn: true }
+];
+
+const STATEMENT_INFO_FIELDS = [
+  { key: 'statement_period', label: 'Statement Period', defaultOn: true },
+  { key: 'generated_on', label: 'Generated On', defaultOn: true }
+];
+
+const EXPORT_HEADER_PRESETS = {
+  vendor: [
+    { id: 'from', title: 'From (Company Details)', fields: COMPANY_HEADER_FIELDS },
+    {
+      id: 'party',
+      title: 'Vendor Details',
+      fields: [
+        { key: 'party_name', label: 'Vendor Name', defaultOn: true },
+        { key: 'party_gst', label: 'GST Number', defaultOn: true },
+        { key: 'party_address', label: 'Address', defaultOn: true }
+      ]
+    },
+    { id: 'statement', title: 'Statement Info', fields: STATEMENT_INFO_FIELDS },
+    {
+      id: 'summary',
+      title: 'Summary Cards',
+      fields: [
+        { key: 'summary_taxable', label: 'Taxable Value', defaultOn: true },
+        { key: 'summary_gst', label: 'Total GST', defaultOn: true },
+        { key: 'summary_total_value', label: 'Total Purchase Value', defaultOn: true },
+        { key: 'summary_total_settled', label: 'Total Paid', defaultOn: true },
+        { key: 'summary_outstanding', label: 'Outstanding Balance', defaultOn: true }
+      ]
+    }
+  ],
+  customer: [
+    { id: 'from', title: 'From (Company Details)', fields: COMPANY_HEADER_FIELDS },
+    {
+      id: 'party',
+      title: 'Customer Details',
+      fields: [
+        { key: 'party_name', label: 'Customer Name', defaultOn: true },
+        { key: 'party_gst', label: 'GST Number', defaultOn: true },
+        { key: 'party_address', label: 'Address', defaultOn: true }
+      ]
+    },
+    { id: 'statement', title: 'Statement Info', fields: STATEMENT_INFO_FIELDS },
+    {
+      id: 'summary',
+      title: 'Summary Cards',
+      fields: [
+        { key: 'summary_taxable', label: 'Taxable Value', defaultOn: true },
+        { key: 'summary_gst', label: 'Total GST', defaultOn: true },
+        { key: 'summary_total_value', label: 'Total Work Value', defaultOn: true },
+        { key: 'summary_total_settled', label: 'Total Received', defaultOn: true },
+        { key: 'summary_outstanding', label: 'Outstanding Balance', defaultOn: true }
+      ]
+    }
+  ],
+  employee: [
+    { id: 'from', title: 'From (Company Details)', fields: COMPANY_HEADER_FIELDS },
+    {
+      id: 'party',
+      title: 'Employee Details',
+      fields: [
+        { key: 'party_name', label: 'Employee Name', defaultOn: true },
+        { key: 'party_address', label: 'Role & Salary', defaultOn: true }
+      ]
+    },
+    { id: 'statement', title: 'Statement Info', fields: STATEMENT_INFO_FIELDS },
+    {
+      id: 'summary',
+      title: 'Summary Cards',
+      fields: [
+        { key: 'summary_base_salary', label: 'Base Salary', defaultOn: true },
+        { key: 'summary_total_earned', label: 'Total Earned', defaultOn: true },
+        { key: 'summary_total_paid', label: 'Total Paid', defaultOn: true },
+        { key: 'summary_net_balance', label: 'Pending / Advance', defaultOn: true }
+      ]
+    }
+  ],
+  sales: [
+    { id: 'from', title: 'Company Details', fields: COMPANY_HEADER_FIELDS },
+    { id: 'statement', title: 'Statement Info', fields: STATEMENT_INFO_FIELDS },
+    {
+      id: 'summary',
+      title: 'Summary Cards',
+      fields: [
+        { key: 'summary_taxable', label: 'Taxable Value', defaultOn: true },
+        { key: 'summary_gst', label: 'Total GST', defaultOn: true },
+        { key: 'summary_total_value', label: 'Total Sales', defaultOn: true },
+        { key: 'summary_total_settled', label: 'Total Received', defaultOn: true },
+        { key: 'summary_outstanding', label: 'Total Pending', defaultOn: true }
+      ]
+    }
+  ],
+  purchases: [
+    { id: 'from', title: 'Company Details', fields: COMPANY_HEADER_FIELDS },
+    { id: 'statement', title: 'Statement Info', fields: STATEMENT_INFO_FIELDS },
+    {
+      id: 'summary',
+      title: 'Summary Cards',
+      fields: [
+        { key: 'summary_taxable', label: 'Taxable Value', defaultOn: true },
+        { key: 'summary_gst', label: 'Total GST', defaultOn: true },
+        { key: 'summary_total_value', label: 'Total Purchases', defaultOn: true },
+        { key: 'summary_total_settled', label: 'Total Paid', defaultOn: true },
+        { key: 'summary_outstanding', label: 'Total Pending', defaultOn: true }
+      ]
+    }
+  ],
+  ledger: [
+    { id: 'from', title: 'Company Details', fields: COMPANY_HEADER_FIELDS },
+    { id: 'statement', title: 'Statement Info', fields: STATEMENT_INFO_FIELDS },
+    {
+      id: 'summary',
+      title: 'Summary Cards',
+      fields: [
+        { key: 'summary_total_sales', label: 'Total Sales', defaultOn: true },
+        { key: 'summary_total_purchases', label: 'Total Purchases', defaultOn: true },
+        { key: 'summary_money_in', label: 'Total Money In', defaultOn: true },
+        { key: 'summary_money_out', label: 'Total Money Out', defaultOn: true },
+        { key: 'summary_closing_balance', label: 'Closing Cash Balance', defaultOn: true }
+      ]
+    }
+  ],
+  bank_book: [
+    { id: 'from', title: 'Company Details', fields: COMPANY_HEADER_FIELDS },
+    { id: 'statement', title: 'Statement Info', fields: STATEMENT_INFO_FIELDS },
+    {
+      id: 'summary',
+      title: 'Summary Cards',
+      fields: [
+        { key: 'summary_money_in', label: 'Total Money In', defaultOn: true },
+        { key: 'summary_money_out', label: 'Total Money Out', defaultOn: true },
+        { key: 'summary_closing_balance', label: 'Closing Bank Balance', defaultOn: true }
+      ]
+    }
+  ],
+  report: [
+    { id: 'from', title: 'Company Details', fields: COMPANY_HEADER_FIELDS },
+    { id: 'statement', title: 'Statement Info', fields: STATEMENT_INFO_FIELDS }
+  ]
+};
+
 function resolveExportPresetKey(exportPath = '') {
   const path = String(exportPath).toLowerCase();
   if (path.includes('/sales/export')) return 'sales';
@@ -118,51 +264,105 @@ function resolveExportPresetKey(exportPath = '') {
   return null;
 }
 
+function resolveHeaderPresetKey(exportPath = '') {
+  const path = String(exportPath).toLowerCase();
+  if (path.includes('/vendors/')) return 'vendor';
+  if (path.includes('/clients/')) return 'customer';
+  if (path.includes('/employees/')) return 'employee';
+  if (path.includes('/sales/export')) return 'sales';
+  if (path.includes('/purchases/export')) return 'purchases';
+  if (path.includes('/ledger/export')) return 'ledger';
+  if (path.includes('/bank-book/export')) return 'bank_book';
+  return 'report';
+}
+
+function resolveDefaultFilename(exportPath = '') {
+  const path = String(exportPath).toLowerCase();
+  if (path.includes('/vendors/')) return 'Vendor-Statement.xlsx';
+  if (path.includes('/clients/')) return 'Customer-Statement.xlsx';
+  if (path.includes('/employees/')) return 'Employee-Statement.xlsx';
+  if (path.includes('/sales/export')) return 'Sales-Report.xlsx';
+  if (path.includes('/purchases/export')) return 'Purchases-Report.xlsx';
+  if (path.includes('/ledger/export')) return 'Master-Ledger.xlsx';
+  if (path.includes('/bank-book/export')) return 'Bank-Book.xlsx';
+  return 'Statement.xlsx';
+}
+
+function loadSavedKeys(storageKey, validKeys, fallbackKeys, allowEmpty = false) {
+  if (!storageKey || validKeys.length === 0) return fallbackKeys;
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+    if (Array.isArray(saved)) {
+      const validSaved = saved.filter((k) => validKeys.includes(k));
+      if (allowEmpty || validSaved.length > 0) {
+        return validSaved;
+      }
+    }
+  } catch {
+    // ignore invalid saved state
+  }
+  return fallbackKeys;
+}
+
 /**
  * Modal that lets the user pick a statement period, optionally customize
- * exported columns under Advanced Settings, and downloads the generated
- * Excel statement from the given export endpoint.
+ * header details and exported columns under Advanced Settings, and downloads
+ * the generated Excel statement from the given export endpoint.
  */
 export default function ExportStatementDialog({ isOpen, onClose, exportPath, columns: customColumns, defaultPeriod = 'year' }) {
   const [period, setPeriod] = useState(defaultPeriod);
   const [customRange, setCustomRange] = useState({ start: '', end: '' });
   const [generating, setGenerating] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [advancedTab, setAdvancedTab] = useState('header');
 
   const presetKey = useMemo(() => resolveExportPresetKey(exportPath), [exportPath]);
   const availableColumns = useMemo(
     () => customColumns || (presetKey ? EXPORT_COLUMN_PRESETS[presetKey] : []),
     [customColumns, presetKey]
   );
+  const allColumnKeys = useMemo(() => availableColumns.map((c) => c.key), [availableColumns]);
   const storageKey = presetKey ? `factoryledger_export_cols_${presetKey}` : null;
 
-  const [selectedKeys, setSelectedKeys] = useState([]);
+  const headerPresetKey = useMemo(() => resolveHeaderPresetKey(exportPath), [exportPath]);
+  const headerSections = useMemo(
+    () => EXPORT_HEADER_PRESETS[headerPresetKey] || [],
+    [headerPresetKey]
+  );
+  const allHeaderFields = useMemo(
+    () => headerSections.flatMap((section) => section.fields),
+    [headerSections]
+  );
+  const allHeaderKeys = useMemo(() => allHeaderFields.map((f) => f.key), [allHeaderFields]);
+  const defaultHeaderKeys = useMemo(
+    () => allHeaderFields.filter((f) => f.defaultOn !== false).map((f) => f.key),
+    [allHeaderFields]
+  );
+  const headerStorageKey = headerPresetKey ? `factoryledger_export_header_v3_${headerPresetKey}` : null;
 
-  useEffect(() => {
-    if (!isOpen || availableColumns.length === 0) return;
-    const allKeys = availableColumns.map((c) => c.key);
-    if (storageKey) {
-      try {
-        const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
-        if (Array.isArray(saved) && saved.length > 0) {
-          const validSaved = saved.filter((k) => allKeys.includes(k));
-          if (validSaved.length > 0) {
-            setSelectedKeys(validSaved);
-            return;
-          }
-        }
-      } catch {
-        // ignore invalid saved state
-      }
-    }
-    setSelectedKeys(allKeys);
-  }, [isOpen, availableColumns, storageKey]);
+  const [selectedKeys, setSelectedKeys] = useState(() =>
+    loadSavedKeys(storageKey, allColumnKeys, allColumnKeys, false)
+  );
+  const [selectedHeaderKeys, setSelectedHeaderKeys] = useState(() =>
+    loadSavedKeys(headerStorageKey, allHeaderKeys, defaultHeaderKeys, true)
+  );
 
   const persistSelectedKeys = (nextKeys) => {
     setSelectedKeys(nextKeys);
     if (storageKey) {
       try {
         localStorage.setItem(storageKey, JSON.stringify(nextKeys));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+  };
+
+  const persistSelectedHeaderKeys = (nextKeys) => {
+    setSelectedHeaderKeys(nextKeys);
+    if (headerStorageKey) {
+      try {
+        localStorage.setItem(headerStorageKey, JSON.stringify(nextKeys));
       } catch {
         // ignore storage quota errors
       }
@@ -188,8 +388,60 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
     persistSelectedKeys(allKeys);
   };
 
-  const isCustomized =
+  const toggleHeaderField = (key) => {
+    if (selectedHeaderKeys.includes(key)) {
+      persistSelectedHeaderKeys(selectedHeaderKeys.filter((k) => k !== key));
+    } else {
+      const nextSet = new Set([...selectedHeaderKeys, key]);
+      const ordered = allHeaderFields.map((f) => f.key).filter((k) => nextSet.has(k));
+      persistSelectedHeaderKeys(ordered);
+    }
+  };
+
+  const toggleHeaderSection = (section) => {
+    const sectionKeys = section.fields.map((f) => f.key);
+    const allSelected = sectionKeys.every((k) => selectedHeaderKeys.includes(k));
+    if (allSelected) {
+      const removeSet = new Set(sectionKeys);
+      persistSelectedHeaderKeys(selectedHeaderKeys.filter((k) => !removeSet.has(k)));
+    } else {
+      const nextSet = new Set([...selectedHeaderKeys, ...sectionKeys]);
+      const ordered = allHeaderFields.map((f) => f.key).filter((k) => nextSet.has(k));
+      persistSelectedHeaderKeys(ordered);
+    }
+  };
+
+  const handleResetHeader = () => {
+    persistSelectedHeaderKeys(defaultHeaderKeys);
+  };
+
+  const isColumnsCustomized =
     availableColumns.length > 0 && selectedKeys.length < availableColumns.length;
+
+  const isHeaderCustomized = useMemo(() => {
+    if (allHeaderFields.length === 0) return false;
+    if (selectedHeaderKeys.length !== defaultHeaderKeys.length) return true;
+    const defaultSet = new Set(defaultHeaderKeys);
+    return selectedHeaderKeys.some((k) => !defaultSet.has(k));
+  }, [allHeaderFields.length, selectedHeaderKeys, defaultHeaderKeys]);
+
+  const advancedSummaryText = useMemo(() => {
+    const parts = [];
+    if (isHeaderCustomized) {
+      parts.push(`Header ${selectedHeaderKeys.length}/${allHeaderFields.length}`);
+    }
+    if (isColumnsCustomized) {
+      parts.push(`Columns ${selectedKeys.length}/${availableColumns.length}`);
+    }
+    return parts.length > 0 ? parts.join(' · ') : 'Default';
+  }, [
+    isHeaderCustomized,
+    isColumnsCustomized,
+    selectedHeaderKeys.length,
+    allHeaderFields.length,
+    selectedKeys.length,
+    availableColumns.length
+  ]);
 
   const handleGenerate = async () => {
     if (period === 'custom' && !customRange.start && !customRange.end) {
@@ -214,8 +466,11 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
         if (customRange.start) params.start = customRange.start;
         if (customRange.end) params.end = customRange.end;
       }
-      if (availableColumns.length > 0 && isCustomized) {
+      if (availableColumns.length > 0 && isColumnsCustomized) {
         params.columns = selectedKeys.join(',');
+      }
+      if (allHeaderFields.length > 0 && isHeaderCustomized) {
+        params.header_fields = selectedHeaderKeys.length > 0 ? selectedHeaderKeys.join(',') : 'none';
       }
 
       const response = await api.get(exportPath, {
@@ -226,7 +481,7 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
       // Pull the filename out of the Content-Disposition header
       const disposition = response.headers['content-disposition'] || '';
       const match = disposition.match(/filename="?([^";]+)"?/);
-      const filename = match ? match[1] : 'Customer-Statement.xlsx';
+      const filename = match ? match[1] : resolveDefaultFilename(exportPath);
 
       const url = window.URL.createObjectURL(response.data);
       const link = document.createElement('a');
@@ -253,6 +508,12 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
       setGenerating(false);
     }
   };
+
+  const hasAdvancedOptions = availableColumns.length > 0 || headerSections.length > 0;
+  const activeTab =
+    advancedTab === 'columns' && availableColumns.length > 0
+      ? 'columns'
+      : (headerSections.length > 0 ? 'header' : 'columns');
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Export Statement">
@@ -306,68 +567,186 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
           </div>
         )}
 
-        {/* Advanced Settings: Column Picker */}
-        {availableColumns.length > 0 && (
+        {/* Advanced Settings: Header Details & Column Picker */}
+        {hasAdvancedOptions && (
           <div className="rounded-xl border border-border bg-muted/40 overflow-hidden">
             <button
               type="button"
               onClick={() => setShowAdvanced((prev) => !prev)}
               className="w-full flex items-center justify-between px-3.5 py-2.5 text-sm font-medium text-foreground hover:bg-muted/70 transition-colors"
             >
-              <span className="flex items-center gap-2">
-                <SlidersHorizontal size={15} className="text-primary" />
-                <span>Advanced Settings</span>
-                <span className="text-xs font-normal text-muted-foreground">
-                  ({isCustomized ? `${selectedKeys.length} of ${availableColumns.length} columns` : 'All columns'})
+              <span className="flex items-center gap-2 min-w-0">
+                <SlidersHorizontal size={15} className="text-primary shrink-0" />
+                <span className="shrink-0">Advanced Settings</span>
+                <span className="text-xs font-normal text-muted-foreground truncate">
+                  ({advancedSummaryText})
                 </span>
               </span>
               <ChevronDown
                 size={16}
-                className={`text-muted-foreground transition-transform ${showAdvanced ? 'rotate-180' : ''}`}
+                className={`text-muted-foreground transition-transform shrink-0 ${showAdvanced ? 'rotate-180' : ''}`}
               />
             </button>
 
             {showAdvanced && (
               <div className="px-3.5 pb-3.5 pt-2.5 border-t border-border space-y-3 bg-card/60">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    Select columns to include in Excel
-                  </span>
-                  {isCustomized && (
+                {headerSections.length > 0 && availableColumns.length > 0 && (
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-muted/70">
                     <button
                       type="button"
-                      onClick={handleResetColumns}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                      onClick={() => setAdvancedTab('header')}
+                      className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                        activeTab === 'header'
+                          ? 'bg-card text-foreground shadow-sm'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
                     >
-                      <RotateCcw size={12} />
-                      Select All
+                      Header ({selectedHeaderKeys.length}/{allHeaderFields.length})
                     </button>
-                  )}
-                </div>
+                    <button
+                      type="button"
+                      onClick={() => setAdvancedTab('columns')}
+                      className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                        activeTab === 'columns'
+                          ? 'bg-card text-foreground shadow-sm'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      Columns ({selectedKeys.length}/{availableColumns.length})
+                    </button>
+                  </div>
+                )}
 
-                <div className="grid grid-cols-2 gap-1.5 max-h-52 overflow-y-auto pr-1">
-                  {availableColumns.map((col) => {
-                    const checked = selectedKeys.includes(col.key);
-                    return (
-                      <label
-                        key={col.key}
-                        className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg border text-sm cursor-pointer transition-colors ${
-                          checked
-                            ? 'bg-card border-primary/30 text-foreground'
-                            : 'bg-muted/30 border-border text-muted-foreground hover:bg-muted/60'
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleColumn(col.key)}
-                          className="h-4 w-4 rounded accent-primary cursor-pointer shrink-0"
-                        />
-                        <span className="truncate">{col.label}</span>
-                      </label>
-                    );
-                  })}
-                </div>
+                {activeTab === 'header' && headerSections.length > 0 && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        Select details to include in header
+                      </span>
+                      <div className="flex items-center gap-2.5">
+                        {selectedHeaderKeys.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => persistSelectedHeaderKeys([])}
+                            className="text-xs font-medium text-muted-foreground hover:text-foreground hover:underline"
+                          >
+                            Clear All
+                          </button>
+                        )}
+                        {isHeaderCustomized && (
+                          <button
+                            type="button"
+                            onClick={handleResetHeader}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                          >
+                            <RotateCcw size={12} />
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+                      {headerSections.map((section) => {
+                        const sectionKeys = section.fields.map((f) => f.key);
+                        const selectedCount = sectionKeys.filter((k) => selectedHeaderKeys.includes(k)).length;
+                        const allSelected = selectedCount === sectionKeys.length;
+                        return (
+                          <div
+                            key={section.id}
+                            className="rounded-lg border border-border bg-background/60 p-2.5 space-y-2"
+                          >
+                            <div className="flex items-center justify-between">
+                              <label className="flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={allSelected}
+                                  ref={(el) => {
+                                    if (el) el.indeterminate = selectedCount > 0 && !allSelected;
+                                  }}
+                                  onChange={() => toggleHeaderSection(section)}
+                                  className="h-3.5 w-3.5 rounded accent-primary cursor-pointer"
+                                />
+                                <span>{section.title}</span>
+                              </label>
+                              <span className="text-[11px] text-muted-foreground">
+                                {selectedCount}/{sectionKeys.length}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {section.fields.map((field) => {
+                                const checked = selectedHeaderKeys.includes(field.key);
+                                return (
+                                  <label
+                                    key={field.key}
+                                    className={`flex items-center gap-2 px-2 py-1.5 rounded-md border text-xs cursor-pointer transition-colors ${
+                                      checked
+                                        ? 'bg-card border-primary/30 text-foreground'
+                                        : 'bg-muted/30 border-border text-muted-foreground hover:bg-muted/60'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => toggleHeaderField(field.key)}
+                                      className="h-3.5 w-3.5 rounded accent-primary cursor-pointer shrink-0"
+                                    />
+                                    <span className="truncate">{field.label}</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {activeTab === 'columns' && availableColumns.length > 0 && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        Select columns to include in Excel
+                      </span>
+                      {isColumnsCustomized && (
+                        <button
+                          type="button"
+                          onClick={handleResetColumns}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                        >
+                          <RotateCcw size={12} />
+                          Select All
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5 max-h-52 overflow-y-auto pr-1">
+                      {availableColumns.map((col) => {
+                        const checked = selectedKeys.includes(col.key);
+                        return (
+                          <label
+                            key={col.key}
+                            className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg border text-sm cursor-pointer transition-colors ${
+                              checked
+                                ? 'bg-card border-primary/30 text-foreground'
+                                : 'bg-muted/30 border-border text-muted-foreground hover:bg-muted/60'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleColumn(col.key)}
+                              className="h-4 w-4 rounded accent-primary cursor-pointer shrink-0"
+                            />
+                            <span className="truncate">{col.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

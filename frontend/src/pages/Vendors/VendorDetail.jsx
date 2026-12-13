@@ -1,5 +1,5 @@
 import { format } from 'date-fns';
-import { ArrowDownRight, ArrowLeft, Banknote, Building, Clock, Edit2, FileSpreadsheet, HandCoins, Lock, MapPin, Pencil, Phone, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowDownRight, ArrowLeft, Banknote, Building, Clock, Edit2, FileSpreadsheet, HandCoins, Lock, MapPin, Pencil, Phone, ReceiptText, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Link, useParams } from 'react-router-dom';
@@ -59,6 +59,7 @@ export default function VendorDetail() {
   const [editForm, setEditForm] = useState({
     name: '',
     company_name: '',
+    gst_number: '',
     phone: '',
     address: '',
     notes: ''
@@ -72,6 +73,7 @@ export default function VendorDetail() {
       setEditForm({
         name: response.data.name || '',
         company_name: response.data.company_name || '',
+        gst_number: response.data.gst_number || '',
         phone: response.data.phone || '',
         address: response.data.address || '',
         notes: response.data.notes || ''
@@ -113,8 +115,8 @@ export default function VendorDetail() {
         notes: editPurchaseForm.notes
       };
       await api.put(`/purchases/${editingPurchase.id}`, payload);
-      const isDN = editingPurchase.document_type === 'DEBIT_NOTE' || editingPurchase.document_type === 'CREDIT_NOTE';
-      toast.success(isDN ? 'Debit note updated successfully' : 'Purchase entry updated successfully');
+      const isCN = editingPurchase.document_type === 'CREDIT_NOTE' || editingPurchase.document_type === 'DEBIT_NOTE';
+      toast.success(isCN ? 'Credit note updated successfully' : 'Purchase entry updated successfully');
       setIsEditPurchaseOpen(false);
       fetchVendor();
     } catch (error) {
@@ -124,18 +126,18 @@ export default function VendorDetail() {
   };
 
   const handleDeletePurchase = async (purchase) => {
-    const isDN = purchase.document_type === 'DEBIT_NOTE' || purchase.document_type === 'CREDIT_NOTE';
+    const isCN = purchase.document_type === 'CREDIT_NOTE' || purchase.document_type === 'DEBIT_NOTE';
     const confirmed = await confirm({
-      title: isDN ? 'Delete Debit Note' : 'Delete Purchase Entry',
-      message: isDN
-        ? 'Are you sure you want to delete this debit note?'
+      title: isCN ? 'Delete Credit Note' : 'Delete Purchase Entry',
+      message: isCN
+        ? 'Are you sure you want to delete this credit note?'
         : 'Are you sure you want to delete this purchase entry? Any linked payment will automatically be reallocated to pending bills.',
-      confirmLabel: isDN ? 'Delete Debit Note' : 'Delete Purchase'
+      confirmLabel: isCN ? 'Delete Credit Note' : 'Delete Purchase'
     });
     if (!confirmed) return;
     try {
       await api.delete(`/purchases/${purchase.id}`);
-      toast.success(isDN ? 'Debit note deleted successfully' : 'Purchase entry deleted successfully');
+      toast.success(isCN ? 'Credit note deleted successfully' : 'Purchase entry deleted successfully');
       fetchVendor();
     } catch (error) {
       console.error('Failed to delete purchase', error);
@@ -215,8 +217,9 @@ export default function VendorDetail() {
           </Link>
           <div>
             <h1 className="text-3xl font-bold tracking-tight">{vendor.name}</h1>
-            <p className="text-muted-foreground mt-1 text-sm flex items-center space-x-4">
+            <p className="text-muted-foreground mt-1 text-sm flex flex-wrap items-center gap-x-4 gap-y-1">
               {vendor.company_name && <span className="flex items-center"><Building size={14} className="mr-1" /> {vendor.company_name}</span>}
+              {vendor.gst_number && <span className="flex items-center font-mono text-xs"><ReceiptText size={14} className="mr-1" /> GST: {vendor.gst_number}</span>}
               {vendor.phone && <span className="flex items-center"><Phone size={14} className="mr-1" /> {vendor.phone}</span>}
               {vendor.address && <span className="flex items-center"><MapPin size={14} className="mr-1" /> {vendor.address}</span>}
             </p>
@@ -321,7 +324,7 @@ export default function VendorDetail() {
                   <tr><td colSpan="8" className="px-6 py-8 text-center text-muted-foreground">No purchase history found</td></tr>
                 ) : (
                   vendor.purchases.map(purchase => {
-                    const isDN = purchase.document_type === 'DEBIT_NOTE' || purchase.document_type === 'CREDIT_NOTE';
+                    const isCN = purchase.document_type === 'CREDIT_NOTE' || purchase.document_type === 'DEBIT_NOTE';
                     const gstTotal = (purchase.cgst_amount || 0) + (purchase.sgst_amount || 0) + (purchase.igst_amount || 0);
                     const hasBreakdown = gstTotal > 0 || (purchase.transport_amount || 0) > 0 || (purchase.round_off || 0) !== 0;
                     return (
@@ -339,8 +342,8 @@ export default function VendorDetail() {
                       </td>
                       <td className="px-4 py-3.5 font-medium">{purchase.description || '—'}</td>
                       <td className="px-4 py-3.5 text-right">
-                        <div className={isDN ? 'font-medium text-muted-foreground' : ''}>
-                          {isDN ? `-₹${purchase.total_amount.toLocaleString('en-IN')}` : `₹${purchase.total_amount.toLocaleString('en-IN')}`}
+                        <div className={isCN ? 'font-medium text-muted-foreground' : ''}>
+                          {isCN ? `-₹${purchase.total_amount.toLocaleString('en-IN')}` : `₹${purchase.total_amount.toLocaleString('en-IN')}`}
                         </div>
                         {hasBreakdown && (
                           <div className="text-[11px] text-muted-foreground whitespace-nowrap">
@@ -351,26 +354,26 @@ export default function VendorDetail() {
                         )}
                       </td>
                       <td className="px-4 py-3.5 text-right text-emerald-600">
-                        {isDN ? <span className="text-muted-foreground">—</span> : `₹${purchase.paid_amount.toLocaleString('en-IN')}`}
+                        {isCN ? <span className="text-muted-foreground">—</span> : `₹${purchase.paid_amount.toLocaleString('en-IN')}`}
                       </td>
                       <td className="px-4 py-3.5 text-right text-orange-600">
-                        {isDN ? <span className="text-muted-foreground">—</span> : `₹${purchase.pending_amount.toLocaleString('en-IN')}`}
+                        {isCN ? <span className="text-muted-foreground">—</span> : `₹${purchase.pending_amount.toLocaleString('en-IN')}`}
                       </td>
                       <td className="px-4 py-3.5 text-center">
                         <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium
-                          ${isDN ? 'bg-muted text-foreground border border-border' :
+                          ${isCN ? 'bg-muted text-foreground border border-border' :
                             purchase.status === 'PAID' ? 'bg-emerald-500/10 text-emerald-600' :
                             purchase.status === 'PARTIAL' ? 'bg-blue-500/10 text-blue-600' :
                               'bg-orange-500/10 text-orange-600'}`}>
-                          {isDN ? 'DEBIT NOTE' : purchase.status}
+                          {isCN ? 'CREDIT NOTE' : purchase.status}
                         </span>
                       </td>
                       <td className="px-4 py-3.5 text-right whitespace-nowrap">
                         <div className="flex justify-end gap-1">
-                          <Button variant="ghost" size="icon" onClick={() => openEditPurchase(purchase)} title={isDN ? 'Edit Debit Note' : 'Edit Purchase Entry'}>
+                          <Button variant="ghost" size="icon" onClick={() => openEditPurchase(purchase)} title={isCN ? 'Edit Credit Note' : 'Edit Purchase Entry'}>
                             <Pencil size={16} />
                           </Button>
-                          <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-700 hover:bg-red-50" onClick={() => handleDeletePurchase(purchase)} title={isDN ? 'Delete Debit Note' : 'Delete Purchase Entry'}>
+                          <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-700 hover:bg-red-50" onClick={() => handleDeletePurchase(purchase)} title={isCN ? 'Delete Credit Note' : 'Delete Purchase Entry'}>
                             <Trash2 size={16} />
                           </Button>
                         </div>
@@ -476,6 +479,16 @@ export default function VendorDetail() {
             />
           </div>
           <div className="space-y-2">
+            <Label htmlFor="gst_number">GST Number</Label>
+            <Input
+              id="gst_number"
+              placeholder="22AAAAA0000A1Z5"
+              className="font-mono uppercase"
+              value={editForm.gst_number}
+              onChange={e => setEditForm({ ...editForm, gst_number: e.target.value.toUpperCase() })}
+            />
+          </div>
+          <div className="space-y-2">
             <Label htmlFor="phone" className="flex items-center gap-1.5">
               Phone Number {!isOwner && <Lock size={12} className="text-muted-foreground" />}
             </Label>
@@ -539,13 +552,13 @@ export default function VendorDetail() {
         partyName={vendor.name}
         onSaved={fetchVendor}
       />
-      {/* Edit Purchase / Debit Note Modal */}
+      {/* Edit Purchase / Credit Note Modal */}
       <Modal
         isOpen={isEditPurchaseOpen}
         onClose={() => setIsEditPurchaseOpen(false)}
         title={
-          editingPurchase && (editingPurchase.document_type === 'DEBIT_NOTE' || editingPurchase.document_type === 'CREDIT_NOTE')
-            ? 'Edit Purchase Debit Note'
+          editingPurchase && (editingPurchase.document_type === 'CREDIT_NOTE' || editingPurchase.document_type === 'DEBIT_NOTE')
+            ? 'Edit Purchase Credit Note'
             : 'Edit Purchase Entry'
         }
       >
@@ -567,15 +580,15 @@ export default function VendorDetail() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="vd_edit_invoice_number">
-                {editingPurchase && (editingPurchase.document_type === 'DEBIT_NOTE' || editingPurchase.document_type === 'CREDIT_NOTE')
-                  ? 'Debit Note Number'
+                {editingPurchase && (editingPurchase.document_type === 'CREDIT_NOTE' || editingPurchase.document_type === 'DEBIT_NOTE')
+                  ? 'Credit Note Number'
                   : 'Invoice Number'}
               </Label>
               <Input
                 id="vd_edit_invoice_number"
                 placeholder={
-                  editingPurchase && (editingPurchase.document_type === 'DEBIT_NOTE' || editingPurchase.document_type === 'CREDIT_NOTE')
-                    ? 'Optional DN #'
+                  editingPurchase && (editingPurchase.document_type === 'CREDIT_NOTE' || editingPurchase.document_type === 'DEBIT_NOTE')
+                    ? 'Optional CN #'
                     : 'Optional bill / inv #'
                 }
                 value={editPurchaseForm.invoice_number}

@@ -412,13 +412,19 @@ router.get('/:id/export', async (req, res) => {
       prisma.paymentAllocation.findMany({
         where: allocationCondition,
         orderBy: { payment: { payment_date: 'asc' } },
-        include: { payment: true }
+        include: { payment: true, sale: { select: { id: true, invoice_number: true } } }
       }),
       prisma.payment.findMany({
         where: paymentCondition,
-        orderBy: { payment_date: 'asc' }
+        orderBy: { payment_date: 'asc' },
+        include: { sale: { select: { id: true, invoice_number: true } } }
       })
     ]);
+
+    const formatSaleRef = (saleId, saleObj) => {
+      const invNo = saleObj?.invoice_number && String(saleObj.invoice_number).trim();
+      return invNo || `INV-${String(saleId).slice(0, 8).toUpperCase()}`;
+    };
 
     // One statement row per payment. A payment can be allocated across
     // several invoices, so its slices are summed back into the full payment
@@ -431,16 +437,19 @@ router.get('/:id/export', async (req, res) => {
           id: a.payment_id,
           transaction_type: a.payment.transaction_type || 'PAYMENT',
           sale_ids: [],
+          invoice_refs: [],
           amount: 0,
           payment_method: a.payment.payment_method,
           payment_date: a.payment.payment_date,
           reference_number: a.payment.reference_number,
-          notes: a.payment.notes
+          notes: a.payment.notes,
+          created_at: a.payment.created_at
         };
         paymentsById.set(a.payment_id, entry);
       }
       entry.amount = Math.round((entry.amount + a.allocated_amount) * 100) / 100;
       entry.sale_ids.push(a.sale_id);
+      entry.invoice_refs.push(formatSaleRef(a.sale_id, a.sale));
     }
 
     // Payments that predate the allocation model, advances, or refunds without allocation rows
@@ -455,11 +464,13 @@ router.get('/:id/export', async (req, res) => {
         id: p.id,
         transaction_type: p.transaction_type || 'PAYMENT',
         sale_ids: p.sale_id ? [p.sale_id] : [],
+        invoice_refs: p.sale_id ? [formatSaleRef(p.sale_id, p.sale)] : [],
         amount: p.amount,
         payment_method: p.payment_method,
         payment_date: p.payment_date,
         reference_number: p.reference_number,
-        notes: p.notes
+        notes: p.notes,
+        created_at: p.created_at
       });
     }
 
@@ -518,7 +529,8 @@ router.get('/:id/export', async (req, res) => {
       openingBalance,
       periodLabel,
       timezone: tz,
-      columns: req.query.columns
+      columns: req.query.columns,
+      headerFields: req.query.header_fields
     });
 
     const filename = buildExportFilename(company.name, client.name);
@@ -539,10 +551,11 @@ router.get('/:id/export', async (req, res) => {
 
 // Create a new client
 router.post('/', async (req, res) => {
-  const { name, company_name, phone, address, notes } = req.body;
+  const { name, company_name, gst_number, phone, address, notes } = req.body;
   try {
     const trimmedName = (name || '').trim();
     const trimmedCompanyName = (company_name || '').trim();
+    const trimmedGst = (gst_number || '').trim().toUpperCase();
     if (!trimmedName) {
       return res.status(400).json({ error: 'Client name is required' });
     }
@@ -562,6 +575,7 @@ router.post('/', async (req, res) => {
         company_id: req.user.company_id,
         name: trimmedName,
         company_name: trimmedCompanyName || null,
+        gst_number: trimmedGst || null,
         phone,
         address,
         notes
@@ -578,7 +592,7 @@ router.post('/', async (req, res) => {
 // Update a client
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  const { name, company_name, phone, address, notes } = req.body;
+  const { name, company_name, gst_number, phone, address, notes } = req.body;
   try {
     const client = await prisma.client.findFirst({
       where: { id, company_id: req.user.company_id, is_active: true }
@@ -589,12 +603,13 @@ router.put('/:id', async (req, res) => {
 
     const trimmedName = (name || '').trim();
     const trimmedCompanyName = (company_name || '').trim();
+    const trimmedGst = (gst_number || '').trim().toUpperCase();
     if (!trimmedName) {
       return res.status(400).json({ error: 'Client name is required' });
     }
 
     // Name and phone are identity/contact fields — only the owner can
-    // change them. Accountants can still update company name, address, notes.
+    // change them. Accountants can still update company name, GST, address, notes.
     if (req.user.role !== 'OWNER') {
       if (trimmedName !== client.name) {
         return res.status(403).json({ error: 'Only the company owner can change the client name' });
@@ -616,7 +631,14 @@ router.put('/:id', async (req, res) => {
 
     const updatedClient = await prisma.client.update({
       where: { id },
-      data: { name: trimmedName, company_name: trimmedCompanyName || null, phone, address, notes }
+      data: {
+        name: trimmedName,
+        company_name: trimmedCompanyName || null,
+        gst_number: trimmedGst || null,
+        phone,
+        address,
+        notes
+      }
     });
     logger.info(`Client updated: "${updatedClient.name}" (ID: ${updatedClient.id}) by user ${req.user.email}`);
     res.json(updatedClient);

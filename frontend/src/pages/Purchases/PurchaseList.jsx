@@ -102,7 +102,7 @@ export default function PurchaseList() {
   const submitPurchaseForVendor = async (vendorId, createdVendorName = '') => {
     setIsPurchaseSubmitting(true);
     try {
-      const isDN = purchaseForm.document_type === 'DEBIT_NOTE';
+      const isCN = purchaseForm.document_type === 'CREDIT_NOTE';
       const payload = {
         document_type: purchaseForm.document_type,
         vendor_id: vendorId,
@@ -110,8 +110,8 @@ export default function PurchaseList() {
         category: purchaseForm.category,
         description: purchaseForm.description,
         ...buildTaxPayload(purchaseForm),
-        paid_amount: isDN ? '0' : purchaseForm.paid_amount,
-        payment_method: isDN ? null : purchaseForm.payment_method,
+        paid_amount: isCN ? '0' : purchaseForm.paid_amount,
+        payment_method: isCN ? null : purchaseForm.payment_method,
         date: purchaseForm.date,
         notes: purchaseForm.notes
       };
@@ -119,8 +119,8 @@ export default function PurchaseList() {
       console.log('[FRONTEND] Purchase added successfully. Response:', response.data);
       toast.success(
         createdVendorName
-          ? `Vendor "${createdVendorName}" created and ${isDN ? 'debit note' : 'purchase entry'} saved!`
-          : (isDN ? 'Debit note saved successfully!' : 'Purchase entry saved successfully!')
+          ? `Vendor "${createdVendorName}" created and ${isCN ? 'credit note' : 'purchase entry'} saved!`
+          : (isCN ? 'Credit note saved successfully!' : 'Purchase entry saved successfully!')
       );
       setPendingNewVendorName('');
       setIsPurchaseModalOpen(false);
@@ -375,7 +375,7 @@ export default function PurchaseList() {
                   <tr><td colSpan="8" className="px-6 py-8 text-center text-muted-foreground">No purchases found</td></tr>
                 ) : (
                   filteredPurchases.map(purchase => {
-                    const isDN = purchase.document_type === 'DEBIT_NOTE' || purchase.document_type === 'CREDIT_NOTE';
+                    const isCN = purchase.document_type === 'CREDIT_NOTE' || purchase.document_type === 'DEBIT_NOTE';
                     const gstTotal = (purchase.cgst_amount || 0) + (purchase.sgst_amount || 0) + (purchase.igst_amount || 0);
                     const hasBreakdown = gstTotal > 0 || (purchase.transport_amount || 0) > 0 || (purchase.round_off || 0) !== 0;
                     return (
@@ -396,8 +396,8 @@ export default function PurchaseList() {
                         <div className="max-w-xs truncate text-muted-foreground">{purchase.description || '—'}</div>
                       </td>
                       <td className="px-4 py-3.5 text-right">
-                        <div className={isDN ? 'font-medium text-muted-foreground' : ''}>
-                          {isDN ? `-₹${purchase.total_amount.toLocaleString('en-IN')}` : `₹${purchase.total_amount.toLocaleString('en-IN')}`}
+                        <div className={isCN ? 'font-medium text-muted-foreground' : ''}>
+                          {isCN ? `-₹${purchase.total_amount.toLocaleString('en-IN')}` : `₹${purchase.total_amount.toLocaleString('en-IN')}`}
                         </div>
                         {hasBreakdown && (
                           <div className="text-[11px] text-muted-foreground whitespace-nowrap">
@@ -408,26 +408,26 @@ export default function PurchaseList() {
                         )}
                       </td>
                       <td className="px-4 py-3.5 text-right text-emerald-600">
-                        {isDN ? <span className="text-muted-foreground">—</span> : `₹${purchase.paid_amount.toLocaleString('en-IN')}`}
+                        {isCN ? <span className="text-muted-foreground">—</span> : `₹${purchase.paid_amount.toLocaleString('en-IN')}`}
                       </td>
                       <td className="px-4 py-3.5 text-right text-orange-600">
-                        {isDN ? <span className="text-muted-foreground">—</span> : `₹${purchase.pending_amount.toLocaleString('en-IN')}`}
+                        {isCN ? <span className="text-muted-foreground">—</span> : `₹${purchase.pending_amount.toLocaleString('en-IN')}`}
                       </td>
                       <td className="px-4 py-3.5 text-center">
                         <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium
-                          ${isDN ? 'bg-muted text-foreground border border-border' :
+                          ${isCN ? 'bg-muted text-foreground border border-border' :
                             purchase.status === 'PAID' ? 'bg-emerald-500/10 text-emerald-600' :
                             purchase.status === 'PARTIAL' ? 'bg-blue-500/10 text-blue-600' :
                               'bg-orange-500/10 text-orange-600'}`}>
-                          {isDN ? 'DEBIT NOTE' : purchase.status}
+                          {isCN ? 'CREDIT NOTE' : purchase.status}
                         </span>
                       </td>
                       <td className="px-4 py-3.5 text-right whitespace-nowrap">
                         <div className="flex justify-end gap-1">
-                          <Button variant="ghost" size="icon" onClick={() => openEditModal(purchase)} title={isDN ? 'Edit Debit Note' : 'Edit Entry'}>
+                          <Button variant="ghost" size="icon" onClick={() => openEditModal(purchase)} title={isCN ? 'Edit Credit Note' : 'Edit Entry'}>
                             <Pencil size={16} />
                           </Button>
-                          <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-700 hover:bg-red-50" onClick={() => handleDeletePurchase(purchase.id)} title={isDN ? 'Delete Debit Note' : 'Delete Entry'}>
+                          <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-700 hover:bg-red-50" onClick={() => handleDeletePurchase(purchase.id)} title={isCN ? 'Delete Credit Note' : 'Delete Entry'}>
                             <Trash2 size={16} />
                           </Button>
                         </div>
@@ -442,11 +442,11 @@ export default function PurchaseList() {
         </CardContent>
       </Card>
 
-      {/* New Purchase / Debit Note Modal */}
+      {/* New Purchase / Credit Note Modal */}
       <Modal
         isOpen={isPurchaseModalOpen}
         onClose={() => { setIsPurchaseModalOpen(false); setPendingNewVendorName(''); }}
-        title={purchaseForm.document_type === 'DEBIT_NOTE' ? 'New Purchase Debit Note' : 'New Purchase Entry'}
+        title={purchaseForm.document_type === 'CREDIT_NOTE' ? 'New Purchase Credit Note' : 'New Purchase Entry'}
       >
         <form onSubmit={handleAddPurchase} className="space-y-4 pt-2">
           <div className="space-y-1.5">
@@ -454,7 +454,7 @@ export default function PurchaseList() {
             <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-muted/60 p-1">
               {[
                 { value: 'INVOICE', label: 'Purchase Bill' },
-                { value: 'DEBIT_NOTE', label: 'Debit Note' }
+                { value: 'CREDIT_NOTE', label: 'Credit Note' }
               ].map((opt) => (
                 <button
                   key={opt.value}
@@ -463,7 +463,7 @@ export default function PurchaseList() {
                     setPurchaseForm({
                       ...purchaseForm,
                       document_type: opt.value,
-                      paid_amount: opt.value === 'DEBIT_NOTE' ? '0' : purchaseForm.paid_amount
+                      paid_amount: opt.value === 'CREDIT_NOTE' ? '0' : purchaseForm.paid_amount
                     })
                   }
                   className={`px-3 py-2 rounded-lg text-sm font-medium transition-all ${
@@ -476,7 +476,7 @@ export default function PurchaseList() {
                 </button>
               ))}
             </div>
-            {purchaseForm.document_type === 'DEBIT_NOTE' && (
+            {purchaseForm.document_type === 'CREDIT_NOTE' && (
               <p className="text-xs text-muted-foreground">
                 Reduces net purchases, input GST, and vendor pending balance without affecting Bank Book.
               </p>
@@ -507,11 +507,11 @@ export default function PurchaseList() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="invoice_number">
-                {purchaseForm.document_type === 'DEBIT_NOTE' ? 'Debit Note Number' : 'Invoice Number'}
+                {purchaseForm.document_type === 'CREDIT_NOTE' ? 'Credit Note Number' : 'Invoice Number'}
               </Label>
               <Input
                 id="invoice_number"
-                placeholder={purchaseForm.document_type === 'DEBIT_NOTE' ? 'Optional DN #' : 'Optional bill / inv #'}
+                placeholder={purchaseForm.document_type === 'CREDIT_NOTE' ? 'Optional CN #' : 'Optional bill / inv #'}
                 value={purchaseForm.invoice_number}
                 onChange={e => setPurchaseForm({ ...purchaseForm, invoice_number: e.target.value })}
               />
@@ -532,11 +532,11 @@ export default function PurchaseList() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="description">
-                {purchaseForm.document_type === 'DEBIT_NOTE' ? 'Reason / Description' : 'Item / Description'}
+                {purchaseForm.document_type === 'CREDIT_NOTE' ? 'Reason / Description' : 'Item / Description'}
               </Label>
               <Input
                 id="description"
-                placeholder={purchaseForm.document_type === 'DEBIT_NOTE' ? 'e.g. Material return / Discount' : ''}
+                placeholder={purchaseForm.document_type === 'CREDIT_NOTE' ? 'e.g. Material return / Discount' : ''}
                 value={purchaseForm.description}
                 onChange={e => setPurchaseForm({ ...purchaseForm, description: e.target.value })}
               />
@@ -545,7 +545,7 @@ export default function PurchaseList() {
 
           <TaxBreakdownFields form={purchaseForm} setForm={setPurchaseForm} idPrefix="new_pur" />
 
-          {purchaseForm.document_type !== 'DEBIT_NOTE' && (
+          {purchaseForm.document_type !== 'CREDIT_NOTE' && (
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="paid_amount">Amount Paid Now (₹)</Label>
@@ -580,19 +580,19 @@ export default function PurchaseList() {
           <div className="flex justify-end pt-4 space-x-2">
             <Button type="button" variant="outline" onClick={() => setIsPurchaseModalOpen(false)}>Cancel</Button>
             <Button type="submit" disabled={isPurchaseSubmitting}>
-              {isPurchaseSubmitting ? 'Saving...' : (purchaseForm.document_type === 'DEBIT_NOTE' ? 'Save Debit Note' : 'Save Purchase')}
+              {isPurchaseSubmitting ? 'Saving...' : (purchaseForm.document_type === 'CREDIT_NOTE' ? 'Save Credit Note' : 'Save Purchase')}
             </Button>
           </div>
         </form>
       </Modal>
 
-      {/* Edit Purchase / Debit Note Modal */}
+      {/* Edit Purchase / Credit Note Modal */}
       <Modal
         isOpen={isEditModalOpen}
         onClose={() => setIsEditModalOpen(false)}
         title={
-          editingPurchase && (editingPurchase.document_type === 'DEBIT_NOTE' || editingPurchase.document_type === 'CREDIT_NOTE')
-            ? 'Edit Purchase Debit Note'
+          editingPurchase && (editingPurchase.document_type === 'CREDIT_NOTE' || editingPurchase.document_type === 'DEBIT_NOTE')
+            ? 'Edit Purchase Credit Note'
             : 'Edit Purchase Entry'
         }
       >
@@ -614,15 +614,15 @@ export default function PurchaseList() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="edit_invoice_number">
-                {editingPurchase && (editingPurchase.document_type === 'DEBIT_NOTE' || editingPurchase.document_type === 'CREDIT_NOTE')
-                  ? 'Debit Note Number'
+                {editingPurchase && (editingPurchase.document_type === 'CREDIT_NOTE' || editingPurchase.document_type === 'DEBIT_NOTE')
+                  ? 'Credit Note Number'
                   : 'Invoice Number'}
               </Label>
               <Input
                 id="edit_invoice_number"
                 placeholder={
-                  editingPurchase && (editingPurchase.document_type === 'DEBIT_NOTE' || editingPurchase.document_type === 'CREDIT_NOTE')
-                    ? 'Optional DN #'
+                  editingPurchase && (editingPurchase.document_type === 'CREDIT_NOTE' || editingPurchase.document_type === 'DEBIT_NOTE')
+                    ? 'Optional CN #'
                     : 'Optional bill / inv #'
                 }
                 value={editPurchaseForm.invoice_number}

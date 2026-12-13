@@ -61,6 +61,7 @@ model Client {
   company_id   String
   name         String
   company_name String?
+  gst_number   String?
   phone        String?
   address      String?
   notes        String?
@@ -140,6 +141,7 @@ model Vendor {
   company_id   String
   name         String
   company_name String?
+  gst_number   String?
   phone        String?
   address      String?
   notes        String?

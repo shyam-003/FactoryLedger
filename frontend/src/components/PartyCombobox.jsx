@@ -41,9 +41,10 @@ export default function PartyCombobox({
     for (const item of items) {
       const name = (item.name || '').toLowerCase();
       const company = (item.company_name || '').toLowerCase();
-      if (name.startsWith(query) || company.startsWith(query)) {
+      const gst = (item.gst_number || '').toLowerCase();
+      if (name.startsWith(query) || company.startsWith(query) || gst.startsWith(query)) {
         startsWith.push(item);
-      } else if (name.includes(query) || company.includes(query)) {
+      } else if (name.includes(query) || company.includes(query) || gst.includes(query)) {
         contains.push(item);
       }
     }
@@ -140,8 +141,10 @@ export default function PartyCombobox({
                 >
                   <div className="min-w-0">
                     <div className="truncate">{item.name}</div>
-                    {item.company_name && (
-                      <div className="text-xs text-muted-foreground truncate">{item.company_name}</div>
+                    {(item.company_name || item.gst_number) && (
+                      <div className="text-xs text-muted-foreground truncate">
+                        {[item.company_name, item.gst_number ? `GST: ${item.gst_number}` : null].filter(Boolean).join(' · ')}
+                      </div>
                     )}
                   </div>
                   {isSelected && <Check size={15} className="shrink-0 text-primary" />}

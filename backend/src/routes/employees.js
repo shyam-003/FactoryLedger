@@ -132,7 +132,8 @@ router.get('/:id/export', async (req, res) => {
       company,
       employee: enriched,
       timezone: tz,
-      columns: req.query.columns
+      columns: req.query.columns,
+      headerFields: req.query.header_fields
     });
 
     const filename = buildExportFilename(company.name, emp.name);

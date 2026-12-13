@@ -21,6 +21,7 @@ export default function VendorList() {
   const [formData, setFormData] = useState({
     name: '',
     company_name: '',
+    gst_number: '',
     phone: '',
     address: '',
     notes: ''
@@ -49,7 +50,7 @@ export default function VendorList() {
       await api.post('/vendors', formData);
       toast.success('Vendor saved successfully.');
       setIsModalOpen(false);
-      setFormData({ name: '', company_name: '', phone: '', address: '', notes: '' });
+      setFormData({ name: '', company_name: '', gst_number: '', phone: '', address: '', notes: '' });
       fetchVendors();
     } catch (error) {
       console.error('Failed to add vendor', error);
@@ -79,9 +80,10 @@ export default function VendorList() {
     }
   };
 
-  const filteredVendors = vendors.filter(v => 
-    v.name.toLowerCase().includes(search.toLowerCase()) || 
-    (v.company_name && v.company_name.toLowerCase().includes(search.toLowerCase()))
+  const filteredVendors = vendors.filter(v =>
+    v.name.toLowerCase().includes(search.toLowerCase()) ||
+    (v.company_name && v.company_name.toLowerCase().includes(search.toLowerCase())) ||
+    (v.gst_number && v.gst_number.toLowerCase().includes(search.toLowerCase()))
   );
 
   return (
@@ -99,7 +101,7 @@ export default function VendorList() {
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input 
               type="search" 
-              placeholder="Search vendors..." 
+              placeholder="Search vendors by name, company, or GST..." 
               className="pl-9"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -112,6 +114,7 @@ export default function VendorList() {
               <thead className="text-xs text-muted-foreground bg-muted/50 uppercase border-b border-border">
                 <tr>
                   <th className="px-6 py-3 font-medium">Vendor</th>
+                  <th className="px-6 py-3 font-medium">GST Number</th>
                   <th className="px-6 py-3 font-medium">Phone</th>
                   <th className="px-6 py-3 font-medium text-right">Total Purchases</th>
                   <th className="px-6 py-3 font-medium text-right">Pending Dues</th>
@@ -120,9 +123,9 @@ export default function VendorList() {
               </thead>
               <tbody className="divide-y divide-border">
                 {loading ? (
-                  <tr><td colSpan="5" className="px-6 py-8 text-center text-muted-foreground">Loading...</td></tr>
+                  <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">Loading...</td></tr>
                 ) : filteredVendors.length === 0 ? (
-                  <tr><td colSpan="5" className="px-6 py-8 text-center text-muted-foreground">No vendors found</td></tr>
+                  <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">No vendors found</td></tr>
                 ) : (
                   filteredVendors.map(vendor => (
                     <tr key={vendor.id} className="bg-card hover:bg-muted/50 transition-colors">
@@ -130,6 +133,7 @@ export default function VendorList() {
                         <div className="font-medium text-foreground">{vendor.name}</div>
                         {vendor.company_name && <div className="text-xs text-muted-foreground mt-0.5">{vendor.company_name}</div>}
                       </td>
+                      <td className="px-6 py-4 text-muted-foreground font-mono text-xs">{vendor.gst_number || '-'}</td>
                       <td className="px-6 py-4 text-muted-foreground">{vendor.phone || '-'}</td>
                       <td className="px-6 py-4 text-right">₹{vendor.total_purchased_amount?.toLocaleString('en-IN') || 0}</td>
                       <td className="px-6 py-4 text-right whitespace-nowrap">
@@ -189,6 +193,16 @@ export default function VendorList() {
           <div className="space-y-2">
             <Label htmlFor="company_name">Company Name</Label>
             <Input id="company_name" value={formData.company_name} onChange={e => setFormData({...formData, company_name: e.target.value})} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="gst_number">GST Number</Label>
+            <Input
+              id="gst_number"
+              placeholder="22AAAAA0000A1Z5"
+              className="font-mono uppercase"
+              value={formData.gst_number}
+              onChange={e => setFormData({ ...formData, gst_number: e.target.value.toUpperCase() })}
+            />
           </div>
           <div className="space-y-2">
             <Label htmlFor="phone">Phone Number</Label>
