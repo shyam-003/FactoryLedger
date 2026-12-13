@@ -1,6 +1,7 @@
 const express = require('express');
 const prisma = require('../db');
 const { auth, isOwner } = require('../middleware/auth');
+const { getEffectiveStatusAtDate } = require('../utils/employeeStatus');
 
 const router = express.Router();
 
@@ -105,7 +106,8 @@ router.post('/', async (req, res) => {
     }
 
     const employee = await prisma.employee.findFirst({
-      where: { id: employee_id, company_id: req.user.company_id, is_active: true }
+      where: { id: employee_id, company_id: req.user.company_id, is_active: true },
+      include: { status_history: true }
     });
     if (!employee) {
       return res.status(404).json({ error: 'Employee not found in your company.' });
@@ -126,6 +128,14 @@ router.post('/', async (req, res) => {
       if (joinBounds && bounds.start < joinBounds.start) {
         return res.status(400).json({ error: 'Cannot record attendance before joining date.' });
       }
+    }
+
+    const statusOnDate = getEffectiveStatusAtDate(employee.status_history, bounds.start);
+    if (statusOnDate === 'TERMINATED') {
+      return res.status(400).json({ error: 'Cannot record attendance: employee is Terminated on this date.' });
+    }
+    if (statusOnDate === 'ON_LEAVE') {
+      return res.status(400).json({ error: 'Cannot record attendance: employee is On Leave on this date.' });
     }
 
     // Check if record exists on this day
@@ -188,11 +198,11 @@ router.post('/bulk', async (req, res) => {
       return res.status(400).json({ error: 'Cannot record attendance for a future date.' });
     }
 
-    // Fetch joining dates for all employees in records and ensure they belong to this company
+    // Fetch joining dates & status history for all employees in records and ensure they belong to this company
     const employeeIds = records.map(r => r.employee_id);
     const employees = await prisma.employee.findMany({
       where: { id: { in: employeeIds }, company_id: req.user.company_id, is_active: true },
-      select: { id: true, name: true, joining_date: true }
+      select: { id: true, name: true, joining_date: true, status_history: true }
     });
 
     const empMap = {};
@@ -214,6 +224,15 @@ router.post('/bulk', async (req, res) => {
         const joinBounds = getUtcDayBounds(new Date(emp.joining_date).toISOString().split('T')[0]);
         if (joinBounds && bounds.start < joinBounds.start) {
           return res.status(400).json({ error: `Cannot record attendance before ${emp.name}'s joining date.` });
+        }
+      }
+      if (record.status !== 'CLEAR') {
+        const statusOnDate = getEffectiveStatusAtDate(emp.status_history, bounds.start);
+        if (statusOnDate === 'TERMINATED') {
+          return res.status(400).json({ error: `Cannot record attendance for ${emp.name}: employee is Terminated on this date.` });
+        }
+        if (statusOnDate === 'ON_LEAVE') {
+          return res.status(400).json({ error: `Cannot record attendance for ${emp.name}: employee is On Leave on this date.` });
         }
       }
       const otResult = parseOvertimeHours(record.status, record.overtime_hours);

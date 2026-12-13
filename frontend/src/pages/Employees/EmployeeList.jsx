@@ -3,7 +3,8 @@ import { Card, CardHeader, CardContent } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
-import { Plus, Search, ChevronRight } from 'lucide-react';
+import { Plus, Search, ChevronRight, SlidersHorizontal } from 'lucide-react';
+import PayrollSettingsModal from '../../components/PayrollSettingsModal';
 import api from '../../lib/api';
 import { isValidDecimalInput } from '../../utils/amount';
 import { Link } from 'react-router-dom';
@@ -41,6 +42,7 @@ export default function EmployeeList() {
   const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isPayrollSettingsOpen, setIsPayrollSettingsOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
@@ -93,9 +95,14 @@ export default function EmployeeList() {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
+      <div className="flex flex-wrap justify-between items-center gap-3">
         <h1 className="text-3xl font-bold">Employees</h1>
-        <Button onClick={() => setIsModalOpen(true)}><Plus size={16} className="mr-2"/>Add Employee</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" onClick={() => setIsPayrollSettingsOpen(true)}>
+            <SlidersHorizontal size={16} className="mr-2" />Payroll Settings
+          </Button>
+          <Button onClick={() => setIsModalOpen(true)}><Plus size={16} className="mr-2"/>Add Employee</Button>
+        </div>
       </div>
       <Card>
         <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-center">
@@ -130,14 +137,17 @@ export default function EmployeeList() {
                   <th className="px-6 py-3 font-medium">Name</th>
                   <th className="px-6 py-3 font-medium">Role</th>
                   <th className="px-6 py-3 font-medium">Status</th>
+                  <th className="px-6 py-3 font-medium text-right">Total Earned</th>
+                  <th className="px-6 py-3 font-medium text-right">Total Paid</th>
+                  <th className="px-6 py-3 font-medium text-right">Balance</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {loading ? (
-                  <tr><td colSpan="3" className="px-6 py-8 text-center text-muted-foreground">Loading…</td></tr>
+                  <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">Loading…</td></tr>
                 ) : filtered.length === 0 ? (
                   <tr>
-                    <td colSpan="3" className="px-6 py-8 text-center text-muted-foreground">
+                    <td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">
                       {search || statusFilter ? 'No employees match your filters' : 'No employees'}
                     </td>
                   </tr>
@@ -155,6 +165,21 @@ export default function EmployeeList() {
                       </td>
                       <td className="px-6 py-4 text-muted-foreground">{emp.role || '—'}</td>
                       <td className="px-6 py-4">{renderStatusBadge(emp.status)}</td>
+                      <td className="px-6 py-4 text-right font-medium whitespace-nowrap">
+                        ₹{(emp.total_earned || 0).toLocaleString('en-IN')}
+                      </td>
+                      <td className="px-6 py-4 text-right font-medium text-emerald-600 whitespace-nowrap">
+                        ₹{(emp.total_paid || 0).toLocaleString('en-IN')}
+                      </td>
+                      <td className="px-6 py-4 text-right font-semibold whitespace-nowrap">
+                        {emp.pending_salary > 0 ? (
+                          <span className="text-amber-600">Due ₹{emp.pending_salary.toLocaleString('en-IN')}</span>
+                        ) : emp.advance_salary > 0 ? (
+                          <span className="text-blue-600">Adv ₹{emp.advance_salary.toLocaleString('en-IN')}</span>
+                        ) : (
+                          <span className="text-xs font-normal text-muted-foreground">Settled</span>
+                        )}
+                      </td>
                     </tr>
                   ))
                 )}
@@ -175,6 +200,12 @@ export default function EmployeeList() {
           <div className="flex justify-end space-x-2"><Button type="button" variant="outline" onClick={()=>setIsModalOpen(false)}>Cancel</Button><Button type="submit" disabled={isSubmitting}>{isSubmitting ? 'Saving...' : 'Save'}</Button></div>
         </form>
       </Modal>
+
+      <PayrollSettingsModal
+        isOpen={isPayrollSettingsOpen}
+        onClose={() => setIsPayrollSettingsOpen(false)}
+        onSaved={() => fetchEmployees()}
+      />
 
     </div>
   );

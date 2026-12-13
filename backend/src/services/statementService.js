@@ -217,6 +217,13 @@ function drawSummaryCards(sheet, cards, columnCount) {
       { start: 'G', end: 'H' },
       { start: 'I', end: 'J' }
     ];
+  } else if (cards.length === 4) {
+    ranges = [
+      { start: 'A', end: 'B' },
+      { start: 'C', end: 'D' },
+      { start: 'F', end: 'G' },
+      { start: 'H', end: 'I' }
+    ];
   } else if (columnCount < 10) {
     ranges = [
       { start: 'A', end: 'B' },
@@ -1330,10 +1337,20 @@ function generateEmployeeStatement({ company, employee, timezone, columns: selec
 
   drawHeaderAndDetails(sheet, 'EMPLOYEE STATEMENT', company, 'Employee', employeeDetails, 'All Time', 9, timezone);
 
+  const totalEarned = round2(employee.total_earned || 0);
+  const totalPaidVal = round2(employee.total_paid || 0);
+  const netBalance = round2(totalEarned - totalPaidVal);
+
   drawSummaryCards(sheet, [
     { title: 'Base Salary', value: round2(employee.base_salary || 0), colorType: 'neutral' },
-    { title: 'Total Salary Paid', value: round2(employee.total_paid || 0), colorType: 'positive' }
-  ], 9);
+    { title: 'Total Earned', value: totalEarned, colorType: 'neutral' },
+    { title: 'Total Paid', value: totalPaidVal, colorType: 'positive' },
+    {
+      title: netBalance >= 0 ? 'Pending Salary' : 'Advance Paid',
+      value: Math.abs(netBalance),
+      colorType: netBalance > 0 ? 'negative' : 'positive'
+    }
+  ], 10);
 
   let cursor = 15;
 
@@ -1405,6 +1422,80 @@ function generateEmployeeStatement({ company, employee, timezone, columns: selec
 
   const tableRowCount = cursor - salHeaderRowNumber - 1;
   applyPremiumTableStyle(sheet, salHeaderRowNumber, SAL_COLUMNS.length, tableRowCount);
+
+  // --- Monthly Attendance & Salary Earned Breakdown ---
+  const monthlyPayroll = [...(employee.monthly_payroll || [])].reverse(); // chronological ASC
+  if (monthlyPayroll.length > 0) {
+    cursor += 2;
+    const PAYROLL_COLS = [
+      { header: 'Month', key: 'monthLabel' },
+      { header: 'Present', key: 'present' },
+      { header: 'Absent', key: 'absent' },
+      { header: 'Half Days', key: 'halfDay' },
+      { header: 'OT (hrs)', key: 'overtimeHours' },
+      { header: 'Paid Leave', key: 'sanctionedLeaveDays' },
+      { header: 'Earned (₹)', key: 'earnedSalary' },
+      { header: 'Paid (₹)', key: 'paidSalary' },
+      { header: 'Balance (₹)', key: 'balance' }
+    ];
+    const PAYROLL_CURRENCY = new Set(['earnedSalary', 'paidSalary', 'balance']);
+
+    cursor = drawSectionHeader(sheet, cursor, 'MONTHLY ATTENDANCE & SALARY EARNED', PAYROLL_COLS.length);
+    const mpHeaderRowNumber = cursor;
+    const mpHeaderRow = sheet.getRow(mpHeaderRowNumber);
+    PAYROLL_COLS.forEach((c, idx) => {
+      mpHeaderRow.getCell(idx + 1).value = c.header;
+    });
+    cursor++;
+
+    let sumEarned = 0;
+    let sumPaid = 0;
+    for (const m of monthlyPayroll) {
+      const bal = round2((m.earnedSalary || 0) - (m.paidSalary || 0));
+      sumEarned = round2(sumEarned + (m.earnedSalary || 0));
+      sumPaid = round2(sumPaid + (m.paidSalary || 0));
+      const row = sheet.getRow(cursor);
+      const vals = {
+        monthLabel: m.monthLabel || m.monthKey,
+        present: m.present || 0,
+        absent: m.absent || 0,
+        halfDay: m.halfDay || 0,
+        overtimeHours: m.overtimeHours || 0,
+        sanctionedLeaveDays: m.sanctionedLeaveDays || 0,
+        earnedSalary: round2(m.earnedSalary || 0),
+        paidSalary: round2(m.paidSalary || 0),
+        balance: bal
+      };
+      PAYROLL_COLS.forEach((col, idx) => {
+        const cell = row.getCell(idx + 1);
+        cell.value = vals[col.key];
+        if (PAYROLL_CURRENCY.has(col.key)) {
+          cell.numFmt = CURRENCY_FORMAT;
+          cell.alignment = { horizontal: 'right', vertical: 'middle' };
+        } else if (col.key === 'monthLabel') {
+          cell.alignment = { horizontal: 'left', vertical: 'middle' };
+        } else {
+          cell.alignment = { horizontal: 'center', vertical: 'middle' };
+        }
+      });
+      cursor++;
+    }
+
+    const mpTotalRow = sheet.getRow(cursor);
+    PAYROLL_COLS.forEach((col, idx) => {
+      const cell = mpTotalRow.getCell(idx + 1);
+      if (col.key === 'monthLabel') cell.value = 'TOTAL';
+      else if (col.key === 'earnedSalary') cell.value = sumEarned;
+      else if (col.key === 'paidSalary') cell.value = sumPaid;
+      else if (col.key === 'balance') cell.value = round2(sumEarned - sumPaid);
+      else cell.value = '';
+    });
+    styleTotalRow(sheet, mpTotalRow, PAYROLL_COLS, PAYROLL_CURRENCY);
+    cursor++;
+
+    const mpRowCount = cursor - mpHeaderRowNumber - 1;
+    applyPremiumTableStyle(sheet, mpHeaderRowNumber, PAYROLL_COLS.length, mpRowCount);
+  }
 
   applyPremiumPageSetupAndFooter(sheet, 9, cursor - 1, 'EMPLOYEE STATEMENT', timezone);
 

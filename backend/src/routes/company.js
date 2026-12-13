@@ -2,6 +2,7 @@ const express = require('express');
 const prisma = require('../db');
 const { auth, isOwner } = require('../middleware/auth');
 const logger = require('../utils/logger');
+const { extractPayrollSettings, validatePayrollSettings } = require('../services/payrollService');
 
 const router = express.Router();
 router.use(auth);
@@ -109,6 +110,61 @@ router.put('/profile', isOwner, async (req, res) => {
   } catch (error) {
     logger.error('Failed to update company profile', error);
     res.status(500).json({ error: 'Failed to update company profile' });
+  }
+});
+
+// Get payroll calculation settings (owner only)
+router.get('/payroll-settings', isOwner, async (req, res) => {
+  try {
+    const company = await prisma.company.findUnique({
+      where: { id: req.user.company_id },
+      select: {
+        payroll_monthly_day_basis: true,
+        payroll_paid_leaves_per_month: true,
+        payroll_shift_hours: true,
+        payroll_ot_rate_type: true,
+        payroll_ot_rate_value: true
+      }
+    });
+    if (!company) return res.status(404).json({ error: 'Company not found' });
+    res.json(extractPayrollSettings(company));
+  } catch (error) {
+    logger.error('Failed to fetch payroll settings', error);
+    res.status(500).json({ error: 'Failed to fetch payroll settings' });
+  }
+});
+
+// Update payroll calculation settings (owner only)
+router.put('/payroll-settings', isOwner, async (req, res) => {
+  try {
+    const parsed = validatePayrollSettings(req.body);
+    if (parsed.error) {
+      return res.status(400).json({ error: parsed.error });
+    }
+    const v = parsed.value;
+    const updated = await prisma.company.update({
+      where: { id: req.user.company_id },
+      data: {
+        payroll_monthly_day_basis: v.monthly_day_basis,
+        payroll_monthly_calc_mode: 'WORKED_DAYS',
+        payroll_paid_leaves_per_month: v.paid_leaves_per_month,
+        payroll_shift_hours: v.shift_hours,
+        payroll_ot_rate_type: v.ot_rate_type,
+        payroll_ot_rate_value: v.ot_rate_value
+      },
+      select: {
+        payroll_monthly_day_basis: true,
+        payroll_paid_leaves_per_month: true,
+        payroll_shift_hours: true,
+        payroll_ot_rate_type: true,
+        payroll_ot_rate_value: true
+      }
+    });
+    logger.info(`Payroll settings updated for company ${req.user.company_id} by user ${req.user.email}`);
+    res.json(extractPayrollSettings(updated));
+  } catch (error) {
+    logger.error('Failed to update payroll settings', error);
+    res.status(500).json({ error: 'Failed to update payroll settings' });
   }
 });
 

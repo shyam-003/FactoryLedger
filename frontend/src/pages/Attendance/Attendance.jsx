@@ -1,52 +1,18 @@
 import { addMonths, eachDayOfInterval, endOfMonth, endOfWeek, format, isSameDay, startOfMonth, startOfWeek, subMonths } from 'date-fns';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import toast from 'react-hot-toast';
+import PayrollSettingsModal from '../../components/PayrollSettingsModal';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import api from '../../lib/api';
 import { isValidDecimalInput } from '../../utils/amount';
-import toast from 'react-hot-toast';
-
-const getEffectiveStatusAtDate = (statusHistory, targetDateObj) => {
-  if (!statusHistory || statusHistory.length === 0) return 'ACTIVE';
-  const endOfTargetDate = new Date(targetDateObj);
-  endOfTargetDate.setHours(23, 59, 59, 999);
-
-  const validHistory = statusHistory.filter(h => new Date(h.effectiveDate) <= endOfTargetDate);
-  if (validHistory.length === 0) return 'ACTIVE';
-
-  validHistory.sort((a, b) => {
-    const dDiff = new Date(b.effectiveDate) - new Date(a.effectiveDate);
-    if (dDiff !== 0) return dDiff;
-    return new Date(b.created_at || b.effectiveDate) - new Date(a.created_at || a.effectiveDate);
-  });
-
-  return validHistory[0].status;
-};
-
-const isEmployeeVisibleInMonth = (emp, monthDate) => {
-  const year = monthDate.getFullYear();
-  const month = monthDate.getMonth();
-  const monthStart = new Date(year, month, 1, 0, 0, 0, 0);
-  const monthEnd = new Date(year, month + 1, 0, 23, 59, 59, 999);
-  const history = emp.status_history || [];
-
-  const terminatedInThisMonth = history.some((h) => {
-    if ((h.status || '').toUpperCase() !== 'TERMINATED') return false;
-    const eff = new Date(h.effectiveDate);
-    return eff >= monthStart && eff <= monthEnd;
-  });
-  if (terminatedInThisMonth) return true;
-
-  const day = new Date(monthStart);
-  while (day <= monthEnd) {
-    if (getEffectiveStatusAtDate(history, day) !== 'TERMINATED') {
-      return true;
-    }
-    day.setDate(day.getDate() + 1);
-  }
-  return false;
-};
+import {
+  getEffectiveStatusAtDate,
+  isEmployeeVisibleInMonth,
+  toLocalDayKey,
+  toUtcDayKey
+} from '../../utils/employeeStatus';
 
 export default function Attendance() {
   const [currentMonth, setCurrentMonth] = useState(new Date());
@@ -58,6 +24,7 @@ export default function Attendance() {
   const [monthlyStats, setMonthlyStats] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [isPayrollSettingsOpen, setIsPayrollSettingsOpen] = useState(false);
 
   const todayEnd = new Date();
   todayEnd.setHours(23, 59, 59, 999);
@@ -87,16 +54,6 @@ export default function Attendance() {
         }
       });
 
-      const startOfSelected = new Date(selectedDate);
-      startOfSelected.setHours(0, 0, 0, 0);
-
-      const getJoinedStart = (emp) => {
-        if (!emp.joining_date) return null;
-        const d = new Date(emp.joining_date);
-        d.setHours(0, 0, 0, 0);
-        return d;
-      };
-
       // Set attendance and overtime hours for date directly from database records
       setAttendanceForDate(dateMap);
       setOvertimeForDate(otMap);
@@ -111,11 +68,13 @@ export default function Attendance() {
         if (!recordsMap[record.employee_id]) {
           recordsMap[record.employee_id] = {};
         }
-        const dStr = format(new Date(record.date), 'yyyy-MM-dd');
-        recordsMap[record.employee_id][dStr] = {
-          status: record.status,
-          overtime_hours: Number(record.overtime_hours || 0)
-        };
+        const dStr = toUtcDayKey(record.date);
+        if (dStr) {
+          recordsMap[record.employee_id][dStr] = {
+            status: record.status,
+            overtime_hours: Number(record.overtime_hours || 0)
+          };
+        }
       });
 
       const getDaysOfCurrentMonth = (dateObj) => {
@@ -133,20 +92,18 @@ export default function Attendance() {
       };
 
       const daysInMonthList = getDaysOfCurrentMonth(currentMonth);
-      const today = new Date();
-      today.setHours(23, 59, 59, 999);
+      const todayKey = toLocalDayKey(new Date());
 
       const stats = {};
       emps.forEach(emp => {
-        const joinedStart = getJoinedStart(emp);
+        const joinKey = emp.joining_date ? toUtcDayKey(emp.joining_date) : null;
         let present = 0, absent = 0, half = 0, overtimeHours = 0;
 
         daysInMonthList.forEach(day => {
-          const dayStart = new Date(day);
-          dayStart.setHours(0, 0, 0, 0);
-          const isBeforeJoining = joinedStart && dayStart < joinedStart;
-          const isFuture = day > today;
-          const statusOnDay = getEffectiveStatusAtDate(emp.status_history, day);
+          const dStr = format(day, 'yyyy-MM-dd');
+          const isBeforeJoining = joinKey && dStr < joinKey;
+          const isFuture = dStr > todayKey;
+          const statusOnDay = getEffectiveStatusAtDate(emp.status_history, dStr);
 
           // Only count attendance if employee was ACTIVE/ON_LEAVE and record exists (or ON_LEAVE -> absent)
           if (!isBeforeJoining && !isFuture && statusOnDay !== 'TERMINATED') {
@@ -220,7 +177,7 @@ export default function Attendance() {
 
     employees.forEach(emp => {
       const joinedDate = emp.joining_date ? new Date(emp.joining_date) : null;
-      if (joinedDate) joinedDate.setHours(0,0,0,0);
+      if (joinedDate) joinedDate.setHours(0, 0, 0, 0);
       const isBeforeJoining = joinedDate && startOfSelected < joinedDate;
       const isActiveOnDate = (emp.status || 'ACTIVE') === 'ACTIVE';
 
@@ -245,7 +202,7 @@ export default function Attendance() {
 
     for (const emp of employees) {
       const joinedDate = emp.joining_date ? new Date(emp.joining_date) : null;
-      if (joinedDate) joinedDate.setHours(0,0,0,0);
+      if (joinedDate) joinedDate.setHours(0, 0, 0, 0);
       const isBeforeJoining = joinedDate && startOfSelected < joinedDate;
       const isActiveOnDate = (emp.status || 'ACTIVE') === 'ACTIVE';
 
@@ -357,14 +314,19 @@ export default function Attendance() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="flex justify-between items-center">
+      <div className="flex flex-wrap justify-between items-center gap-3">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Attendance</h1>
           <p className="text-sm text-muted-foreground">Manage and track daily employee logs</p>
         </div>
-        <Button onClick={handleSave} disabled={saving || loading || selectedDate > todayEnd}>
-          {saving ? 'Saving...' : 'Save Attendance'}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" onClick={() => setIsPayrollSettingsOpen(true)}>
+            <SlidersHorizontal size={16} className="mr-2" />Payroll Settings
+          </Button>
+          <Button onClick={handleSave} disabled={saving || loading || selectedDate > todayEnd}>
+            {saving ? 'Saving...' : 'Save Attendance'}
+          </Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
@@ -410,7 +372,7 @@ export default function Attendance() {
                   dailyEmployees.map(emp => {
                     const status = attendanceForDate[emp.id];
                     const joinedDate = emp.joining_date ? new Date(emp.joining_date) : null;
-                    const isBeforeJoining = joinedDate && selectedDate < new Date(joinedDate.setHours(0,0,0,0));
+                    const isBeforeJoining = joinedDate && selectedDate < new Date(joinedDate.setHours(0, 0, 0, 0));
                     const empStatus = (emp.status || 'ACTIVE').toUpperCase();
 
                     return (
@@ -506,12 +468,13 @@ export default function Attendance() {
                       <th className="px-4 py-3 font-medium">Absent</th>
                       <th className="px-4 py-3 font-medium">Half</th>
                       <th className="px-4 py-3 font-medium">Overtime (hrs)</th>
+                      <th className="px-4 py-3 font-medium text-right">Est. Earned (₹)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
                     {monthlyEmployees.length === 0 ? (
                       <tr>
-                        <td colSpan="5" className="px-4 py-6 text-center text-muted-foreground">
+                        <td colSpan="6" className="px-4 py-6 text-center text-muted-foreground">
                           No active employees in {format(currentMonth, 'MMMM yyyy')}.
                         </td>
                       </tr>
@@ -519,6 +482,10 @@ export default function Attendance() {
                       monthlyEmployees.map(emp => {
                         const stats = monthlyStats[emp.id] || { present: 0, absent: 0, half: 0, overtimeHours: 0 };
                         const monthStatus = getEffectiveStatusAtDate(emp.status_history, monthBadgeRefDate);
+                        const currentMonthKey = format(currentMonth, 'yyyy-MM');
+                        const monthPayroll = emp.monthly_payroll?.find(m => m.monthKey === currentMonthKey);
+                        const earnedSalary = monthPayroll?.earnedSalary || 0;
+                        const overtimeEarned = monthPayroll?.overtimeEarned || 0;
                         return (
                           <tr key={emp.id} className="hover:bg-muted/50 transition-colors">
                             <td className="px-4 py-3 font-medium flex items-center gap-2">
@@ -536,6 +503,16 @@ export default function Attendance() {
                             <td className="px-4 py-3 text-blue-600 font-medium">
                               {stats.overtimeHours > 0 ? `${stats.overtimeHours} hrs` : '—'}
                             </td>
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                              <div className="font-semibold text-foreground">
+                                ₹{earnedSalary.toLocaleString('en-IN')}
+                              </div>
+                              {overtimeEarned > 0 && (
+                                <div className="text-[11px] text-muted-foreground">
+                                  incl. ₹{overtimeEarned.toLocaleString('en-IN')} OT
+                                </div>
+                              )}
+                            </td>
                           </tr>
                         );
                       })
@@ -548,6 +525,12 @@ export default function Attendance() {
 
         </div>
       </div>
+
+      <PayrollSettingsModal
+        isOpen={isPayrollSettingsOpen}
+        onClose={() => setIsPayrollSettingsOpen(false)}
+        onSaved={() => fetchData()}
+      />
     </div>
   );
 }

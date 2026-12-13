@@ -20,10 +20,16 @@ model Company {
   state           String?
   country         String?
   pincode         String?
-  website              String?
-  logo_url             String?
-  opening_bank_balance Float             @default(0)
-  created_at           DateTime          @default(now())
+  website                       String?
+  logo_url                      String?
+  opening_bank_balance          Float             @default(0)
+  payroll_monthly_day_basis     String            @default("ACTUAL_DAYS")
+  payroll_monthly_calc_mode     String            @default("WORKED_DAYS")
+  payroll_paid_leaves_per_month Float             @default(0)
+  payroll_shift_hours           Float             @default(8)
+  payroll_ot_rate_type          String            @default("PERCENTAGE")
+  payroll_ot_rate_value         Float             @default(100)
+  created_at                    DateTime          @default(now())
   updated_at           DateTime          @updatedAt
   attendances          Attendance[]
   bank_transactions    BankTransaction[]
@@ -227,6 +233,21 @@ model Employee {
   company         Company                 @relation(fields: [company_id], references: [id], onDelete: Cascade)
   salary_payments SalaryPayment[]
   status_history  EmployeeStatusHistory[]
+  salary_history  EmployeeSalaryHistory[]
+}
+
+model EmployeeSalaryHistory {
+  id             String   @id @default(uuid())
+  employee_id    String
+  salary_type    String
+  base_salary    Float
+  effective_date DateTime
+  reason         String?
+  created_at     DateTime @default(now())
+  employee       Employee @relation(fields: [employee_id], references: [id], onDelete: Cascade)
+
+  @@unique([employee_id, effective_date])
+  @@index([employee_id])
 }
 
 model EmployeeStatusHistory {
@@ -238,6 +259,7 @@ model EmployeeStatusHistory {
   created_at    DateTime @default(now())
   employee      Employee @relation(fields: [employee_id], references: [id], onDelete: Cascade)
 
+  @@unique([employee_id, effectiveDate])
   @@index([employee_id])
 }
 
