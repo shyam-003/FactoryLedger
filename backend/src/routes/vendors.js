@@ -580,6 +580,14 @@ router.post('/', async (req, res) => {
     if (duplicate) {
       return res.status(409).json({ error: 'Vendor already exists with this name and company name' });
     }
+    if (trimmedGst) {
+      const duplicateGst = possibleMatches.find(vendor =>
+        vendor.gst_number && sameText(vendor.gst_number, trimmedGst)
+      );
+      if (duplicateGst) {
+        return res.status(409).json({ error: `A vendor with GST number "${trimmedGst}" already exists (${duplicateGst.name})` });
+      }
+    }
 
     const newVendor = await prisma.vendor.create({
       data: {
@@ -594,6 +602,9 @@ router.post('/', async (req, res) => {
     });
     res.status(201).json(newVendor);
   } catch (error) {
+    if (error?.code === 'P2002') {
+      return res.status(409).json({ error: 'A vendor with this GST number already exists' });
+    }
     console.error(error);
     res.status(500).json({ error: 'Failed to create vendor' });
   }
@@ -635,6 +646,14 @@ router.put('/:id', async (req, res) => {
     if (duplicate) {
       return res.status(409).json({ error: 'Vendor already exists with this name and company name' });
     }
+    if (trimmedGst) {
+      const duplicateGst = possibleMatches.find(existing =>
+        existing.gst_number && sameText(existing.gst_number, trimmedGst)
+      );
+      if (duplicateGst) {
+        return res.status(409).json({ error: `A vendor with GST number "${trimmedGst}" already exists (${duplicateGst.name})` });
+      }
+    }
 
     const updatedVendor = await prisma.vendor.update({
       where: { id },
@@ -649,6 +668,9 @@ router.put('/:id', async (req, res) => {
     });
     res.json(updatedVendor);
   } catch (error) {
+    if (error?.code === 'P2002') {
+      return res.status(409).json({ error: 'A vendor with this GST number already exists' });
+    }
     console.error(error);
     res.status(500).json({ error: 'Failed to update vendor' });
   }

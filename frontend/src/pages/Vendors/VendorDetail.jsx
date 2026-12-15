@@ -2,7 +2,7 @@ import { format } from 'date-fns';
 import { ArrowDownRight, ArrowLeft, Banknote, Building, Clock, Edit2, FileSpreadsheet, HandCoins, Lock, MapPin, Pencil, Phone, ReceiptText, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useConfirm } from '../../components/ConfirmDialog';
 import DateRangeFilter from '../../components/DateRangeFilter';
 import ExportStatementDialog from '../../components/ExportStatementDialog';
@@ -29,6 +29,7 @@ const PURCHASE_CATEGORIES = [
 
 export default function VendorDetail() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const confirm = useConfirm();
   const isOwner = localStorage.getItem('role') === 'OWNER';
   const [vendor, setVendor] = useState(null);
@@ -203,6 +204,24 @@ export default function VendorDetail() {
     }
   };
 
+  const handleRemoveVendor = async () => {
+    if (!vendor) return;
+    const confirmed = await confirm({
+      title: 'Remove Vendor',
+      message: `Are you sure you want to remove vendor "${vendor.name}"? This will hide the vendor without deleting database history.`,
+      confirmLabel: 'Remove Vendor'
+    });
+    if (!confirmed) return;
+    try {
+      await api.delete(`/vendors/${id}`);
+      toast.success('Vendor removed.');
+      navigate('/vendors');
+    } catch (error) {
+      console.error('Failed to remove vendor', error);
+      toast.error(error.response?.data?.error || 'Failed to remove vendor');
+    }
+  };
+
   if (loading) return <div className="flex h-full items-center justify-center">Loading vendor details...</div>;
   if (!vendor) return <div className="flex h-full items-center justify-center text-muted-foreground">Vendor not found</div>;
 
@@ -238,6 +257,15 @@ export default function VendorDetail() {
           <Button variant="outline" onClick={() => setIsEditOpen(true)}>
             <Edit2 size={16} className="mr-1.5" /> Edit Details
           </Button>
+          {isOwner && (
+            <Button
+              variant="outline"
+              onClick={handleRemoveVendor}
+              className="text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700"
+            >
+              <Trash2 size={16} className="mr-1.5" /> Remove Vendor
+            </Button>
+          )}
         </div>
       </div>
 

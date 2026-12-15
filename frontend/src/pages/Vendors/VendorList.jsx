@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
-import { Plus, Search, ChevronRight, Trash2 } from 'lucide-react';
+import { Plus, Search, ChevronRight } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../lib/api';
 
@@ -14,9 +14,6 @@ export default function VendorList() {
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
-  const [vendorToDelete, setVendorToDelete] = useState(null);
-  const role = localStorage.getItem('role');
   
   const [formData, setFormData] = useState({
     name: '',
@@ -45,6 +42,14 @@ export default function VendorList() {
   const handleAddVendor = async (e) => {
     e.preventDefault();
     if (isSubmitting) return;
+    const trimmedGst = (formData.gst_number || '').trim().toUpperCase();
+    if (trimmedGst) {
+      const existingGst = vendors.find(v => (v.gst_number || '').trim().toUpperCase() === trimmedGst);
+      if (existingGst) {
+        toast.error(`A vendor with GST number "${trimmedGst}" already exists (${existingGst.name})`);
+        return;
+      }
+    }
     setIsSubmitting(true);
     try {
       await api.post('/vendors', formData);
@@ -61,24 +66,6 @@ export default function VendorList() {
   };
 
 
-
-  const confirmDeleteVendor = (vendor) => {
-    setVendorToDelete(vendor);
-    setIsDeleteOpen(true);
-  };
-
-  const handleRemoveVendor = async () => {
-    if (!vendorToDelete) return;
-    try {
-      await api.delete(`/vendors/${vendorToDelete.id}`);
-      toast.success('Vendor removed.');
-      setIsDeleteOpen(false);
-      setVendorToDelete(null);
-      fetchVendors();
-    } catch (error) {
-      toast.error(error.response?.data?.error || 'Failed to remove vendor');
-    }
-  };
 
   const filteredVendors = vendors.filter(v =>
     v.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -115,7 +102,6 @@ export default function VendorList() {
                 <tr>
                   <th className="px-6 py-3 font-medium">Vendor</th>
                   <th className="px-6 py-3 font-medium">GST Number</th>
-                  <th className="px-6 py-3 font-medium">Phone</th>
                   <th className="px-6 py-3 font-medium text-right">Total Purchases</th>
                   <th className="px-6 py-3 font-medium text-right">Pending Dues</th>
                   <th className="px-6 py-3 font-medium"></th>
@@ -123,9 +109,9 @@ export default function VendorList() {
               </thead>
               <tbody className="divide-y divide-border">
                 {loading ? (
-                  <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">Loading...</td></tr>
+                  <tr><td colSpan="5" className="px-6 py-8 text-center text-muted-foreground">Loading...</td></tr>
                 ) : filteredVendors.length === 0 ? (
-                  <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">No vendors found</td></tr>
+                  <tr><td colSpan="5" className="px-6 py-8 text-center text-muted-foreground">No vendors found</td></tr>
                 ) : (
                   filteredVendors.map(vendor => (
                     <tr key={vendor.id} className="bg-card hover:bg-muted/50 transition-colors">
@@ -134,7 +120,6 @@ export default function VendorList() {
                         {vendor.company_name && <div className="text-xs text-muted-foreground mt-0.5">{vendor.company_name}</div>}
                       </td>
                       <td className="px-6 py-4 text-muted-foreground font-mono text-xs">{vendor.gst_number || '-'}</td>
-                      <td className="px-6 py-4 text-muted-foreground">{vendor.phone || '-'}</td>
                       <td className="px-6 py-4 text-right">₹{vendor.total_purchased_amount?.toLocaleString('en-IN') || 0}</td>
                       <td className="px-6 py-4 text-right whitespace-nowrap">
                         {!(vendor.total_pending > 0) && (vendor.advance_balance || 0) > 0 ? (
@@ -156,18 +141,6 @@ export default function VendorList() {
                       </td>
                       <td className="px-6 py-4 text-right">
                         <div className="flex justify-end gap-1">
-
-                          {role === 'OWNER' && (
-                            <Button 
-                              variant="ghost" 
-                              size="icon" 
-                              title="Remove vendor" 
-                              onClick={() => confirmDeleteVendor(vendor)}
-                              className="text-danger hover:text-danger hover:bg-danger/10 transition-colors"
-                            >
-                              <Trash2 size={15} />
-                            </Button>
-                          )}
                           <Link to={`/vendors/${vendor.id}`}>
                             <Button variant="ghost" size="icon" title="View vendor">
                               <ChevronRight size={16} />
@@ -221,19 +194,6 @@ export default function VendorList() {
             <Button type="submit" disabled={isSubmitting}>{isSubmitting ? 'Saving...' : 'Save Vendor'}</Button>
           </div>
         </form>
-      </Modal>
-
-      {/* Delete Vendor Confirmation Modal */}
-      <Modal isOpen={isDeleteOpen} onClose={() => setIsDeleteOpen(false)} title="Remove Vendor">
-        <div className="space-y-4 pt-2">
-          <p className="text-sm text-muted-foreground">
-            Are you sure you want to remove vendor <strong className="text-foreground">{vendorToDelete?.name}</strong>? This will hide the vendor without deleting database history.
-          </p>
-          <div className="flex justify-end space-x-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setIsDeleteOpen(false)}>Cancel</Button>
-            <Button type="button" variant="destructive" onClick={handleRemoveVendor}>Remove Vendor</Button>
-          </div>
-        </div>
       </Modal>
     </div>
   );

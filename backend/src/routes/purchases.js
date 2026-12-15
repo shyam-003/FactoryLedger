@@ -232,20 +232,6 @@ router.post('/', async (req, res) => {
     const trimmedDescription = (description || '').trim();
     const trimmedInvoiceNumber = invoice_number ? String(invoice_number).trim() || null : null;
 
-    if (trimmedInvoiceNumber) {
-      const existingInvoice = await prisma.purchase.findFirst({
-        where: {
-          company_id: req.user.company_id,
-          is_active: true,
-          invoice_number: { equals: trimmedInvoiceNumber, mode: 'insensitive' }
-        },
-        select: { id: true }
-      });
-      if (existingInvoice) {
-        return res.status(409).json({ error: `Invoice number "${trimmedInvoiceNumber}" already exists in purchases` });
-      }
-    }
-
     const purchaseDate = date ? startOfDay(date) : startOfDay();
     const possibleMatches = await prisma.purchase.findMany({
       where: {
@@ -472,21 +458,6 @@ router.put('/:id', async (req, res) => {
     if (!isCreditNote) {
       if (newPending <= AMOUNT_EPSILON) newStatus = 'PAID';
       else if (purchase.paid_amount > AMOUNT_EPSILON) newStatus = 'PARTIAL';
-    }
-
-    if (trimmedInvoiceNumber) {
-      const existingInvoice = await prisma.purchase.findFirst({
-        where: {
-          company_id: req.user.company_id,
-          is_active: true,
-          NOT: { id },
-          invoice_number: { equals: trimmedInvoiceNumber, mode: 'insensitive' }
-        },
-        select: { id: true }
-      });
-      if (existingInvoice) {
-        return res.status(409).json({ error: `Invoice number "${trimmedInvoiceNumber}" already exists in purchases` });
-      }
     }
 
     const purchaseDate = date ? startOfDay(date) : startOfDay(purchase.date);

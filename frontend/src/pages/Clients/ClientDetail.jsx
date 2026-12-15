@@ -2,7 +2,7 @@ import { format } from 'date-fns';
 import { ArrowDownRight, ArrowLeft, Banknote, Building, Clock, Edit2, FileSpreadsheet, HandCoins, Lock, MapPin, Pencil, Phone, ReceiptText, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useConfirm } from '../../components/ConfirmDialog';
 import DateRangeFilter from '../../components/DateRangeFilter';
 import ExportStatementDialog from '../../components/ExportStatementDialog';
@@ -19,6 +19,7 @@ import { buildTaxPayload, DEFAULT_TAX_FIELDS, extractTaxFieldsFromRecord } from 
 
 export default function ClientDetail() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const confirm = useConfirm();
   const isOwner = localStorage.getItem('role') === 'OWNER';
   const [client, setClient] = useState(null);
@@ -190,6 +191,24 @@ export default function ClientDetail() {
     }
   };
 
+  const handleRemoveClient = async () => {
+    if (!client) return;
+    const confirmed = await confirm({
+      title: 'Remove Client',
+      message: `Are you sure you want to remove client "${client.name}"? This will hide the client without deleting database history.`,
+      confirmLabel: 'Remove Client'
+    });
+    if (!confirmed) return;
+    try {
+      await api.delete(`/clients/${id}`);
+      toast.success('Client removed.');
+      navigate('/clients');
+    } catch (error) {
+      console.error('Failed to remove client', error);
+      toast.error(error.response?.data?.error || 'Failed to remove client');
+    }
+  };
+
   if (loading) return <div className="flex h-full items-center justify-center">Loading client details...</div>;
   if (!client) return <div className="flex h-full items-center justify-center text-muted-foreground">Client not found</div>;
 
@@ -225,6 +244,15 @@ export default function ClientDetail() {
           <Button variant="outline" onClick={() => setIsEditOpen(true)}>
             <Edit2 size={16} className="mr-1.5" /> Edit Details
           </Button>
+          {isOwner && (
+            <Button
+              variant="outline"
+              onClick={handleRemoveClient}
+              className="text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700"
+            >
+              <Trash2 size={16} className="mr-1.5" /> Remove Client
+            </Button>
+          )}
         </div>
       </div>
 

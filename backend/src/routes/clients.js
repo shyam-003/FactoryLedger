@@ -569,6 +569,14 @@ router.post('/', async (req, res) => {
     if (duplicate) {
       return res.status(409).json({ error: 'Client already exists with this name' });
     }
+    if (trimmedGst) {
+      const duplicateGst = possibleMatches.find(client =>
+        client.gst_number && sameText(client.gst_number, trimmedGst)
+      );
+      if (duplicateGst) {
+        return res.status(409).json({ error: `A client with GST number "${trimmedGst}" already exists (${duplicateGst.name})` });
+      }
+    }
 
     const newClient = await prisma.client.create({
       data: {
@@ -584,6 +592,9 @@ router.post('/', async (req, res) => {
     logger.info(`Client created: "${newClient.name}" (ID: ${newClient.id}) by user ${req.user.email}`);
     res.status(201).json(newClient);
   } catch (error) {
+    if (error?.code === 'P2002') {
+      return res.status(409).json({ error: 'A client with this GST number already exists' });
+    }
     logger.error('Failed to create client', error);
     res.status(500).json({ error: 'Failed to create client' });
   }
@@ -628,6 +639,14 @@ router.put('/:id', async (req, res) => {
     if (duplicate) {
       return res.status(409).json({ error: 'Client already exists with this name' });
     }
+    if (trimmedGst) {
+      const duplicateGst = possibleMatches.find(existing =>
+        existing.gst_number && sameText(existing.gst_number, trimmedGst)
+      );
+      if (duplicateGst) {
+        return res.status(409).json({ error: `A client with GST number "${trimmedGst}" already exists (${duplicateGst.name})` });
+      }
+    }
 
     const updatedClient = await prisma.client.update({
       where: { id },
@@ -643,6 +662,9 @@ router.put('/:id', async (req, res) => {
     logger.info(`Client updated: "${updatedClient.name}" (ID: ${updatedClient.id}) by user ${req.user.email}`);
     res.json(updatedClient);
   } catch (error) {
+    if (error?.code === 'P2002') {
+      return res.status(409).json({ error: 'A client with this GST number already exists' });
+    }
     logger.error('Failed to update client', error);
     res.status(500).json({ error: 'Failed to update client' });
   }
