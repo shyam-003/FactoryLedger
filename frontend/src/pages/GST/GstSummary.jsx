@@ -13,20 +13,25 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Download,
   ExternalLink,
+  FileSpreadsheet,
   Info,
   Landmark,
   Loader2,
+  Printer,
   Receipt,
   RefreshCw,
+  RotateCcw,
   Scale,
   Search,
 } from 'lucide-react';
+import { formatDate } from '../../utils/date';
+import { printGstSummaryReport } from '../../utils/transactionPrintReport';
 import api from '../../lib/api';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
-import { Input } from '../../components/ui/Input';
+import { Input, Label } from '../../components/ui/Input';
+import { Modal } from '../../components/ui/Modal';
 
 function formatINR(value) {
   const num = Number(value || 0);
@@ -35,19 +40,6 @@ function formatINR(value) {
     maximumFractionDigits: 2,
   });
   return num < 0 ? `-₹${absFormatted}` : `₹${absFormatted}`;
-}
-
-function formatDate(value) {
-  if (!value) return '—';
-  try {
-    return new Date(value).toLocaleDateString('en-IN', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    });
-  } catch {
-    return String(value);
-  }
 }
 
 function getMonthKey(date = new Date()) {
@@ -92,6 +84,32 @@ const REGISTER_TABS = [
   { key: 'purchases', label: 'Purchases (ITC / 2B)' },
 ];
 
+const GST_PRINT_SECTIONS = [
+  { key: 'setOff', label: 'GSTR-3B Liability & Set-Off' },
+  { key: 'salesSlabs', label: 'Sales Tax Rate Slabs' },
+  { key: 'purchaseSlabs', label: 'Purchase Tax Rate Slabs' },
+  { key: 'b2bSales', label: 'B2B Sales Register (GSTR-1)' },
+  { key: 'b2cSales', label: 'B2C Sales Register' },
+  { key: 'notes', label: 'Credit & Debit Notes' },
+  { key: 'purchases', label: 'Purchases Register (ITC / 2B)' },
+  { key: 'warnings', label: 'Pre-Filing Data Checks' },
+];
+
+const DEFAULT_GST_SECTIONS = Object.fromEntries(GST_PRINT_SECTIONS.map((s) => [s.key, true]));
+const GST_SECTIONS_STORAGE_KEY = 'factoryledger_gst_print_sections';
+
+function loadSavedGstSections() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(GST_SECTIONS_STORAGE_KEY) || 'null');
+    if (saved && typeof saved === 'object') {
+      return { ...DEFAULT_GST_SECTIONS, ...saved };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { ...DEFAULT_GST_SECTIONS };
+}
+
 export default function GstSummary() {
   const [mode, setMode] = useState('month'); // 'month' | 'quarter' | 'year' | 'all' | 'custom'
   const [selectedMonth, setSelectedMonth] = useState(() => getMonthKey());
@@ -101,6 +119,8 @@ export default function GstSummary() {
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [isPrintExportOpen, setIsPrintExportOpen] = useState(false);
+  const [printSections, setPrintSections] = useState(loadSavedGstSections);
   const [activeSlabTab, setActiveSlabTab] = useState('sales'); // 'sales' | 'purchases'
   const [activeRegisterTab, setActiveRegisterTab] = useState('b2b_sales');
   const [registerSearch, setRegisterSearch] = useState('');
@@ -176,12 +196,59 @@ export default function GstSummary() {
       window.URL.revokeObjectURL(blobUrl);
 
       toast.success('CA GST Excel pack downloaded');
+      setIsPrintExportOpen(false);
     } catch (err) {
       console.error('Failed to export GST Excel:', err);
       toast.error('Failed to export GST Excel report');
     } finally {
       setExporting(false);
     }
+  };
+
+  const activePeriodLabel = useMemo(() => {
+    if (mode === 'month') return formatMonthLabel(selectedMonth);
+    if (mode === 'quarter') return 'This Quarter';
+    if (mode === 'year') return 'This Financial Year';
+    if (mode === 'all') return 'All Time';
+    if (mode === 'custom' && customStart && customEnd) {
+      return `${formatDate(customStart)} – ${formatDate(customEnd)}`;
+    }
+    return 'Custom Range';
+  }, [mode, selectedMonth, customStart, customEnd]);
+
+  const togglePrintSection = (key) => {
+    const next = { ...printSections, [key]: !printSections[key] };
+    setPrintSections(next);
+    try {
+      localStorage.setItem(GST_SECTIONS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const resetPrintSections = () => {
+    const next = { ...DEFAULT_GST_SECTIONS };
+    setPrintSections(next);
+    try {
+      localStorage.setItem(GST_SECTIONS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const selectedSectionCount = GST_PRINT_SECTIONS.filter((s) => printSections[s.key]).length;
+
+  const handlePrintGst = () => {
+    if (!summary) {
+      toast.error('GST data is not loaded yet.');
+      return;
+    }
+    printGstSummaryReport({
+      summary,
+      periodLabel: activePeriodLabel,
+      sections: printSections,
+    });
+    setIsPrintExportOpen(false);
   };
 
   const output = summary?.output;
@@ -308,12 +375,12 @@ export default function GstSummary() {
             Refresh
           </Button>
           <Button
-            onClick={handleExportExcel}
-            disabled={exporting || loading || (mode === 'custom' && (!customStart || !customEnd))}
+            onClick={() => setIsPrintExportOpen(true)}
+            disabled={loading || (mode === 'custom' && (!customStart || !customEnd))}
             className="gap-2"
           >
-            {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-            {exporting ? 'Exporting...' : 'Export for CA (.xlsx)'}
+            <Printer className="h-4 w-4" />
+            Print / Export
           </Button>
         </div>
       </div>
@@ -381,20 +448,20 @@ export default function GstSummary() {
             <div className="flex flex-wrap items-center gap-2 bg-muted/40 p-2 rounded-lg border border-border">
               <div className="flex items-center gap-1.5">
                 <span className="text-xs font-semibold text-muted-foreground">From:</span>
-                <input
+                <Input
                   type="date"
                   value={customStart}
                   onChange={(e) => setCustomStart(e.target.value)}
-                  className="text-xs px-2 py-1 border border-border rounded-md bg-card text-foreground"
+                  className="h-8 w-36 text-xs px-2 py-1"
                 />
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="text-xs font-semibold text-muted-foreground">To:</span>
-                <input
+                <Input
                   type="date"
                   value={customEnd}
                   onChange={(e) => setCustomEnd(e.target.value)}
-                  className="text-xs px-2 py-1 border border-border rounded-md bg-card text-foreground"
+                  className="h-8 w-36 text-xs px-2 py-1"
                 />
               </div>
               <button
@@ -993,6 +1060,78 @@ export default function GstSummary() {
           </Card>
         </>
       ) : null}
+
+      <Modal isOpen={isPrintExportOpen} onClose={() => setIsPrintExportOpen(false)} title="Print / Export GST Report">
+        <div className="space-y-5">
+          <div className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground flex items-center justify-between gap-2">
+            <span>
+              Period: <strong className="text-foreground">{activePeriodLabel}</strong>
+            </span>
+            {summary?.company?.gst_number && (
+              <span className="font-mono text-foreground font-semibold">
+                GSTIN: {summary.company.gst_number}
+              </span>
+            )}
+          </div>
+
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs uppercase tracking-wider text-muted-foreground font-semibold">
+                Sections to Include in Print ({selectedSectionCount}/{GST_PRINT_SECTIONS.length})
+              </Label>
+              {selectedSectionCount < GST_PRINT_SECTIONS.length && (
+                <button
+                  type="button"
+                  onClick={resetPrintSections}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                >
+                  <RotateCcw size={12} /> Select All
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {GST_PRINT_SECTIONS.map((sec) => {
+                const checked = Boolean(printSections[sec.key]);
+                return (
+                  <label
+                    key={sec.key}
+                    className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+                      checked
+                        ? 'bg-card border-primary/30 text-foreground'
+                        : 'bg-muted/30 border-border text-muted-foreground hover:bg-muted/60'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => togglePrintSection(sec.key)}
+                      className="h-3.5 w-3.5 rounded accent-primary cursor-pointer shrink-0"
+                    />
+                    <span className="truncate">{sec.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <p className="text-xs text-muted-foreground">
+            <strong>Export CA Excel (.xlsx)</strong> downloads the complete 5-sheet workbook (GSTR-3B Summary, B2B Sales, B2C Sales, Credit/Debit Notes, and Purchases ITC) ready for filing.
+          </p>
+
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setIsPrintExportOpen(false)} disabled={exporting}>
+              Cancel
+            </Button>
+            <Button variant="outline" onClick={handleExportExcel} disabled={exporting || !summary}>
+              {exporting ? <Loader2 size={16} className="mr-1.5 animate-spin" /> : <FileSpreadsheet size={16} className="mr-1.5" />}
+              {exporting ? 'Exporting...' : 'Export CA Excel (.xlsx)'}
+            </Button>
+            <Button onClick={handlePrintGst} disabled={exporting || !summary}>
+              <Printer size={16} className="mr-1.5" /> Print / Save PDF
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

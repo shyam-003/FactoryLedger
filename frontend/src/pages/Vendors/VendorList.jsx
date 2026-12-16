@@ -1,18 +1,28 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Card, CardContent, CardHeader } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
-import { Plus, Search, ChevronRight } from 'lucide-react';
+import { Plus, Search, ChevronRight, Printer } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../lib/api';
+import {
+  BALANCE_FILTERS,
+  SORT_OPTIONS,
+  filterAndSortParties,
+  getPartyCounts,
+} from '../../utils/partyReport';
+import PrintPartyReportDialog from '../../components/PrintPartyReportDialog';
 
 export default function VendorList() {
   const [vendors, setVendors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [balanceFilter, setBalanceFilter] = useState('all');
+  const [sortBy, setSortBy] = useState('default');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   
   const [formData, setFormData] = useState({
@@ -67,32 +77,121 @@ export default function VendorList() {
 
 
 
-  const filteredVendors = vendors.filter(v =>
-    v.name.toLowerCase().includes(search.toLowerCase()) ||
-    (v.company_name && v.company_name.toLowerCase().includes(search.toLowerCase())) ||
-    (v.gst_number && v.gst_number.toLowerCase().includes(search.toLowerCase()))
+  const counts = useMemo(() => getPartyCounts(vendors), [vendors]);
+  const filteredVendors = useMemo(
+    () => filterAndSortParties(vendors, { search, balanceFilter, sortBy }),
+    [vendors, search, balanceFilter, sortBy]
   );
+
+  const filteredTotals = useMemo(
+    () =>
+      filteredVendors.reduce(
+        (acc, v) => ({
+          purchased: acc.purchased + Number(v.total_purchased_amount || 0),
+          pending: acc.pending + Number(v.total_pending || 0),
+        }),
+        { purchased: 0, pending: 0 }
+      ),
+    [filteredVendors]
+  );
+
+  const handlePrint = () => {
+    if (filteredVendors.length === 0) {
+      toast.error('No vendors to print or export for the current filter');
+      return;
+    }
+    setIsPrintModalOpen(true);
+  };
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <h1 className="text-3xl font-bold tracking-tight">Vendors</h1>
-        <Button onClick={() => setIsModalOpen(true)}>
-          <Plus size={16} className="mr-2" /> Add Vendor
-        </Button>
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">Vendors</h1>
+          {!loading && counts.pending > 0 && (
+            <p className="text-xs text-muted-foreground mt-1">
+              <span className="font-semibold text-orange-600">{counts.pending}</span> vendor{counts.pending === 1 ? '' : 's'} with pending dues
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={handlePrint}
+            disabled={loading || filteredVendors.length === 0}
+            title="Print, Save as PDF, or Export Excel (uses current filter)"
+          >
+            <Printer size={16} className="mr-2" /> Print / Export
+          </Button>
+          <Button onClick={() => setIsModalOpen(true)}>
+            <Plus size={16} className="mr-2" /> Add Vendor
+          </Button>
+        </div>
       </div>
 
       <Card>
-        <CardHeader className="pb-3">
-          <div className="relative w-full max-w-sm">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input 
-              type="search" 
-              placeholder="Search vendors by name, company, or GST..." 
-              className="pl-9"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+        <CardHeader className="pb-3 space-y-3">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="relative w-full md:max-w-sm">
+              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                type="search"
+                placeholder="Search by name, company, GST, or phone..."
+                className="pl-9"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-muted-foreground whitespace-nowrap">Sort:</span>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="h-9 px-3 rounded-lg border border-border bg-background text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+              >
+                {SORT_OPTIONS.map((opt) => (
+                  <option key={opt.key} value={opt.key}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5 bg-muted/60 p-1 rounded-xl border border-border w-fit">
+            {BALANCE_FILTERS.map((f) => {
+              const isActive = balanceFilter === f.key;
+              const badgeCount = counts[f.key] ?? 0;
+              return (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => {
+                    setBalanceFilter(f.key);
+                    if (f.key === 'pending' && sortBy === 'default') {
+                      setSortBy('pending_desc');
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                    isActive
+                      ? 'bg-card text-foreground shadow-sm border border-border/60'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <span>{f.label}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                      f.key === 'pending' && badgeCount > 0
+                        ? 'bg-orange-100 text-orange-700'
+                        : 'bg-muted text-muted-foreground'
+                    }`}
+                  >
+                    {badgeCount}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </CardHeader>
         <CardContent>
@@ -152,6 +251,22 @@ export default function VendorList() {
                   ))
                 )}
               </tbody>
+              {!loading && filteredVendors.length > 0 && (
+                <tfoot>
+                  <tr className="bg-muted/50 border-t-2 border-border font-bold text-sm">
+                    <td colSpan="2" className="px-6 py-3 text-foreground">
+                      Total ({filteredVendors.length} vendor{filteredVendors.length === 1 ? '' : 's'})
+                    </td>
+                    <td className="px-6 py-3 text-right whitespace-nowrap">
+                      ₹{filteredTotals.purchased.toLocaleString('en-IN')}
+                    </td>
+                    <td className="px-6 py-3 text-right whitespace-nowrap text-orange-600">
+                      ₹{filteredTotals.pending.toLocaleString('en-IN')}
+                    </td>
+                    <td className="px-6 py-3" />
+                  </tr>
+                </tfoot>
+              )}
             </table>
           </div>
         </CardContent>
@@ -195,6 +310,16 @@ export default function VendorList() {
           </div>
         </form>
       </Modal>
+
+      <PrintPartyReportDialog
+        isOpen={isPrintModalOpen}
+        onClose={() => setIsPrintModalOpen(false)}
+        parties={filteredVendors}
+        type="vendors"
+        balanceFilter={balanceFilter}
+        sortBy={sortBy}
+        searchQuery={search}
+      />
     </div>
   );
 }

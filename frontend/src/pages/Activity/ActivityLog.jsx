@@ -14,6 +14,7 @@ import {
   User,
 } from 'lucide-react';
 import api from '../../lib/api';
+import { formatDateTime, isoToDmy } from '../../utils/date';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent } from '../../components/ui/Card';
 import { Input } from '../../components/ui/Input';
@@ -70,25 +71,13 @@ function ActionBadge({ action }) {
   );
 }
 
-function formatDateTime(value) {
-  if (!value) return '—';
-  try {
-    return new Date(value).toLocaleString('en-IN', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return String(value);
-  }
-}
-
 function formatDiffVal(val) {
   if (val === null || val === undefined || val === '') return '—';
   if (typeof val === 'number') {
     return val.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  }
+  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
+    return isoToDmy(val);
   }
   return String(val);
 }

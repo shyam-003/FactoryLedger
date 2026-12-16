@@ -279,7 +279,7 @@ export default function ReceivePaymentDialog({ isOpen, onClose, clientId, client
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-medium truncate">{sale.work_description || 'Sales invoice'}</p>
                           <p className="text-xs text-muted-foreground">
-                            {format(new Date(sale.date), 'dd MMM yyyy')} · Total {inr(sale.total_amount)} · Pending <span className="text-orange-600 font-semibold">{inr(sale.pending_amount)}</span>
+                            {format(new Date(sale.date), 'dd/MM/yyyy')} · Total {inr(sale.total_amount)} · Pending <span className="text-orange-600 font-semibold">{inr(sale.pending_amount)}</span>
                           </p>
                         </div>
                         <div className="w-28 shrink-0">
@@ -354,7 +354,7 @@ export default function ReceivePaymentDialog({ isOpen, onClose, clientId, client
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium truncate">{a.work_description || 'Sales invoice'}</p>
                   <p className="text-xs text-muted-foreground">
-                    {format(new Date(a.date), 'dd MMM yyyy')} · {a.will_be_paid ? 'Fully paid' : `Partial — ${inr(a.pending_amount - a.allocated_amount)} will remain`}
+                    {format(new Date(a.date), 'dd/MM/yyyy')} · {a.will_be_paid ? 'Fully paid' : `Partial — ${inr(a.pending_amount - a.allocated_amount)} will remain`}
                   </p>
                 </div>
                 <span className="text-sm font-semibold shrink-0">{inr(a.allocated_amount)}</span>

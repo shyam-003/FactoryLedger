@@ -2,7 +2,7 @@ const ExcelJS = require('exceljs');
 const { toExcelDate, formatExcelDateTime, buildPeriodLabel } = require('../utils/exportDates');
 
 const AMOUNT_FMT = '#,##0.00';
-const DATE_FMT = 'dd-mmm-yyyy';
+const DATE_FMT = 'dd/mm/yyyy';
 
 const HEADER_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F2937' } };
 const HEADER_FONT = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };

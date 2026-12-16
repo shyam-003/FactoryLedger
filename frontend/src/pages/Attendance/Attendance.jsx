@@ -1,8 +1,7 @@
 import { addMonths, eachDayOfInterval, endOfMonth, endOfWeek, format, isSameDay, startOfMonth, startOfWeek, subMonths } from 'date-fns';
-import { ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
-import PayrollSettingsModal from '../../components/PayrollSettingsModal';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import api from '../../lib/api';
@@ -24,7 +23,6 @@ export default function Attendance() {
   const [monthlyStats, setMonthlyStats] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [isPayrollSettingsOpen, setIsPayrollSettingsOpen] = useState(false);
 
   const todayEnd = new Date();
   todayEnd.setHours(23, 59, 59, 999);
@@ -319,14 +317,9 @@ export default function Attendance() {
           <h1 className="text-3xl font-bold tracking-tight">Attendance</h1>
           <p className="text-sm text-muted-foreground">Manage and track daily employee logs</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" onClick={() => setIsPayrollSettingsOpen(true)}>
-            <SlidersHorizontal size={16} className="mr-2" />Payroll Settings
-          </Button>
-          <Button onClick={handleSave} disabled={saving || loading || selectedDate > todayEnd}>
-            {saving ? 'Saving...' : 'Save Attendance'}
-          </Button>
-        </div>
+        <Button onClick={handleSave} disabled={saving || loading || selectedDate > todayEnd}>
+          {saving ? 'Saving...' : 'Save Attendance'}
+        </Button>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
@@ -346,7 +339,7 @@ export default function Attendance() {
           <Card>
             <CardHeader className="pb-3 border-b">
               <div className="flex justify-between items-center">
-                <CardTitle className="text-xl">{format(selectedDate, 'EEEE, d MMM yyyy')}</CardTitle>
+                <CardTitle className="text-xl">{format(selectedDate, 'EEEE, dd/MM/yyyy')}</CardTitle>
                 {selectedDate <= todayEnd && (
                   <div className="space-x-2">
                     <Button variant="outline" size="sm" onClick={() => handleMarkAll('PRESENT')}>All Present</Button>
@@ -384,7 +377,7 @@ export default function Attendance() {
 
                         {isBeforeJoining ? (
                           <div className="text-sm text-muted-foreground italic bg-slate-100 dark:bg-slate-900 px-3 py-1 rounded-full border border-slate-200 dark:border-slate-800 w-fit">
-                            Joined on {format(new Date(emp.joining_date), 'dd MMM yyyy')}
+                            Joined on {format(new Date(emp.joining_date), 'dd/MM/yyyy')}
                           </div>
                         ) : empStatus === 'TERMINATED' ? (
                           <div className="text-xs text-red-700 font-semibold bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 px-3 py-1.5 rounded-full flex items-center gap-1.5 w-fit">
@@ -468,13 +461,12 @@ export default function Attendance() {
                       <th className="px-4 py-3 font-medium">Absent</th>
                       <th className="px-4 py-3 font-medium">Half</th>
                       <th className="px-4 py-3 font-medium">Overtime (hrs)</th>
-                      <th className="px-4 py-3 font-medium text-right">Est. Earned (₹)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
                     {monthlyEmployees.length === 0 ? (
                       <tr>
-                        <td colSpan="6" className="px-4 py-6 text-center text-muted-foreground">
+                        <td colSpan="5" className="px-4 py-6 text-center text-muted-foreground">
                           No active employees in {format(currentMonth, 'MMMM yyyy')}.
                         </td>
                       </tr>
@@ -482,10 +474,6 @@ export default function Attendance() {
                       monthlyEmployees.map(emp => {
                         const stats = monthlyStats[emp.id] || { present: 0, absent: 0, half: 0, overtimeHours: 0 };
                         const monthStatus = getEffectiveStatusAtDate(emp.status_history, monthBadgeRefDate);
-                        const currentMonthKey = format(currentMonth, 'yyyy-MM');
-                        const monthPayroll = emp.monthly_payroll?.find(m => m.monthKey === currentMonthKey);
-                        const earnedSalary = monthPayroll?.earnedSalary || 0;
-                        const overtimeEarned = monthPayroll?.overtimeEarned || 0;
                         return (
                           <tr key={emp.id} className="hover:bg-muted/50 transition-colors">
                             <td className="px-4 py-3 font-medium flex items-center gap-2">
@@ -503,16 +491,6 @@ export default function Attendance() {
                             <td className="px-4 py-3 text-blue-600 font-medium">
                               {stats.overtimeHours > 0 ? `${stats.overtimeHours} hrs` : '—'}
                             </td>
-                            <td className="px-4 py-3 text-right whitespace-nowrap">
-                              <div className="font-semibold text-foreground">
-                                ₹{earnedSalary.toLocaleString('en-IN')}
-                              </div>
-                              {overtimeEarned > 0 && (
-                                <div className="text-[11px] text-muted-foreground">
-                                  incl. ₹{overtimeEarned.toLocaleString('en-IN')} OT
-                                </div>
-                              )}
-                            </td>
                           </tr>
                         );
                       })
@@ -525,12 +503,6 @@ export default function Attendance() {
 
         </div>
       </div>
-
-      <PayrollSettingsModal
-        isOpen={isPayrollSettingsOpen}
-        onClose={() => setIsPayrollSettingsOpen(false)}
-        onSaved={() => fetchData()}
-      />
     </div>
   );
 }

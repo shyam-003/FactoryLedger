@@ -1,5 +1,5 @@
 import { format } from 'date-fns';
-import { Banknote, Clock, FileSpreadsheet, FileText, Hash, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { Banknote, Clock, FileText, Hash, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useConfirm } from '../../components/ConfirmDialog';
@@ -275,14 +275,8 @@ export default function SalesList() {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <h1 className="text-3xl font-bold tracking-tight">Sales & Work Entries</h1>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={() => {
-            if (filteredSales.length === 0) {
-              toast.error('No data available to export.');
-              return;
-            }
-            setIsExportOpen(true);
-          }}>
-            <FileSpreadsheet size={16} className="mr-2" /> Export Sales
+          <Button variant="outline" onClick={() => setIsExportOpen(true)}>
+            <Printer size={16} className="mr-2" /> Print / Export
           </Button>
           <Button onClick={() => setIsSaleModalOpen(true)}>
             <Plus size={16} className="mr-2" /> New Entry
@@ -356,7 +350,7 @@ export default function SalesList() {
                     return (
                     <tr key={sale.id} className="bg-card hover:bg-muted/50 transition-colors">
                       <td className="px-6 py-4 whitespace-nowrap text-muted-foreground">
-                        {format(new Date(sale.date), 'dd MMM yyyy')}
+                        {format(new Date(sale.date), 'dd/MM/yyyy')}
                       </td>
                       <td className="px-6 py-4 font-medium">{sale.client?.name}</td>
                       <td className="px-6 py-4 max-w-xs">

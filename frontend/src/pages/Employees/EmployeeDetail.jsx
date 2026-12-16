@@ -1,11 +1,10 @@
 import { format } from 'date-fns';
-import { AlertTriangle, ArrowLeft, Calendar, ChevronDown, ChevronRight, Edit2, Ellipsis, FileSpreadsheet, History, Lock, Pencil, Plus, SlidersHorizontal, Trash2, TrendingUp, UserCheck } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Calendar, ChevronDown, ChevronRight, Edit2, Ellipsis, History, Lock, Pencil, Plus, Printer, Trash2, TrendingUp, UserCheck } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useConfirm } from '../../components/ConfirmDialog';
 import ExportStatementDialog from '../../components/ExportStatementDialog';
-import PayrollSettingsModal from '../../components/PayrollSettingsModal';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Input, Label } from '../../components/ui/Input';
@@ -59,7 +58,6 @@ export default function EmployeeDetail() {
   const [isRemoveOpen, setIsRemoveOpen] = useState(false);
   const [isRemoving, setIsRemoving] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
-  const [isPayrollSettingsOpen, setIsPayrollSettingsOpen] = useState(false);
   const [isStatusOpen, setIsStatusOpen] = useState(false);
   const [editingStatusEvent, setEditingStatusEvent] = useState(null);
   const [statusConflict, setStatusConflict] = useState(null);
@@ -359,7 +357,7 @@ export default function EmployeeDetail() {
   };
 
   const handleDeleteSalaryRevision = async (rev) => {
-    const dateDisplay = rev.dayKey ? format(dayKeyToLocalDate(rev.dayKey), 'dd MMM yyyy') : '';
+    const dateDisplay = rev.dayKey ? format(dayKeyToLocalDate(rev.dayKey), 'dd/MM/yyyy') : '';
     const confirmed = await confirm({
       title: 'Delete Salary Revision',
       message: `Are you sure you want to delete the ₹${Number(rev.base_salary || 0).toLocaleString('en-IN')} (${rev.salary_type}) revision from ${dateDisplay}?`,
@@ -379,7 +377,7 @@ export default function EmployeeDetail() {
 
   const handleDeleteStatusEvent = async (hist) => {
     const label = hist.actionLabel || hist.status;
-    const dateDisplay = hist.dayKey ? format(dayKeyToLocalDate(hist.dayKey), 'dd MMM yyyy') : '';
+    const dateDisplay = hist.dayKey ? format(dayKeyToLocalDate(hist.dayKey), 'dd/MM/yyyy') : '';
     const confirmed = await confirm({
       title: 'Delete Status Event',
       message: `Are you sure you want to delete "${label}" (${dateDisplay}) from this employee's timeline?`,
@@ -494,7 +492,7 @@ export default function EmployeeDetail() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => setIsExportOpen(true)}>
-            <FileSpreadsheet size={16} className="mr-1.5" />Export Report
+            <Printer size={16} className="mr-1.5" /> Print / Export
           </Button>
           <Button onClick={() => setIsSalaryOpen(true)}>
             <Plus size={16} className="mr-1.5" />Add Salary
@@ -541,17 +539,6 @@ export default function EmployeeDetail() {
                 variant="outline"
                 popoverTarget="employee-profile-actions"
                 popoverTargetAction="hide"
-                onClick={() => setIsPayrollSettingsOpen(true)}
-                className="justify-start gap-2.5 whitespace-nowrap rounded px-2.5 text-left focus-visible:ring-inset active:scale-100 bg-card"
-              >
-                <SlidersHorizontal size={16} aria-hidden="true" className="shrink-0 text-primary" />
-                Payroll settings
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                popoverTarget="employee-profile-actions"
-                popoverTargetAction="hide"
                 onClick={() => setIsEditOpen(true)}
                 className="justify-start gap-2.5 whitespace-nowrap rounded px-2.5 text-left focus-visible:ring-inset active:scale-100 bg-card"
               >
@@ -585,7 +572,7 @@ export default function EmployeeDetail() {
               ₹{(employee.base_salary || 0).toLocaleString('en-IN')} ({employee.salary_type === 'DAILY' ? 'Daily' : 'Monthly'})
             </div>
             <div className="text-xs text-muted-foreground">
-              Joined {employee.joining_date ? format(new Date(employee.joining_date), 'dd MMM yyyy') : 'N/A'}
+              Joined {employee.joining_date ? format(new Date(employee.joining_date), 'dd/MM/yyyy') : 'N/A'}
             </div>
           </CardContent>
         </Card>
@@ -687,17 +674,17 @@ export default function EmployeeDetail() {
                             {hist.actionLabel}
                           </span>
                           <span className="text-sm text-muted-foreground">
-                            · {format(dayKeyToLocalDate(hist.dayKey), 'dd MMM yyyy')}
+                            · {format(dayKeyToLocalDate(hist.dayKey), 'dd/MM/yyyy')}
                           </span>
                           {hist.durationDays > 0 && hist.endDayKey && (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-background border border-border text-muted-foreground">
-                              until {format(dayKeyToLocalDate(hist.endDayKey), 'dd MMM yyyy')} ({hist.durationDays} {hist.durationDays === 1 ? 'day' : 'days'})
+                              until {format(dayKeyToLocalDate(hist.endDayKey), 'dd/MM/yyyy')} ({hist.durationDays} {hist.durationDays === 1 ? 'day' : 'days'})
                             </span>
                           )}
                         </div>
                         <div className="flex items-center gap-1">
                           <span className="text-xs text-muted-foreground mr-1">
-                            Logged {format(new Date(hist.created_at || Date.now()), 'dd MMM yyyy')}
+                            Logged {format(new Date(hist.created_at || Date.now()), 'dd/MM/yyyy')}
                           </span>
                           {hist.id && (
                             <>
@@ -818,7 +805,7 @@ export default function EmployeeDetail() {
                             </span>
                           ) : null}
                           <span className="text-sm text-muted-foreground">
-                            · Effective {format(dayKeyToLocalDate(rev.dayKey), 'dd MMM yyyy')}
+                            · Effective {format(dayKeyToLocalDate(rev.dayKey), 'dd/MM/yyyy')}
                           </span>
                         </div>
                         <div className="flex items-center gap-1">
@@ -898,7 +885,7 @@ export default function EmployeeDetail() {
                       <td className="px-4 py-3 font-medium">{p.month}</td>
                       <td className="px-4 py-3 text-right font-medium text-emerald-600">₹{p.amount_paid?.toLocaleString('en-IN')}</td>
                       <td className="px-4 py-3">{p.payment_method}</td>
-                      <td className="px-4 py-3">{format(new Date(p.payment_date), 'dd MMM yyyy')}</td>
+                      <td className="px-4 py-3">{format(new Date(p.payment_date), 'dd/MM/yyyy')}</td>
                       <td className="px-4 py-3 text-muted-foreground">{p.notes || '—'}</td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex justify-end gap-1">
@@ -928,18 +915,7 @@ export default function EmployeeDetail() {
             <Calendar size={18} className="text-muted-foreground" />
             <CardTitle>Monthly Attendance &amp; Salary Summary</CardTitle>
           </div>
-          <div className="flex items-center gap-3">
-            <span className="text-xs text-muted-foreground font-medium">{monthlyPayroll.length} month(s)</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7 text-xs"
-              onClick={() => setIsPayrollSettingsOpen(true)}
-            >
-              <SlidersHorizontal size={13} className="mr-1.5" /> Payroll Settings
-            </Button>
-          </div>
+          <span className="text-xs text-muted-foreground font-medium">{monthlyPayroll.length} month(s)</span>
         </CardHeader>
         <CardContent className="pt-4">
           <div className="overflow-x-auto rounded-md border">
@@ -1149,7 +1125,7 @@ export default function EmployeeDetail() {
 
                                         return (
                                           <tr key={dStr} className="hover:bg-muted/40 transition-colors">
-                                            <td className="px-3.5 py-2 font-medium">{format(day, 'dd MMM yyyy (EEE)')}</td>
+                                            <td className="px-3.5 py-2 font-medium">{format(day, 'dd/MM/yyyy (EEE)')}</td>
                                             <td className="px-3.5 py-2">{statusNode}</td>
                                             <td className="px-3.5 py-2 text-right">{otNode}</td>
                                             <td className="px-3.5 py-2 text-muted-foreground">{notesNode}</td>
@@ -1602,11 +1578,6 @@ export default function EmployeeDetail() {
         onClose={() => setIsExportOpen(false)}
         exportPath={`/employees/${id}/export`}
         defaultPeriod="all"
-      />
-      <PayrollSettingsModal
-        isOpen={isPayrollSettingsOpen}
-        onClose={() => setIsPayrollSettingsOpen(false)}
-        onSaved={() => fetchEmployee()}
       />
     </div>
   );

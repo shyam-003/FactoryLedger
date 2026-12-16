@@ -5,7 +5,7 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   Wallet,
-  Download,
+  Printer,
   FileText,
   ShoppingBag,
   Search,
@@ -178,8 +178,8 @@ function Ledger() {
           variant="outline"
           className="flex items-center gap-2 text-sm font-semibold h-10 px-4"
         >
-          <Download size={16} />
-          Export Master Ledger
+          <Printer size={16} />
+          Print / Export
         </Button>
       </div>
 
@@ -316,7 +316,7 @@ function Ledger() {
                     <tr key={`${entry.type}-${entry.id}`} className="hover:bg-muted/30 transition-colors">
                       {/* Date */}
                       <td className="px-4 py-3 text-xs font-medium text-muted-foreground whitespace-nowrap align-top">
-                        {entry.date ? format(new Date(entry.date), 'dd MMM yyyy') : '—'}
+                        {entry.date ? format(new Date(entry.date), 'dd/MM/yyyy') : '—'}
                       </td>
 
                       {/* Type & Reference */}

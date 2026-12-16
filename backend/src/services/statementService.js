@@ -16,7 +16,7 @@ const BORDER_THIN = {
 };
 
 const CURRENCY_FORMAT = '"₹"#,##,##0.00';
-const DATE_FORMAT = 'dd mmm yyyy';
+const DATE_FORMAT = 'dd/mm/yyyy';
 const round2 = (n) => Math.round(n * 100) / 100;
 
 function parseHeaderFields(headerFieldsParam) {

@@ -15,6 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import api from '../../lib/api';
+import { formatDateTime } from '../../utils/date';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent } from '../../components/ui/Card';
 import { Input, Label } from '../../components/ui/Input';
@@ -48,21 +49,6 @@ function StatusBadge({ status }) {
       <Clock className="h-3.5 w-3.5" /> Pending
     </span>
   );
-}
-
-function formatDateTime(value) {
-  if (!value) return '—';
-  try {
-    return new Date(value).toLocaleString(undefined, {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return String(value);
-  }
 }
 
 export default function CompanyRequests() {

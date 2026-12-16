@@ -273,7 +273,7 @@ export default function RecordVendorPaymentDialog({ isOpen, onClose, vendorId, v
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-medium truncate">{purchase.description || 'Purchase bill'}</p>
                           <p className="text-xs text-muted-foreground">
-                            {format(new Date(purchase.date), 'dd MMM yyyy')} · Total {inr(purchase.total_amount)} · Pending <span className="text-orange-600 font-semibold">{inr(purchase.pending_amount)}</span>
+                            {format(new Date(purchase.date), 'dd/MM/yyyy')} · Total {inr(purchase.total_amount)} · Pending <span className="text-orange-600 font-semibold">{inr(purchase.pending_amount)}</span>
                           </p>
                         </div>
                         <div className="w-28 shrink-0">
@@ -348,7 +348,7 @@ export default function RecordVendorPaymentDialog({ isOpen, onClose, vendorId, v
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium truncate">{a.description || 'Purchase bill'}</p>
                   <p className="text-xs text-muted-foreground">
-                    {format(new Date(a.date), 'dd MMM yyyy')} · {a.will_be_paid ? 'Fully paid' : `Partial — ${inr(a.pending_amount - a.allocated_amount)} will remain`}
+                    {format(new Date(a.date), 'dd/MM/yyyy')} · {a.will_be_paid ? 'Fully paid' : `Partial — ${inr(a.pending_amount - a.allocated_amount)} will remain`}
                   </p>
                 </div>
                 <span className="text-sm font-semibold shrink-0">{inr(a.allocated_amount)}</span>

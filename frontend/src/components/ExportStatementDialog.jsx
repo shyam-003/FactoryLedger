@@ -1,10 +1,17 @@
-import { ChevronDown, FileSpreadsheet, Loader2, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, FileSpreadsheet, Loader2, Printer, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Button } from './ui/Button';
 import { Input, Label } from './ui/Input';
 import { Modal } from './ui/Modal';
 import api from '../lib/api';
+import {
+  printAccountStatementReport,
+  printBankBookReport,
+  printEmployeeReport,
+  printLedgerReport,
+  printTransactionReport,
+} from '../utils/transactionPrintReport';
 
 const PERIOD_OPTIONS = [
   { value: 'all', label: 'All Time' },
@@ -313,10 +320,12 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
   const [period, setPeriod] = useState(defaultPeriod);
   const [customRange, setCustomRange] = useState({ start: '', end: '' });
   const [generating, setGenerating] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [advancedTab, setAdvancedTab] = useState('header');
 
   const presetKey = useMemo(() => resolveExportPresetKey(exportPath), [exportPath]);
+  const supportsPrint = ['sales', 'purchases', 'account_statement', 'ledger', 'bank_book', 'employee'].includes(presetKey);
   const availableColumns = useMemo(
     () => customColumns || (presetKey ? EXPORT_COLUMN_PRESETS[presetKey] : []),
     [customColumns, presetKey]
@@ -509,6 +518,142 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
     }
   };
 
+  const handlePrint = async () => {
+    if (period === 'custom' && !customRange.start && !customRange.end) {
+      toast.error('Please select a start or end date for the custom range');
+      return;
+    }
+    if (period === 'custom' && customRange.start && customRange.end && customRange.start > customRange.end) {
+      toast.error('Start date cannot be after end date');
+      return;
+    }
+    if (availableColumns.length > 0 && selectedKeys.length === 0) {
+      toast.error('Please select at least one column to print');
+      return;
+    }
+
+    setPrinting(true);
+    try {
+      const queryParams =
+        period === 'custom'
+          ? { ...(customRange.start ? { start: customRange.start } : {}), ...(customRange.end ? { end: customRange.end } : {}) }
+          : { start: period, end: '' };
+
+      const baseEndpoint = String(exportPath || '').replace(/\/export\/?$/i, '');
+
+      if (presetKey === 'sales' || presetKey === 'purchases') {
+        const dataEndpoint = presetKey === 'sales' ? '/sales' : '/purchases';
+        const [dataRes, companyRes] = await Promise.all([
+          api.get(dataEndpoint, { params: queryParams }),
+          api.get('/company/profile').catch(() => ({ data: null })),
+        ]);
+
+        const rows = presetKey === 'sales' ? (dataRes.data?.sales || []) : (dataRes.data?.purchases || []);
+        if (rows.length === 0) {
+          toast.error(`No ${presetKey} entries found for the selected period`);
+          return;
+        }
+
+        printTransactionReport({
+          type: presetKey,
+          rows,
+          company: companyRes.data,
+          period,
+          customRange,
+          selectedColumns: selectedKeys,
+          selectedHeaderKeys,
+        });
+      } else if (presetKey === 'account_statement') {
+        const partyType = String(exportPath).toLowerCase().includes('/vendors/') ? 'vendor' : 'client';
+        const [dataRes, companyRes] = await Promise.all([
+          api.get(baseEndpoint, { params: queryParams }),
+          api.get('/company/profile').catch(() => ({ data: null })),
+        ]);
+
+        if (!dataRes.data) {
+          toast.error('Unable to load statement data');
+          return;
+        }
+
+        printAccountStatementReport({
+          partyType,
+          partyData: dataRes.data,
+          company: companyRes.data,
+          period,
+          customRange,
+          selectedColumns: selectedKeys,
+          selectedHeaderKeys,
+        });
+      } else if (presetKey === 'ledger') {
+        const [dataRes, companyRes] = await Promise.all([
+          api.get('/ledger', { params: queryParams }),
+          api.get('/company/profile').catch(() => ({ data: null })),
+        ]);
+
+        const entries = dataRes.data?.entries || [];
+        if (entries.length === 0) {
+          toast.error('No ledger entries found for the selected period');
+          return;
+        }
+
+        printLedgerReport({
+          entries,
+          summary: dataRes.data?.summary || {},
+          company: companyRes.data,
+          period,
+          customRange,
+          selectedColumns: selectedKeys,
+          selectedHeaderKeys,
+        });
+      } else if (presetKey === 'bank_book') {
+        const [dataRes, companyRes] = await Promise.all([
+          api.get('/bank-book', { params: queryParams }),
+          api.get('/company/profile').catch(() => ({ data: null })),
+        ]);
+
+        const entries = dataRes.data?.entries || [];
+        const summary = dataRes.data?.summary || {};
+        if (entries.length === 0 && !summary.openingBalance) {
+          toast.error('No bank book entries found for the selected period');
+          return;
+        }
+
+        printBankBookReport({
+          entries,
+          summary,
+          company: companyRes.data,
+          period,
+          customRange,
+          selectedColumns: selectedKeys,
+          selectedHeaderKeys,
+        });
+      } else if (presetKey === 'employee') {
+        const [dataRes, companyRes] = await Promise.all([
+          api.get(baseEndpoint),
+          api.get('/company/profile').catch(() => ({ data: null })),
+        ]);
+
+        if (!dataRes.data) {
+          toast.error('Unable to load employee data');
+          return;
+        }
+
+        printEmployeeReport({
+          employee: dataRes.data,
+          company: companyRes.data,
+          selectedColumns: selectedKeys,
+          selectedHeaderKeys,
+        });
+      }
+      onClose();
+    } catch (error) {
+      console.error('Failed to prepare print report', error);
+      toast.error(error.response?.data?.error || 'Failed to prepare print report');
+    } finally {
+      setPrinting(false);
+    }
+  };
+
   const hasAdvancedOptions = availableColumns.length > 0 || headerSections.length > 0;
   const activeTab =
     advancedTab === 'columns' && availableColumns.length > 0
@@ -516,7 +661,7 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
       : (headerSections.length > 0 ? 'header' : 'columns');
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Export Statement">
+    <Modal isOpen={isOpen} onClose={onClose} title={supportsPrint ? 'Print / Export Statement' : 'Export Statement'}>
       <div className="space-y-5">
         <div className="space-y-3">
           <Label className="text-muted-foreground text-xs uppercase tracking-wider font-semibold">
@@ -708,7 +853,7 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-medium text-muted-foreground">
-                        Select columns to include in Excel
+                        Select columns to include in Print / Excel
                       </span>
                       {isColumnsCustomized && (
                         <button
@@ -752,16 +897,24 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
           </div>
         )}
 
-        <div className="flex justify-end gap-2 pt-2">
-          <Button variant="outline" onClick={onClose} disabled={generating}>
+        <div className="flex flex-wrap justify-end gap-2 pt-2">
+          <Button variant="outline" onClick={onClose} disabled={generating || printing}>
             Cancel
           </Button>
-          <Button onClick={handleGenerate} disabled={generating}>
+          <Button variant={supportsPrint ? 'outline' : 'default'} onClick={handleGenerate} disabled={generating || printing}>
             {generating
               ? <Loader2 size={16} className="mr-1.5 animate-spin" />
               : <FileSpreadsheet size={16} className="mr-1.5" />}
-            {generating ? 'Generating...' : 'Generate Excel'}
+            {generating ? 'Generating...' : 'Export Excel'}
           </Button>
+          {supportsPrint && (
+            <Button onClick={handlePrint} disabled={generating || printing}>
+              {printing
+                ? <Loader2 size={16} className="mr-1.5 animate-spin" />
+                : <Printer size={16} className="mr-1.5" />}
+              {printing ? 'Preparing...' : 'Print / Save PDF'}
+            </Button>
+          )}
         </div>
       </div>
     </Modal>

@@ -26,17 +26,35 @@ const defaultExpensesFilename = () => {
   return `${companyName}-Expense-Report-${format(new Date(), 'yyyy-MM-dd')}`;
 };
 
-export const exportExpenses = (expenses, filename = defaultExpensesFilename()) => {
+const EXPENSE_EXCEL_BUILDERS = {
+  date: (e) => ['Date', format(new Date(e.date), 'dd/MM/yyyy')],
+  category: (e) => ['Category', e.category || ''],
+  title: (e) => ['Title', e.title || ''],
+  payment_method: (e) => ['Payment Method', e.payment_method || ''],
+  notes: (e) => ['Notes', e.notes || ''],
+  amount: (e) => ['Amount', e.amount],
+};
+
+const DEFAULT_EXPENSE_EXCEL_COLS = ['date', 'category', 'title', 'amount', 'payment_method', 'notes'];
+
+export const exportExpenses = (expenses, filename = defaultExpensesFilename(), selectedColumns = null) => {
   if (!expenses || expenses.length === 0) return false;
 
-  const exportData = expenses.map(e => ({
-    'Date': format(new Date(e.date), 'dd MMM yyyy'),
-    'Category': e.category,
-    'Title': e.title,
-    'Amount': e.amount,
-    'Payment Method': e.payment_method,
-    'Notes': e.notes || ''
-  }));
+  const activeCols =
+    Array.isArray(selectedColumns) && selectedColumns.length > 0
+      ? selectedColumns.filter((k) => Boolean(EXPENSE_EXCEL_BUILDERS[k]))
+      : DEFAULT_EXPENSE_EXCEL_COLS;
+
+  if (activeCols.length === 0) return false;
+
+  const exportData = expenses.map((e) => {
+    const row = {};
+    for (const key of activeCols) {
+      const [label, value] = EXPENSE_EXCEL_BUILDERS[key](e);
+      row[label] = value;
+    }
+    return row;
+  });
 
   const worksheet = XLSX.utils.json_to_sheet(exportData);
   autoFitColumns(worksheet, exportData);

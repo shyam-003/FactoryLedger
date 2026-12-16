@@ -45,20 +45,20 @@ function toExcelDate(value, timeZone) {
   return new Date(Date.UTC(parts.year, parts.month - 1, parts.day));
 }
 
-// "dd MMM yyyy" string of the calendar day in `timeZone`.
+// "dd/mm/yyyy" string of the calendar day in `timeZone`.
 function formatExcelDate(value, timeZone) {
   const parts = calendarParts(value, timeZone);
   if (!parts) return '—';
-  return `${String(parts.day).padStart(2, '0')} ${MONTHS[parts.month - 1]} ${parts.year}`;
+  return `${String(parts.day).padStart(2, '0')}/${String(parts.month).padStart(2, '0')}/${parts.year}`;
 }
 
-// "dd MMM yyyy, hh:mm AM/PM" in `timeZone` (server-local when absent) —
+// "dd/mm/yyyy, hh:mm AM/PM" in `timeZone` (server-local when absent) —
 // used for the "Generated On" stamps.
 function formatExcelDateTime(value, timeZone) {
   const date = value instanceof Date ? value : new Date(value);
   const options = {
     day: '2-digit',
-    month: 'short',
+    month: '2-digit',
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
@@ -74,7 +74,7 @@ function formatExcelDateTime(value, timeZone) {
     parts = new Intl.DateTimeFormat('en-GB', options).formatToParts(date);
   }
   const get = (type) => parts.find(p => p.type === type)?.value || '';
-  return `${get('day')} ${get('month')} ${get('year')}, ${get('hour')}:${get('minute')} ${get('dayPeriod').toUpperCase()}`;
+  return `${get('day')}/${get('month')}/${get('year')}, ${get('hour')}:${get('minute')} ${get('dayPeriod').toUpperCase()}`;
 }
 
 // Format period label like "23 Jul 2026 – 17 Aug 2026" or "All Time"

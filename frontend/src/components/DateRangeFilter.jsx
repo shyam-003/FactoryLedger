@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Check } from 'lucide-react';
+import { Input } from './ui/Input';
 
 export const DEFAULT_DATE_PRESET = 'year';
 export const DEFAULT_DATE_FILTER = { start: DEFAULT_DATE_PRESET, end: '' };
@@ -8,7 +9,7 @@ const getCurrentIndianFYTooltip = (referenceDate = new Date()) => {
   const fyStartYear = referenceDate.getMonth() >= 3 ? referenceDate.getFullYear() : referenceDate.getFullYear() - 1;
   const fyEndYear = fyStartYear + 1;
   const fyShortEnd = String(fyEndYear).slice(-2);
-  return `FY ${fyStartYear}-${fyShortEnd} (1 Apr ${fyStartYear} – 31 Mar ${fyEndYear})`;
+  return `FY ${fyStartYear}-${fyShortEnd} (01/04/${fyStartYear} – 31/03/${fyEndYear})`;
 };
 
 const quickFilters = [
@@ -66,20 +67,20 @@ const DateRangeFilter = ({ onFilterChange, defaultValue = DEFAULT_DATE_PRESET })
           <div className="flex flex-wrap items-center gap-3 bg-muted/40 p-2 rounded-lg border border-border">
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-muted-foreground">From:</span>
-              <input
+              <Input
                 type="date"
                 value={customRange.start}
                 onChange={(e) => setCustomRange({ ...customRange, start: e.target.value })}
-                className="text-xs px-2.5 py-1.5 border border-input rounded-lg bg-card text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 focus-visible:border-primary transition-all shadow-sm"
+                className="h-8 w-36 text-xs px-2.5 py-1.5"
               />
             </div>
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-muted-foreground">To:</span>
-              <input
+              <Input
                 type="date"
                 value={customRange.end}
                 onChange={(e) => setCustomRange({ ...customRange, end: e.target.value })}
-                className="text-xs px-2.5 py-1.5 border border-input rounded-lg bg-card text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 focus-visible:border-primary transition-all shadow-sm"
+                className="h-8 w-36 text-xs px-2.5 py-1.5"
               />
             </div>
             <button

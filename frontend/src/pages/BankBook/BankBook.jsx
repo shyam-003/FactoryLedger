@@ -2,10 +2,10 @@ import { format } from 'date-fns';
 import {
   ArrowDownRight,
   ArrowUpRight,
-  Download,
   Landmark,
   Pencil,
   Plus,
+  Printer,
   Search,
   Trash2,
   Wallet
@@ -617,8 +617,8 @@ export default function BankBook() {
             variant="outline"
             onClick={() => setIsExportOpen(true)}
           >
-            <Download size={15} className="mr-1.5" />
-            Export Bank Book
+            <Printer size={15} className="mr-1.5" />
+            Print / Export
           </Button>
           <Button onClick={() => {
             setEditingEntry(null);
@@ -747,7 +747,7 @@ export default function BankBook() {
                 filteredEntries.map((entry) => (
                   <tr key={`${entry.source}-${entry.id}`} className="hover:bg-muted/30 transition-colors">
                     <td className="px-4 py-3 text-xs font-medium text-muted-foreground whitespace-nowrap align-top">
-                      {entry.date ? format(new Date(entry.date), 'dd MMM yyyy') : '—'}
+                      {entry.date ? format(new Date(entry.date), 'dd/MM/yyyy') : '—'}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap align-top">
                       <span

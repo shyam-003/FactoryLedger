@@ -1,5 +1,5 @@
 import { format } from 'date-fns';
-import { Banknote, Clock, FileSpreadsheet, Hash, Pencil, Plus, Search, ShoppingCart, Trash2 } from 'lucide-react';
+import { Banknote, Clock, Hash, Pencil, Plus, Printer, Search, ShoppingCart, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useConfirm } from '../../components/ConfirmDialog';
@@ -292,14 +292,8 @@ export default function PurchaseList() {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <h1 className="text-3xl font-bold tracking-tight">Purchases & Expenses</h1>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={() => {
-            if (filteredPurchases.length === 0) {
-              toast.error('No data available to export.');
-              return;
-            }
-            setIsExportOpen(true);
-          }}>
-            <FileSpreadsheet size={16} className="mr-2" /> Export Purchases
+          <Button variant="outline" onClick={() => setIsExportOpen(true)}>
+            <Printer size={16} className="mr-2" /> Print / Export
           </Button>
           <Button onClick={() => setIsPurchaseModalOpen(true)}>
             <Plus size={16} className="mr-2" /> New Purchase
@@ -381,7 +375,7 @@ export default function PurchaseList() {
                     return (
                     <tr key={purchase.id} className="bg-card hover:bg-muted/50 transition-colors">
                       <td className="px-4 py-3.5 whitespace-nowrap text-muted-foreground">
-                        {format(new Date(purchase.date), 'dd MMM yyyy')}
+                        {format(new Date(purchase.date), 'dd/MM/yyyy')}
                       </td>
                       <td className="px-4 py-3.5 font-medium">{purchase.vendor?.name}</td>
                       <td className="px-4 py-3.5">

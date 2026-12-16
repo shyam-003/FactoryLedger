@@ -1,5 +1,5 @@
 import { format } from 'date-fns';
-import { ArrowDownRight, ArrowLeft, Banknote, Building, Clock, Edit2, FileSpreadsheet, HandCoins, Lock, MapPin, Pencil, Phone, ReceiptText, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowDownRight, ArrowLeft, Banknote, Building, Clock, Edit2, HandCoins, Lock, MapPin, Pencil, Phone, Printer, ReceiptText, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -252,7 +252,7 @@ export default function VendorDetail() {
             <RotateCcw size={16} className="mr-1.5" /> Record Refund
           </Button>
           <Button variant="outline" onClick={() => setIsExportOpen(true)}>
-            <FileSpreadsheet size={16} className="mr-1.5" /> Export Statement
+            <Printer size={16} className="mr-1.5" /> Print / Export
           </Button>
           <Button variant="outline" onClick={() => setIsEditOpen(true)}>
             <Edit2 size={16} className="mr-1.5" /> Edit Details
@@ -358,7 +358,7 @@ export default function VendorDetail() {
                     return (
                     <tr key={purchase.id} className="bg-card hover:bg-muted/50 transition-colors">
                       <td className="px-4 py-3.5 whitespace-nowrap text-muted-foreground">
-                        {format(new Date(purchase.date), 'dd MMM yyyy')}
+                        {format(new Date(purchase.date), 'dd/MM/yyyy')}
                       </td>
                       <td className="px-4 py-3.5 text-muted-foreground">
                         <div>{purchase.category}</div>
@@ -442,7 +442,7 @@ export default function VendorDetail() {
                     return (
                     <tr key={payment.id} className="bg-card hover:bg-muted/50 transition-colors">
                       <td className="px-6 py-4 whitespace-nowrap text-muted-foreground">
-                        {format(new Date(payment.payment_date), 'dd MMM yyyy')}
+                        {format(new Date(payment.payment_date), 'dd/MM/yyyy')}
                       </td>
                       <td className="px-6 py-4 font-medium max-w-[220px]" title={payment.purchase_ref}>
                         <div className="flex items-center gap-2 min-w-0">

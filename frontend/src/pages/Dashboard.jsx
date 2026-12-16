@@ -34,7 +34,7 @@ const CustomTooltip = ({ active, payload, label }) => {
       if (!label) return '';
       const parts = label.split('-');
       if (parts.length === 3) {
-        return format(new Date(label), 'dd MMM yyyy');
+        return format(new Date(label), 'dd/MM/yyyy');
       } else if (parts.length === 2) {
         return `${new Date(parts[0], parts[1] - 1).toLocaleString('default', { month: 'long' })} ${parts[0]}`;
       }
@@ -341,8 +341,8 @@ export default function Dashboard() {
                         if (!value) return '';
                         const parts = value.split('-');
                         if (parts.length === 3) {
-                          const [year, month, day] = parts;
-                          return `${day} ${new Date(year, month - 1).toLocaleString('default', { month: 'short' })}`;
+                          const [, month, day] = parts;
+                          return `${day}/${month}`;
                         } else if (parts.length === 2) {
                           const [year, month] = parts;
                           return `${new Date(year, month - 1).toLocaleString('default', { month: 'short' })} ${year.slice(2)}`;

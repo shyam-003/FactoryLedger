@@ -1,4 +1,4 @@
-import { FileSpreadsheet, Hash, Pencil, Plus, Receipt, Search, Trash2 } from 'lucide-react';
+import { FileSpreadsheet, Hash, Loader2, Pencil, Plus, Printer, Receipt, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useConfirm } from '../../components/ConfirmDialog';
@@ -10,7 +10,43 @@ import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import api from '../../lib/api';
 import { isValidDecimalInput } from '../../utils/amount';
+import { formatDate } from '../../utils/date';
 import { exportExpenses } from '../../utils/exportExcel';
+import { EXPENSE_COLUMNS, printExpensesReport } from '../../utils/transactionPrintReport';
+
+const EXPENSE_COLS_STORAGE_KEY = 'factoryledger_export_cols_expenses';
+const ALL_EXPENSE_COL_KEYS = EXPENSE_COLUMNS.map((c) => c.key);
+
+function loadSavedExpenseCols() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(EXPENSE_COLS_STORAGE_KEY) || 'null');
+    if (Array.isArray(saved)) {
+      const valid = saved.filter((k) => ALL_EXPENSE_COL_KEYS.includes(k));
+      if (valid.length > 0) return valid;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return ALL_EXPENSE_COL_KEYS;
+}
+
+function getExpensePeriodLabel(filter, categoryFilter) {
+  const labels = {
+    all: 'All Time',
+    today: 'Today',
+    week: 'This Week',
+    month: 'This Month',
+    quarter: 'This Quarter',
+    year: 'This Financial Year',
+  };
+  let base = labels[filter?.start] || 'Filtered Period';
+  if (!labels[filter?.start] && (filter?.start || filter?.end)) {
+    const s = filter?.start ? formatDate(filter.start) : '';
+    const e = filter?.end ? formatDate(filter.end) : '';
+    base = s && e ? `${s} – ${e}` : s ? `From ${s}` : `Up to ${e}`;
+  }
+  return categoryFilter ? `${base} · ${categoryFilter}` : base;
+}
 
 const CATEGORIES = ['Bank Charges', 'Rent', 'Groceries & Dining', 'Repairs & Maintenance', 'Cleaning Essentials', 'Utilities & Subscriptions', 'Miscellaneous'];
 
@@ -24,6 +60,10 @@ export default function Expenses() {
   const [filter, setFilter] = useState(DEFAULT_DATE_FILTER);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
+  const [isPrintExportOpen, setIsPrintExportOpen] = useState(false);
+  const [selectedCols, setSelectedCols] = useState(loadSavedExpenseCols);
+  const [includeSummary, setIncludeSummary] = useState(true);
+  const [printing, setPrinting] = useState(false);
   const [editingExp, setEditingExp] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const role = localStorage.getItem('role');
@@ -134,6 +174,72 @@ export default function Expenses() {
 
   const totalAmount = filtered.reduce((sum, exp) => sum + (Number(exp.amount) || 0), 0);
 
+  const toggleExpenseCol = (key) => {
+    let next;
+    if (selectedCols.includes(key)) {
+      if (selectedCols.length <= 1) {
+        toast.error('At least one column must remain selected');
+        return;
+      }
+      next = selectedCols.filter((k) => k !== key);
+    } else {
+      const nextSet = new Set([...selectedCols, key]);
+      next = ALL_EXPENSE_COL_KEYS.filter((k) => nextSet.has(k));
+    }
+    setSelectedCols(next);
+    try {
+      localStorage.setItem(EXPENSE_COLS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const resetExpenseCols = () => {
+    setSelectedCols(ALL_EXPENSE_COL_KEYS);
+    try {
+      localStorage.setItem(EXPENSE_COLS_STORAGE_KEY, JSON.stringify(ALL_EXPENSE_COL_KEYS));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleExportExpensesExcel = () => {
+    if (filtered.length === 0) {
+      toast.error('No expenses available to export.');
+      return;
+    }
+    try {
+      exportExpenses(filtered, undefined, selectedCols);
+      toast.success('Expenses exported successfully.');
+      setIsPrintExportOpen(false);
+    } catch (err) {
+      toast.error('Failed to export expenses.');
+    }
+  };
+
+  const handlePrintExpenses = async () => {
+    if (filtered.length === 0) {
+      toast.error('No expenses available to print.');
+      return;
+    }
+    setPrinting(true);
+    try {
+      const companyRes = await api.get('/company/profile').catch(() => ({ data: null }));
+      printExpensesReport({
+        expenses: filtered,
+        company: companyRes.data,
+        selectedColumns: selectedCols,
+        periodLabel: getExpensePeriodLabel(filter, categoryFilter),
+        includeSummary,
+      });
+      setIsPrintExportOpen(false);
+    } catch (err) {
+      toast.error('Failed to prepare print report.');
+    } finally {
+      setPrinting(false);
+    }
+  };
+
   return (
     <div className="space-y-6 animate-fade-in">
       <div className="flex justify-between items-center">
@@ -142,19 +248,8 @@ export default function Expenses() {
           <p className="text-sm text-muted-foreground">Manage your operational and factory overhead expenses</p>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={() => {
-            if (filtered.length === 0) {
-              toast.error('No data available to export.');
-              return;
-            }
-            try {
-              exportExpenses(filtered);
-              toast.success('Expenses exported successfully.');
-            } catch (err) {
-              toast.error('Failed to export expenses.');
-            }
-          }}>
-            <FileSpreadsheet size={16} className="mr-2" /> Export Expenses
+          <Button variant="outline" onClick={() => setIsPrintExportOpen(true)}>
+            <Printer size={16} className="mr-1.5" /> Print / Export
           </Button>
           <Button onClick={() => setIsModalOpen(true)}><Plus size={16} className="mr-2" />Add Expense</Button>
         </div>
@@ -215,7 +310,7 @@ export default function Expenses() {
                 ) : (
                   filtered.map(exp => (
                     <tr key={exp.id} className="hover:bg-muted/50 transition-colors">
-                      <td className="px-6 py-4">{new Date(exp.date).toLocaleDateString()}</td>
+                      <td className="px-6 py-4">{formatDate(exp.date)}</td>
                       <td className="px-6 py-4 font-medium">{exp.title}</td>
                       <td className="px-6 py-4">
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-800 border">
@@ -353,6 +448,83 @@ export default function Expenses() {
             <Button type="submit">Save Changes</Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal isOpen={isPrintExportOpen} onClose={() => setIsPrintExportOpen(false)} title="Print / Export Expenses">
+        <div className="space-y-5">
+          <div className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground flex items-center justify-between gap-2">
+            <span>
+              Period: <strong className="text-foreground">{getExpensePeriodLabel(filter, categoryFilter)}</strong>
+            </span>
+            <span>
+              <strong className="text-foreground">{filtered.length}</strong> entr{filtered.length === 1 ? 'y' : 'ies'} ·{' '}
+              <strong className="text-foreground">₹{totalAmount.toLocaleString('en-IN')}</strong>
+            </span>
+          </div>
+
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs uppercase tracking-wider text-muted-foreground font-semibold">
+                Columns to Include ({selectedCols.length}/{ALL_EXPENSE_COL_KEYS.length})
+              </Label>
+              {selectedCols.length < ALL_EXPENSE_COL_KEYS.length && (
+                <button
+                  type="button"
+                  onClick={resetExpenseCols}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                >
+                  <RotateCcw size={12} /> Select All
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {EXPENSE_COLUMNS.map((col) => {
+                const checked = selectedCols.includes(col.key);
+                return (
+                  <label
+                    key={col.key}
+                    className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg border text-sm cursor-pointer transition-colors ${
+                      checked
+                        ? 'bg-card border-primary/30 text-foreground'
+                        : 'bg-muted/30 border-border text-muted-foreground hover:bg-muted/60'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleExpenseCol(col.key)}
+                      className="h-4 w-4 rounded accent-primary cursor-pointer shrink-0"
+                    />
+                    <span className="truncate">{col.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2.5 px-3 py-2 rounded-lg border border-border bg-muted/30 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              checked={includeSummary}
+              onChange={(e) => setIncludeSummary(e.target.checked)}
+              className="h-4 w-4 rounded accent-primary cursor-pointer"
+            />
+            <span>Include summary cards (Total, Count, Average) in print</span>
+          </label>
+
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setIsPrintExportOpen(false)} disabled={printing}>
+              Cancel
+            </Button>
+            <Button variant="outline" onClick={handleExportExpensesExcel} disabled={printing || filtered.length === 0}>
+              <FileSpreadsheet size={16} className="mr-1.5" /> Export Excel
+            </Button>
+            <Button onClick={handlePrintExpenses} disabled={printing || filtered.length === 0}>
+              {printing ? <Loader2 size={16} className="mr-1.5 animate-spin" /> : <Printer size={16} className="mr-1.5" />}
+              {printing ? 'Preparing...' : 'Print / Save PDF'}
+            </Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

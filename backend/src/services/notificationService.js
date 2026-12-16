@@ -1,5 +1,6 @@
 const logger = require('../utils/logger');
 const { getPrimaryFrontendUrl } = require('../utils/approvalConfig');
+const { formatExcelDateTime } = require('../utils/exportDates');
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -161,7 +162,7 @@ async function notifyAdminNewCompanyRequest({ companyName, ownerName, ownerEmail
   const frontendUrl = getPrimaryFrontendUrl();
   const reviewUrl = `${frontendUrl}/admin/requests`;
   const adminEmail = process.env.ADMIN_NOTIFY_EMAIL || process.env.ADMIN_EMAIL;
-  const timestamp = createdAt ? new Date(createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : new Date().toISOString();
+  const timestamp = formatExcelDateTime(createdAt || new Date(), 'Asia/Kolkata');
 
   const subject = `[FactoryLedger] New Company Approval Request: ${companyName}`;
   const text = [
