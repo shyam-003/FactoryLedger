@@ -3,6 +3,29 @@ const prisma = require('../db');
 const { auth, isOwner } = require('../middleware/auth');
 const logger = require('../utils/logger');
 const { extractPayrollSettings, validatePayrollSettings } = require('../services/payrollService');
+const { computeDiff, recordAuditLog } = require('../services/auditService');
+
+const COMPANY_PROFILE_AUDIT_FIELDS = [
+  { key: 'name', label: 'Company Name' },
+  { key: 'gst_number', label: 'GSTIN' },
+  { key: 'phone', label: 'Phone' },
+  { key: 'email', label: 'Email' },
+  { key: 'address_line1', label: 'Address Line 1' },
+  { key: 'address_line2', label: 'Address Line 2' },
+  { key: 'city', label: 'City' },
+  { key: 'state', label: 'State' },
+  { key: 'country', label: 'Country' },
+  { key: 'pincode', label: 'Pincode' },
+  { key: 'website', label: 'Website' }
+];
+
+const PAYROLL_SETTINGS_AUDIT_FIELDS = [
+  { key: 'payroll_monthly_day_basis', label: 'Monthly Day Basis' },
+  { key: 'payroll_paid_leaves_per_month', label: 'Paid Leaves / Month' },
+  { key: 'payroll_shift_hours', label: 'Shift Hours' },
+  { key: 'payroll_ot_rate_type', label: 'OT Rate Type' },
+  { key: 'payroll_ot_rate_value', label: 'OT Rate Value' }
+];
 
 const router = express.Router();
 router.use(auth);
@@ -83,6 +106,23 @@ router.put('/profile', isOwner, async (req, res) => {
       return res.status(400).json({ error: 'Please provide a valid phone number' });
     }
 
+    const beforeCompany = await prisma.company.findUnique({
+      where: { id: req.user.company_id },
+      select: {
+        name: true,
+        gst_number: true,
+        phone: true,
+        email: true,
+        address_line1: true,
+        address_line2: true,
+        city: true,
+        state: true,
+        country: true,
+        pincode: true,
+        website: true
+      }
+    });
+
     const company = await prisma.company.update({
       where: { id: req.user.company_id },
       data,
@@ -106,6 +146,15 @@ router.put('/profile', isOwner, async (req, res) => {
     });
 
     logger.info(`Company profile updated (ID: ${company.id}) by user ${req.user.email}`);
+    const profileDiff = computeDiff(beforeCompany, company, COMPANY_PROFILE_AUDIT_FIELDS);
+    await recordAuditLog({
+      req,
+      action: 'UPDATE',
+      entityType: 'COMPANY',
+      entityId: company.id,
+      summary: `Updated company profile for "${company.name}"`,
+      changes: profileDiff,
+    });
     res.json({ ...company, role: req.user.role });
   } catch (error) {
     logger.error('Failed to update company profile', error);
@@ -142,6 +191,16 @@ router.put('/payroll-settings', isOwner, async (req, res) => {
       return res.status(400).json({ error: parsed.error });
     }
     const v = parsed.value;
+    const beforeSettings = await prisma.company.findUnique({
+      where: { id: req.user.company_id },
+      select: {
+        payroll_monthly_day_basis: true,
+        payroll_paid_leaves_per_month: true,
+        payroll_shift_hours: true,
+        payroll_ot_rate_type: true,
+        payroll_ot_rate_value: true
+      }
+    });
     const updated = await prisma.company.update({
       where: { id: req.user.company_id },
       data: {
@@ -161,6 +220,15 @@ router.put('/payroll-settings', isOwner, async (req, res) => {
       }
     });
     logger.info(`Payroll settings updated for company ${req.user.company_id} by user ${req.user.email}`);
+    const settingsDiff = computeDiff(beforeSettings, updated, PAYROLL_SETTINGS_AUDIT_FIELDS);
+    await recordAuditLog({
+      req,
+      action: 'UPDATE',
+      entityType: 'COMPANY',
+      entityId: req.user.company_id,
+      summary: 'Updated company payroll calculation settings',
+      changes: settingsDiff,
+    });
     res.json(extractPayrollSettings(updated));
   } catch (error) {
     logger.error('Failed to update payroll settings', error);

@@ -4,6 +4,15 @@ const { auth, isOwner } = require('../middleware/auth');
 const { createOutgoingEntry } = require('../services/ledgerService');
 const { requireNotFutureDate } = require('../utils/recordGuards');
 const { parseAmount } = require('../utils/amount');
+const { computeDiff, formatRupees, recordAuditLog } = require('../services/auditService');
+
+const SALARY_AUDIT_FIELDS = [
+  { key: 'month', label: 'Month' },
+  { key: 'amount_paid', label: 'Amount Paid' },
+  { key: 'payment_method', label: 'Payment Method' },
+  { key: 'payment_date', label: 'Payment Date' },
+  { key: 'notes', label: 'Notes' }
+];
 
 const router = express.Router();
 
@@ -56,6 +65,13 @@ router.post('/', async (req, res) => {
 
       return newPayment;
     });
+    await recordAuditLog({
+      req,
+      action: 'PAYMENT',
+      entityType: 'EMPLOYEE',
+      entityId: result.id,
+      summary: `Paid salary of ${formatRupees(result.amount_paid)} to ${employee.name}${trimmedMonth ? ` (${trimmedMonth})` : ''} via ${result.payment_method || 'BANK'}`,
+    });
     res.status(201).json(result);
   } catch (error) {
     console.error(error);
@@ -107,6 +123,16 @@ router.put('/:id', async (req, res) => {
       return sp;
     });
 
+    const salDiff = computeDiff(payment, updated, SALARY_AUDIT_FIELDS);
+    await recordAuditLog({
+      req,
+      action: 'UPDATE',
+      entityType: 'EMPLOYEE',
+      entityId: id,
+      summary: `Updated salary payment for ${payment.employee?.name || 'employee'} (${formatRupees(updated.amount_paid)})`,
+      changes: salDiff,
+    });
+
     res.json(updated);
   } catch (error) {
     console.error('Failed to update salary payment', error);
@@ -119,7 +145,8 @@ router.delete('/:id', async (req, res) => {
   const { id } = req.params;
   try {
     const payment = await prisma.salaryPayment.findFirst({
-      where: { id, company_id: req.user.company_id }
+      where: { id, company_id: req.user.company_id },
+      include: { employee: { select: { name: true } } }
     });
     if (!payment) return res.status(404).json({ error: 'Salary payment not found' });
 
@@ -128,6 +155,14 @@ router.delete('/:id', async (req, res) => {
       await tx.ledgerEntry.deleteMany({
         where: { company_id: req.user.company_id, reference_type: 'Salary', reference_id: id }
       });
+    });
+
+    await recordAuditLog({
+      req,
+      action: 'DELETE',
+      entityType: 'EMPLOYEE',
+      entityId: id,
+      summary: `Deleted salary payment of ${formatRupees(payment.amount_paid)} for ${payment.employee?.name || 'employee'}${payment.month ? ` (${payment.month})` : ''}`,
     });
 
     res.json({ message: 'Salary payment deleted' });

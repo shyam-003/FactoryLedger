@@ -5,6 +5,16 @@ const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
 const { createOutgoingEntry } = require('../services/ledgerService');
 const { requireNotFutureDate, requireOwner, sameOptionalText, sameText, startOfDay } = require('../utils/recordGuards');
 const { parseAmount, round2 } = require('../utils/amount');
+const { computeDiff, formatRupees, recordAuditLog } = require('../services/auditService');
+
+const EXPENSE_AUDIT_FIELDS = [
+  { key: 'title', label: 'Title' },
+  { key: 'category', label: 'Category' },
+  { key: 'amount', label: 'Amount' },
+  { key: 'payment_method', label: 'Payment Method' },
+  { key: 'date', label: 'Date' },
+  { key: 'notes', label: 'Notes' }
+];
 
 const router = express.Router();
 router.use(auth);
@@ -111,6 +121,14 @@ router.post('/', async (req, res) => {
       return newExpense;
     });
 
+    await recordAuditLog({
+      req,
+      action: 'CREATE',
+      entityType: 'EXPENSE',
+      entityId: result.id,
+      summary: `Created expense "${result.title}" (${result.category}) for ${formatRupees(result.amount)}`,
+    });
+
     res.status(201).json(result);
   } catch (error) {
     console.error(error);
@@ -166,6 +184,17 @@ router.put('/:id', async (req, res) => {
       });
       return updated;
     });
+
+    const expDiff = computeDiff(expense, updatedExpense, EXPENSE_AUDIT_FIELDS);
+    await recordAuditLog({
+      req,
+      action: 'UPDATE',
+      entityType: 'EXPENSE',
+      entityId: id,
+      summary: `Updated expense "${updatedExpense.title}" (${formatRupees(updatedExpense.amount)})`,
+      changes: expDiff,
+    });
+
     res.json(updatedExpense);
   } catch (error) {
     console.error(error);
@@ -189,6 +218,15 @@ router.delete('/:id', async (req, res) => {
         data: { is_active: false }
       });
     });
+
+    await recordAuditLog({
+      req,
+      action: 'DELETE',
+      entityType: 'EXPENSE',
+      entityId: id,
+      summary: `Deleted expense "${expense.title}" (${expense.category}, ${formatRupees(expense.amount)})`,
+    });
+
     res.json({ message: 'Expense removed' });
   } catch (error) {
     console.error(error);

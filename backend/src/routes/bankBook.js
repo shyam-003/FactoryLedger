@@ -23,6 +23,7 @@ const { createOutgoingEntry } = require('../services/ledgerService');
 const { getBankBookEntries, isBankPaymentMethod } = require('../services/bankBookService');
 const { generateBankBookStatement } = require('../services/statementService');
 const { buildExportFilename } = require('../utils/exportFilename');
+const { formatRupees, recordAuditLog } = require('../services/auditService');
 const { buildPeriodLabel } = require('../utils/exportDates');
 const logger = require('../utils/logger');
 
@@ -110,16 +111,64 @@ router.put('/opening-balance', async (req, res) => {
       return res.status(400).json({ error: 'Opening bank balance can have at most 2 decimal places' });
     }
     const rounded = round2(num);
+    const beforeCompany = await prisma.company.findUnique({
+      where: { id: req.user.company_id },
+      select: { opening_bank_balance: true }
+    });
     const updated = await prisma.company.update({
       where: { id: req.user.company_id },
       data: { opening_bank_balance: rounded },
       select: { opening_bank_balance: true }
+    });
+    await recordAuditLog({
+      req,
+      action: 'UPDATE',
+      entityType: 'BANK_BOOK',
+      entityId: req.user.company_id,
+      summary: `Updated Bank Book opening balance to ${formatRupees(rounded)}`,
+      changes:
+        beforeCompany && beforeCompany.opening_bank_balance !== rounded
+          ? {
+              opening_bank_balance: {
+                label: 'Opening Bank Balance',
+                from: beforeCompany.opening_bank_balance,
+                to: rounded,
+              },
+            }
+          : null,
     });
     res.json(updated);
   } catch (error) {
     logger.error('Failed to update opening bank balance', error);
     res.status(500).json({ error: 'Failed to update opening bank balance' });
   }
+});
+
+// Audit middleware for Bank Book entry create/update across all source types
+router.use('/entries', (req, res, next) => {
+  if (req.method !== 'POST' && req.method !== 'PUT') return next();
+  const originalJson = res.json.bind(res);
+  res.json = (body) => {
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      const action = req.method === 'POST' ? 'CREATE' : 'UPDATE';
+      const source = body?.source || req.params?.source || req.body?.entry_type || 'BANK_BOOK';
+      const entityId =
+        body?.payment?.id || body?.expense?.id || body?.transaction?.id || req.params?.id || null;
+      const amt = req.body?.amount ?? body?.payment?.amount ?? body?.expense?.amount ?? body?.transaction?.amount;
+      const desc = req.body?.description || req.body?.title || body?.transaction?.description || '';
+      const amtPart = amt !== undefined && amt !== null ? ` (${formatRupees(amt)})` : '';
+      const descPart = desc ? ` — ${String(desc).trim().slice(0, 80)}` : '';
+      recordAuditLog({
+        req,
+        action,
+        entityType: 'BANK_BOOK',
+        entityId,
+        summary: `${action === 'CREATE' ? 'Added' : 'Updated'} Bank Book ${String(source).replace(/_/g, ' ')} entry${amtPart}${descPart}`,
+      }).catch(() => {});
+    }
+    return originalJson(body);
+  };
+  next();
 });
 
 // Create a Bank Book entry — automatically routes to Client Payment, Vendor Payment,
@@ -1199,6 +1248,13 @@ router.delete('/entries/:source/:id', async (req, res) => {
     const message = await prisma.$transaction((tx) =>
       deleteBankBookEntryInTx(tx, req.user.company_id, source, id)
     );
+    await recordAuditLog({
+      req,
+      action: 'DELETE',
+      entityType: 'BANK_BOOK',
+      entityId: id,
+      summary: `Deleted Bank Book ${String(source || '').replace(/_/g, ' ')} entry (${message || id})`,
+    });
     return res.json({ message });
   } catch (error) {
     if (error instanceof AllocationError) {

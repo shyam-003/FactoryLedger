@@ -16,6 +16,21 @@ const { buildPeriodLabel } = require('../utils/exportDates');
 const { AMOUNT_EPSILON, parseAmount, round2 } = require('../utils/amount');
 const { calculateTaxBreakdown } = require('../utils/tax');
 const { sortInvoices } = require('../utils/invoiceSort');
+const { computeDiff, formatRupees, recordAuditLog } = require('../services/auditService');
+
+const SALE_AUDIT_FIELDS = [
+  { key: 'invoice_number', label: 'Invoice #' },
+  { key: 'work_description', label: 'Description' },
+  { key: 'taxable_amount', label: 'Taxable Amount' },
+  { key: 'cgst_amount', label: 'CGST' },
+  { key: 'sgst_amount', label: 'SGST' },
+  { key: 'igst_amount', label: 'IGST' },
+  { key: 'transport_amount', label: 'Transport' },
+  { key: 'round_off', label: 'Round Off' },
+  { key: 'total_amount', label: 'Total Amount' },
+  { key: 'date', label: 'Date' },
+  { key: 'notes', label: 'Notes' }
+];
 
 const buildSalesSummary = (sales) => {
   const summary = sales.reduce((acc, sale) => {
@@ -315,6 +330,16 @@ router.post('/', async (req, res) => {
       return tx.sale.findUnique({ where: { id: newSale.id } });
     });
 
+    const docLabel = isCreditNote ? 'Sales Credit Note' : 'Sales Invoice';
+    const refPart = result.invoice_number ? ` ${result.invoice_number}` : '';
+    await recordAuditLog({
+      req,
+      action: 'CREATE',
+      entityType: 'SALE',
+      entityId: result.id,
+      summary: `Created ${docLabel}${refPart} for ${client.name} (${formatRupees(result.total_amount)})`,
+    });
+
     res.status(201).json(result);
   } catch (error) {
     if (error instanceof AllocationError) {
@@ -340,7 +365,7 @@ router.post('/:id/payments', async (req, res) => {
   try {
     const sale = await prisma.sale.findFirst({
       where: { id, company_id: req.user.company_id, is_active: true },
-      include: { client: { select: { id: true, is_active: true } } }
+      include: { client: { select: { id: true, name: true, is_active: true } } }
     });
     if (!sale) return res.status(404).json({ error: 'Sale not found' });
     if (sale.document_type === 'CREDIT_NOTE') {
@@ -362,6 +387,15 @@ router.post('/:id/payments', async (req, res) => {
       notes,
       mode: 'manual',
       allocations: [{ sale_id: id, allocated_amount: parsedAmount }]
+    });
+
+    const refPart = sale.invoice_number ? ` ${sale.invoice_number}` : '';
+    await recordAuditLog({
+      req,
+      action: 'PAYMENT',
+      entityType: 'PAYMENT',
+      entityId: payment.id,
+      summary: `Recorded payment of ${formatRupees(parsedAmount)} from ${sale.client.name} for Sale${refPart} (${payment_method || 'N/A'})`,
     });
 
     res.status(201).json({ updatedSale: updatedSales[0], newPayment: payment });
@@ -396,7 +430,8 @@ router.put('/:id', async (req, res) => {
   } = req.body;
   try {
     const sale = await prisma.sale.findFirst({
-      where: { id, company_id: req.user.company_id, is_active: true }
+      where: { id, company_id: req.user.company_id, is_active: true },
+      include: { client: { select: { name: true } } }
     });
     if (!sale) return res.status(404).json({ error: 'Sale not found' });
 
@@ -543,6 +578,19 @@ router.put('/:id', async (req, res) => {
 
       return tx.sale.findUnique({ where: { id } });
     });
+
+    const saleDiff = computeDiff(sale, updatedSale, SALE_AUDIT_FIELDS);
+    const editLabel = sale.document_type === 'CREDIT_NOTE' ? 'Sales Credit Note' : 'Sales Invoice';
+    const editRef = updatedSale.invoice_number || sale.invoice_number;
+    await recordAuditLog({
+      req,
+      action: 'UPDATE',
+      entityType: 'SALE',
+      entityId: id,
+      summary: `Updated ${editLabel}${editRef ? ` ${editRef}` : ''} for ${sale.client?.name || 'client'} (${formatRupees(updatedSale.total_amount)})`,
+      changes: saleDiff,
+    });
+
     res.json(updatedSale);
   } catch (error) {
     console.error(error);
@@ -555,7 +603,8 @@ router.delete('/:id', async (req, res) => {
   const { id } = req.params;
   try {
     const sale = await prisma.sale.findFirst({
-      where: { id, company_id: req.user.company_id, is_active: true }
+      where: { id, company_id: req.user.company_id, is_active: true },
+      include: { client: { select: { name: true } } }
     });
     if (!sale) return res.status(404).json({ error: 'Sale not found' });
 
@@ -601,6 +650,15 @@ router.delete('/:id', async (req, res) => {
         company_id: req.user.company_id,
         client_id: sale.client_id
       });
+    });
+
+    const delLabel = sale.document_type === 'CREDIT_NOTE' ? 'Sales Credit Note' : 'Sales Invoice';
+    await recordAuditLog({
+      req,
+      action: 'DELETE',
+      entityType: 'SALE',
+      entityId: id,
+      summary: `Deleted ${delLabel}${sale.invoice_number ? ` ${sale.invoice_number}` : ''} for ${sale.client?.name || 'client'} (${formatRupees(sale.total_amount)})`,
     });
 
     res.json({ message: 'Sale removed successfully' });

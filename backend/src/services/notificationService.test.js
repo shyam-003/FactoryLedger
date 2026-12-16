@@ -1,6 +1,8 @@
 const {
   escapeHtml,
   sendRegistrationOtp,
+  sendPasswordResetOtp,
+  sendPasswordChangedNotice,
   notifyAdminNewCompanyRequest,
   notifyApplicantApproved,
   notifyApplicantRejected,
@@ -184,5 +186,31 @@ describe('notificationService', () => {
     expect(body.sender).toEqual({ name: 'FactoryLedger', email: 'owner@gmail.com' });
     expect(body.to).toEqual([{ email: 'masc2417@gmail.com' }]);
     expect(body.htmlContent).toContain('112233');
+  });
+
+  test('sendPasswordResetOtp and sendPasswordChangedNotice send via Brevo', async () => {
+    process.env.BREVO_API_KEY = 'xkeysib-test-key';
+    process.env.EMAIL_FROM = 'FactoryLedger <owner@gmail.com>';
+
+    const mockFetch = jest.fn().mockResolvedValue({
+      ok: true,
+      text: async () => '{"messageId":"<456>"}',
+    });
+
+    const resetRes = await sendPasswordResetOtp(
+      { email: 'user@example.com', name: 'Amar', otp: '998877', expiresInMinutes: 10 },
+      { fetch: mockFetch }
+    );
+    expect(resetRes).toEqual({ sent: true, provider: 'brevo' });
+
+    const resetBody = JSON.parse(mockFetch.mock.calls[0][1].body);
+    expect(resetBody.subject).toContain('998877');
+    expect(resetBody.htmlContent).toContain('998877');
+
+    const noticeRes = await sendPasswordChangedNotice(
+      { email: 'user@example.com', name: 'Amar' },
+      { fetch: mockFetch }
+    );
+    expect(noticeRes).toEqual({ sent: true, provider: 'brevo' });
   });
 });

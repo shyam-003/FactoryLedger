@@ -21,6 +21,15 @@ const {
   calculateEmployeePayrollSummary,
   extractPayrollSettings
 } = require('../services/payrollService');
+const { computeDiff, formatRupees, recordAuditLog } = require('../services/auditService');
+
+const EMPLOYEE_AUDIT_FIELDS = [
+  { key: 'name', label: 'Name' },
+  { key: 'phone', label: 'Phone' },
+  { key: 'role', label: 'Role' },
+  { key: 'joining_date', label: 'Joining Date' },
+  { key: 'notes', label: 'Notes' }
+];
 
 const router = express.Router();
 
@@ -237,6 +246,13 @@ router.post('/', async (req, res) => {
         salary_history: true
       }
     });
+    await recordAuditLog({
+      req,
+      action: 'CREATE',
+      entityType: 'EMPLOYEE',
+      entityId: employee.id,
+      summary: `Added employee "${employee.name}"${employee.role ? ` (${employee.role})` : ''} — ${formatRupees(employee.base_salary)}/${employee.salary_type}`,
+    });
     res.json(employee);
   } catch (error) {
     console.error(error);
@@ -323,6 +339,14 @@ router.post('/:id/status', async (req, res) => {
       });
 
       return fetchFullEmployee(tx, req.user.company_id, id);
+    });
+
+    await recordAuditLog({
+      req,
+      action: 'UPDATE',
+      entityType: 'EMPLOYEE',
+      entityId: id,
+      summary: `Recorded status "${status}" for employee "${emp.name}" effective ${effNorm.dayKey}`,
     });
 
     res.json(enrichEmployee(updatedEmp));
@@ -568,6 +592,14 @@ router.post('/:id/salary-history', async (req, res) => {
       });
 
       return fetchFullEmployee(tx, req.user.company_id, id);
+    });
+
+    await recordAuditLog({
+      req,
+      action: 'UPDATE',
+      entityType: 'EMPLOYEE',
+      entityId: id,
+      summary: `Revised salary for employee "${emp.name}" to ${formatRupees(normalizedNew.base_salary)}/${normalizedNew.salary_type} effective ${effNorm.dayKey}`,
     });
 
     res.json(enrichEmployee(updatedEmp));
@@ -819,6 +851,15 @@ router.put('/:id', async (req, res) => {
 
       return updated;
     });
+    const empDiff = computeDiff(check, employee, EMPLOYEE_AUDIT_FIELDS);
+    await recordAuditLog({
+      req,
+      action: 'UPDATE',
+      entityType: 'EMPLOYEE',
+      entityId: id,
+      summary: `Updated employee "${employee.name}"`,
+      changes: empDiff,
+    });
     res.json(employee);
   } catch (error) {
     console.error(error);
@@ -852,6 +893,13 @@ router.delete('/:id', async (req, res) => {
           data: { is_active: false }
         });
       }
+    });
+    await recordAuditLog({
+      req,
+      action: 'DELETE',
+      entityType: 'EMPLOYEE',
+      entityId: id,
+      summary: `Removed employee "${employee.name}"`,
     });
     res.json({ message: 'Employee removed' });
   } catch (error) {

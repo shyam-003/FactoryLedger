@@ -1,6 +1,9 @@
 const jwt = require('jsonwebtoken');
 
 jest.mock('../db', () => ({
+  user: {
+    findUnique: jest.fn(),
+  },
   company: {
     findUnique: jest.fn(),
   },
@@ -22,13 +25,17 @@ describe('auth middleware', () => {
   beforeEach(() => {
     process.env.JWT_SECRET = 'test-secret-key';
     jest.clearAllMocks();
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      password_changed_at: null,
+    });
   });
 
   afterAll(() => {
     process.env.JWT_SECRET = origSecret;
   });
 
-  test('authOnly + isSuperAdmin allows SUPER_ADMIN without company_id', () => {
+  test('authOnly + isSuperAdmin allows SUPER_ADMIN without company_id', async () => {
     const token = jwt.sign(
       { id: 'admin-1', email: 'admin@app.com', role: 'SUPER_ADMIN', company_id: null, name: 'Creator' },
       process.env.JWT_SECRET
@@ -37,7 +44,7 @@ describe('auth middleware', () => {
     const res = makeRes();
     const next = jest.fn();
 
-    authOnly(req, res, next);
+    await authOnly(req, res, next);
     expect(next).toHaveBeenCalledTimes(1);
     expect(req.user.role).toBe('SUPER_ADMIN');
 
@@ -118,5 +125,27 @@ describe('auth middleware', () => {
 
     await auth(req, res, next);
     expect(next).toHaveBeenCalledTimes(1);
+  });
+
+  test('auth rejects JWT minted before password_changed_at', async () => {
+    const oldIat = Math.floor(Date.now() / 1000) - 120;
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'u-4',
+      password_changed_at: new Date(),
+    });
+    const token = jwt.sign(
+      { id: 'u-4', email: 'owner4@acme.com', role: 'OWNER', company_id: 'comp-4', name: 'Owner4', iat: oldIat },
+      process.env.JWT_SECRET
+    );
+    const req = { headers: { authorization: `Bearer ${token}` } };
+    const res = makeRes();
+    const next = jest.fn();
+
+    await auth(req, res, next);
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ error: expect.stringContaining('Password was recently changed') })
+    );
   });
 });

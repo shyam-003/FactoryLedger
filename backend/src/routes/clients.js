@@ -11,6 +11,16 @@ const { buildPeriodLabel } = require('../utils/exportDates');
 const logger = require('../utils/logger');
 const { round2 } = require('../utils/amount');
 const { sortInvoices } = require('../utils/invoiceSort');
+const { computeDiff, recordAuditLog } = require('../services/auditService');
+
+const CLIENT_AUDIT_FIELDS = [
+  { key: 'name', label: 'Name' },
+  { key: 'company_name', label: 'Company Name' },
+  { key: 'gst_number', label: 'GSTIN' },
+  { key: 'phone', label: 'Phone' },
+  { key: 'address', label: 'Address' },
+  { key: 'notes', label: 'Notes' }
+];
 
 const router = express.Router();
 router.use(auth);
@@ -590,6 +600,13 @@ router.post('/', async (req, res) => {
       }
     });
     logger.info(`Client created: "${newClient.name}" (ID: ${newClient.id}) by user ${req.user.email}`);
+    await recordAuditLog({
+      req,
+      action: 'CREATE',
+      entityType: 'CLIENT',
+      entityId: newClient.id,
+      summary: `Added client "${newClient.name}"${newClient.gst_number ? ` (GSTIN: ${newClient.gst_number})` : ''}`,
+    });
     res.status(201).json(newClient);
   } catch (error) {
     if (error?.code === 'P2002') {
@@ -660,6 +677,15 @@ router.put('/:id', async (req, res) => {
       }
     });
     logger.info(`Client updated: "${updatedClient.name}" (ID: ${updatedClient.id}) by user ${req.user.email}`);
+    const clientDiff = computeDiff(client, updatedClient, CLIENT_AUDIT_FIELDS);
+    await recordAuditLog({
+      req,
+      action: 'UPDATE',
+      entityType: 'CLIENT',
+      entityId: id,
+      summary: `Updated client "${updatedClient.name}"`,
+      changes: clientDiff,
+    });
     res.json(updatedClient);
   } catch (error) {
     if (error?.code === 'P2002') {
@@ -719,6 +745,13 @@ router.delete('/:id', async (req, res) => {
       }
     });
     logger.info(`Client soft-deleted: "${client.name}" (ID: ${id}) by user ${req.user.email}`);
+    await recordAuditLog({
+      req,
+      action: 'DELETE',
+      entityType: 'CLIENT',
+      entityId: id,
+      summary: `Deleted client "${client.name}"`,
+    });
     res.json({ message: 'Client removed' });
   } catch (error) {
     logger.error('Failed to remove client', error);

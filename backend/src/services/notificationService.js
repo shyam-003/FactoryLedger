@@ -312,11 +312,76 @@ async function sendRegistrationOtp({ email, name, otp, expiresInMinutes = 10 }, 
   return sendEmail({ to: email, subject, html, text }, deps);
 }
 
+async function sendPasswordResetOtp({ email, name, otp, expiresInMinutes = 10 }, deps = {}) {
+  const subject = `[FactoryLedger] Password reset code: ${otp}`;
+  const greetingName = name || 'there';
+  const text = [
+    `Hi ${greetingName},`,
+    ``,
+    `We received a request to reset your FactoryLedger password.`,
+    `Your 6-digit password reset code is: ${otp}`,
+    ``,
+    `This code expires in ${expiresInMinutes} minutes. Do not share it with anyone.`,
+    `If you did not request a password reset, you can safely ignore this email.`,
+  ].join('\n');
+
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; color: #1f2937;">
+      <h2 style="margin-bottom: 8px;">Reset Your Password</h2>
+      <p>Hi ${escapeHtml(greetingName)},</p>
+      <p style="color: #4b5563;">Use the 6-digit code below to reset your <strong>FactoryLedger</strong> password:</p>
+      <div style="margin: 20px 0; padding: 18px 24px; background: #faf8f5; border: 1px solid #e5e7eb; border-radius: 12px; text-align: center;">
+        <span style="font-family: 'SFMono-Regular', Consolas, Menlo, monospace; font-size: 32px; font-weight: 800; letter-spacing: 8px; color: #111827;">
+          ${escapeHtml(otp)}
+        </span>
+      </div>
+      <p style="color: #4b5563; font-size: 13px;">This code expires in <strong>${escapeHtml(expiresInMinutes)} minutes</strong>. Do not share it with anyone.</p>
+      <p style="color: #6b7280; font-size: 12px;">If you did not request a password reset, you can safely ignore this email and your password will remain unchanged.</p>
+    </div>
+  `;
+
+  return sendEmail({ to: email, subject, html, text }, deps);
+}
+
+async function sendPasswordChangedNotice({ email, name }, deps = {}) {
+  const frontendUrl = getPrimaryFrontendUrl();
+  const loginUrl = `${frontendUrl}/login`;
+  const greetingName = name || 'there';
+  const subject = `[FactoryLedger] Your password was changed`;
+  const text = [
+    `Hi ${greetingName},`,
+    ``,
+    `This is a confirmation that your FactoryLedger password was just changed.`,
+    `All previous login sessions have been signed out for your security.`,
+    ``,
+    `Sign in here: ${loginUrl}`,
+    `If you did not make this change, please contact the app administrator immediately.`,
+  ].join('\n');
+
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; color: #1f2937;">
+      <h2 style="margin-bottom: 8px;">Password Changed</h2>
+      <p>Hi ${escapeHtml(greetingName)},</p>
+      <p style="color: #4b5563;">Your <strong>FactoryLedger</strong> password was just updated. Previous login sessions have been signed out for your security.</p>
+      <p>
+        <a href="${escapeHtml(loginUrl)}" style="display: inline-block; padding: 10px 18px; background: #111827; color: #ffffff; text-decoration: none; border-radius: 8px; font-weight: 600;">
+          Sign In
+        </a>
+      </p>
+      <p style="color: #6b7280; font-size: 12px;">If you did not make this change, please contact the app administrator immediately.</p>
+    </div>
+  `;
+
+  return sendEmail({ to: email, subject, html, text }, deps);
+}
+
 module.exports = {
   escapeHtml,
   sendEmail,
   sendTelegramMessage,
   sendRegistrationOtp,
+  sendPasswordResetOtp,
+  sendPasswordChangedNotice,
   notifyAdminNewCompanyRequest,
   notifyApplicantApproved,
   notifyApplicantRejected,

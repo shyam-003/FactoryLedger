@@ -9,22 +9,23 @@ function generateOtp() {
   return String(crypto.randomInt(100000, 1000000));
 }
 
-function hashOtp(email, otp) {
+function hashOtp(email, otp, purpose = 'register') {
   const secret = process.env.JWT_SECRET;
   if (!secret) {
     throw new Error('JWT_SECRET is required to hash OTPs');
   }
+  const normalizedPurpose = String(purpose || 'register').trim().toLowerCase();
   const normalizedEmail = String(email).trim().toLowerCase();
   const normalizedOtp = String(otp).trim();
   return crypto
     .createHmac('sha256', secret)
-    .update(`${normalizedEmail}:${normalizedOtp}`)
+    .update(`${normalizedPurpose}:${normalizedEmail}:${normalizedOtp}`)
     .digest('hex');
 }
 
-function verifyOtpHash(email, otp, expectedHash) {
+function verifyOtpHash(email, otp, expectedHash, purpose = 'register') {
   if (!otp || !expectedHash) return false;
-  const candidate = hashOtp(email, otp);
+  const candidate = hashOtp(email, otp, purpose);
   const bufA = Buffer.from(candidate, 'hex');
   const bufB = Buffer.from(String(expectedHash), 'hex');
   if (bufA.length !== bufB.length) return false;

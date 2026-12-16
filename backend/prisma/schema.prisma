@@ -46,21 +46,23 @@ model Company {
   sales                Sale[]
   users                User[]
   vendors              Vendor[]
+  audit_logs           AuditLog[]
 
   @@index([approval_status])
 }
 
 model User {
-  id             String   @id @default(uuid())
-  email          String   @unique
-  password       String
-  name           String
-  role           String
-  email_verified Boolean  @default(true)
-  company_id     String?
-  created_at     DateTime @default(now())
-  updated_at     DateTime @updatedAt
-  company        Company? @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  id                  String    @id @default(uuid())
+  email               String    @unique
+  password            String
+  name                String
+  role                String
+  email_verified      Boolean   @default(true)
+  password_changed_at DateTime?
+  company_id          String?
+  created_at          DateTime  @default(now())
+  updated_at          DateTime  @updatedAt
+  company             Company?  @relation(fields: [company_id], references: [id], onDelete: Cascade)
 }
 
 model PendingRegistration {
@@ -77,6 +79,19 @@ model PendingRegistration {
   last_sent_at  DateTime @default(now())
   created_at    DateTime @default(now())
   updated_at    DateTime @updatedAt
+
+  @@index([otp_expires])
+}
+
+model PasswordResetOtp {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  otp_hash     String
+  otp_expires  DateTime
+  attempts     Int      @default(0)
+  last_sent_at DateTime @default(now())
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
 
   @@index([otp_expires])
 }
@@ -364,4 +379,25 @@ model BankTransaction {
   company          Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
 
   @@index([company_id, transaction_date])
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  company_id  String
+  user_id     String?
+  user_name   String
+  user_email  String?
+  user_role   String
+  action      String
+  entity_type String
+  entity_id   String?
+  summary     String
+  changes     Json?
+  ip_address  String?
+  created_at  DateTime @default(now())
+  company     Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id, created_at(sort: Desc)])
+  @@index([company_id, entity_type])
+  @@index([company_id, action])
 }

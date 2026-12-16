@@ -51,6 +51,8 @@ const authLimiter = rateLimit({
 });
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/register', authLimiter);
+app.use('/api/auth/forgot-password', authLimiter);
+app.use('/api/auth/reset-password', authLimiter);
 
 // General API guard against abusive traffic
 const apiLimiter = rateLimit({
@@ -79,6 +81,8 @@ const paymentsRoutes = require('./routes/payments');
 const vendorPaymentsRoutes = require('./routes/vendorPayments');
 const bankBookRoutes = require('./routes/bankBook');
 const adminRoutes = require('./routes/admin');
+const gstRoutes = require('./routes/gst');
+const auditLogRoutes = require('./routes/auditLogs');
 
 app.use('/api/auth', authRoutes);
 app.use('/api/clients', clientsRoutes);
@@ -96,6 +100,8 @@ app.use('/api/payments', paymentsRoutes);
 app.use('/api/vendor-payments', vendorPaymentsRoutes);
 app.use('/api/bank-book', bankBookRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/gst', gstRoutes);
+app.use('/api/audit-logs', auditLogRoutes);
 
 if (hasStaticDir) {
   app.use(express.static(STATIC_DIR));

@@ -11,6 +11,14 @@ const {
 } = require('../services/allocationService');
 const logger = require('../utils/logger');
 const { AMOUNT_EPSILON, parseAmount, round2 } = require('../utils/amount');
+const { computeDiff, formatRupees, recordAuditLog } = require('../services/auditService');
+
+const VENDOR_PAYMENT_AUDIT_FIELDS = [
+  { key: 'payment_method', label: 'Payment Method' },
+  { key: 'payment_date', label: 'Payment Date' },
+  { key: 'reference_number', label: 'Reference #' },
+  { key: 'notes', label: 'Notes' }
+];
 
 const router = express.Router();
 router.use(auth);
@@ -101,6 +109,14 @@ router.post('/', async (req, res) => {
         notes
       });
       logger.info(`Refund of ₹${result.payment.amount} received from vendor ${vendor_id} by user ${req.user.email}`);
+      const refundVendor = await prisma.vendor.findUnique({ where: { id: vendor_id }, select: { name: true } }).catch(() => null);
+      await recordAuditLog({
+        req,
+        action: 'REFUND',
+        entityType: 'VENDOR_PAYMENT',
+        entityId: result.payment.id,
+        summary: `Recorded vendor refund of ${formatRupees(result.payment.amount)} from ${refundVendor?.name || 'vendor'} (${payment_method || 'N/A'})`,
+      });
       return res.status(201).json(result);
     }
 
@@ -119,6 +135,14 @@ router.post('/', async (req, res) => {
       `Payment of ₹${result.payment.amount} made to vendor ${vendor_id} ` +
       `(${result.allocations.length} allocation(s), mode: ${mode || 'auto'}) by user ${req.user.email}`
     );
+    const payVendor = await prisma.vendor.findUnique({ where: { id: vendor_id }, select: { name: true } }).catch(() => null);
+    await recordAuditLog({
+      req,
+      action: 'PAYMENT',
+      entityType: 'VENDOR_PAYMENT',
+      entityId: result.payment.id,
+      summary: `Paid ${formatRupees(result.payment.amount)} to ${payVendor?.name || 'vendor'} (${payment_method || 'N/A'}, ${result.allocations.length} allocation${result.allocations.length === 1 ? '' : 's'})`,
+    });
     res.status(201).json(result);
   } catch (error) {
     handleAllocationError(res, error, 'Failed to record payment');
@@ -139,6 +163,14 @@ router.post('/refund', async (req, res) => {
       notes
     });
     logger.info(`Refund of ₹${result.payment.amount} received from vendor ${vendor_id} by user ${req.user.email}`);
+    const refundVendor = await prisma.vendor.findUnique({ where: { id: vendor_id }, select: { name: true } }).catch(() => null);
+    await recordAuditLog({
+      req,
+      action: 'REFUND',
+      entityType: 'VENDOR_PAYMENT',
+      entityId: result.payment.id,
+      summary: `Recorded vendor refund of ${formatRupees(result.payment.amount)} from ${refundVendor?.name || 'vendor'} (${payment_method || 'N/A'})`,
+    });
     res.status(201).json(result);
   } catch (error) {
     handleAllocationError(res, error, 'Failed to record vendor refund');
@@ -190,6 +222,16 @@ router.put('/:id', async (req, res) => {
       return p;
     });
 
+    const vpDiff = computeDiff(payment, updated, VENDOR_PAYMENT_AUDIT_FIELDS);
+    await recordAuditLog({
+      req,
+      action: 'UPDATE',
+      entityType: 'VENDOR_PAYMENT',
+      entityId: id,
+      summary: `Updated ${isRefund ? 'vendor refund' : 'vendor payment'} of ${formatRupees(payment.amount)} for ${payment.vendor?.name || 'vendor'}`,
+      changes: vpDiff,
+    });
+
     res.json(updated);
   } catch (error) {
     logger.error('Failed to update vendor payment', error);
@@ -206,7 +248,7 @@ router.delete('/:id', async (req, res) => {
         id,
         OR: [{ company_id: req.user.company_id }, { vendor: { company_id: req.user.company_id } }]
       },
-      include: { allocations: true }
+      include: { allocations: true, vendor: { select: { name: true } } }
     });
     if (!payment) return res.status(404).json({ error: 'Vendor payment record not found' });
 
@@ -252,6 +294,14 @@ router.delete('/:id', async (req, res) => {
           vendor_id: payment.vendor_id
         });
       }
+    });
+
+    await recordAuditLog({
+      req,
+      action: 'DELETE',
+      entityType: 'VENDOR_PAYMENT',
+      entityId: id,
+      summary: `Deleted ${payment.transaction_type === 'REFUND' ? 'vendor refund' : 'vendor payment'} of ${formatRupees(payment.amount)} for ${payment.vendor?.name || 'vendor'}`,
     });
 
     res.json({

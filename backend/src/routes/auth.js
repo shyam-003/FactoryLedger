@@ -19,6 +19,8 @@ const {
 } = require('../utils/otp');
 const {
   sendRegistrationOtp,
+  sendPasswordResetOtp,
+  sendPasswordChangedNotice,
   notifyAdminNewCompanyRequest,
 } = require('../services/notificationService');
 const logger = require('../utils/logger');
@@ -496,6 +498,185 @@ router.post('/register', async (req, res) => {
   } catch (error) {
     console.error('Registration error:', error);
     res.status(500).json({ error: 'Registration failed.' });
+  }
+});
+
+// Step 1 of Forgot Password: send a 6-digit reset OTP if the email exists
+router.post('/forgot-password', async (req, res) => {
+  try {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!email || !EMAIL_REGEX.test(email)) {
+      return res.status(400).json({ error: 'Please provide a valid email address.' });
+    }
+
+    const genericResponse = {
+      status: 'OTP_SENT',
+      expiresInMinutes: OTP_TTL_MINUTES,
+      resendCooldownSeconds: OTP_RESEND_COOLDOWN_SECONDS,
+      message: 'If an account exists with this email, a 6-digit password reset code has been sent.',
+    };
+
+    const user = await prisma.user.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' } },
+      select: { id: true, email: true, name: true },
+    });
+
+    // Return the same 200 response for non-existent emails to prevent email enumeration
+    if (!user) {
+      return res.json(genericResponse);
+    }
+
+    const existingOtp = await prisma.passwordResetOtp.findUnique({
+      where: { email },
+      select: { last_sent_at: true },
+    });
+    if (existingOtp) {
+      const retryAfterSeconds = getRetryAfterSeconds(existingOtp.last_sent_at);
+      if (retryAfterSeconds > 0) {
+        return res.status(429).json({
+          error: `Please wait ${retryAfterSeconds} seconds before requesting another reset code.`,
+          retryAfterSeconds,
+        });
+      }
+    }
+
+    const otp = generateOtp();
+    const otpHash = hashOtp(email, otp, 'reset');
+    const now = new Date();
+    const otpExpires = new Date(now.getTime() + OTP_TTL_MINUTES * 60 * 1000);
+
+    const emailResult = await sendPasswordResetOtp({
+      email: user.email,
+      name: user.name,
+      otp,
+      expiresInMinutes: OTP_TTL_MINUTES,
+    });
+    if (!emailResult.sent) {
+      logger.error(`Password reset email failed for ${user.email}: ${emailResult.error || emailResult.reason}`);
+      return res.status(503).json({
+        error: 'Unable to send password reset email right now. Please try again later.',
+      });
+    }
+
+    await prisma.passwordResetOtp.upsert({
+      where: { email },
+      create: {
+        email,
+        otp_hash: otpHash,
+        otp_expires: otpExpires,
+        attempts: 0,
+        last_sent_at: now,
+      },
+      update: {
+        otp_hash: otpHash,
+        otp_expires: otpExpires,
+        attempts: 0,
+        last_sent_at: now,
+      },
+    });
+
+    // Opportunistic cleanup of expired reset OTPs
+    prisma.passwordResetOtp
+      .deleteMany({ where: { otp_expires: { lt: now } } })
+      .catch(() => {});
+
+    return res.json(genericResponse);
+  } catch (error) {
+    logger.error('Forgot password request failed', error);
+    return res.status(500).json({ error: 'Failed to process password reset request.' });
+  }
+});
+
+// Step 2 of Forgot Password: verify OTP and update password
+router.post('/reset-password', async (req, res) => {
+  try {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const otp = typeof req.body?.otp === 'string' ? req.body.otp.trim() : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+
+    if (!email || !EMAIL_REGEX.test(email)) {
+      return res.status(400).json({ error: 'Please provide a valid email address.' });
+    }
+    if (!OTP_REGEX.test(otp)) {
+      return res.status(400).json({ error: 'Please enter the 6-digit verification code.' });
+    }
+    if (newPassword.length < 8) {
+      return res.status(400).json({ error: 'New password must be at least 8 characters long.' });
+    }
+
+    const record = await prisma.passwordResetOtp.findUnique({ where: { email } });
+    if (!record) {
+      return res.status(400).json({
+        error: 'Invalid or expired reset code. Please request a new code.',
+      });
+    }
+
+    if (record.otp_expires < new Date()) {
+      return res.status(400).json({
+        code: 'OTP_EXPIRED',
+        error: 'Reset code has expired. Please request a new code.',
+      });
+    }
+
+    if (record.attempts >= OTP_MAX_ATTEMPTS) {
+      return res.status(429).json({
+        code: 'OTP_MAX_ATTEMPTS',
+        error: 'Too many invalid attempts. Please request a new reset code.',
+      });
+    }
+
+    const isValid = verifyOtpHash(email, otp, record.otp_hash, 'reset');
+    if (!isValid) {
+      const updatedAttempts = record.attempts + 1;
+      await prisma.passwordResetOtp.update({
+        where: { id: record.id },
+        data: { attempts: updatedAttempts },
+      });
+      const attemptsRemaining = Math.max(0, OTP_MAX_ATTEMPTS - updatedAttempts);
+      return res.status(400).json({
+        code: 'OTP_INVALID',
+        error:
+          attemptsRemaining > 0
+            ? `Invalid reset code. ${attemptsRemaining} attempt${attemptsRemaining === 1 ? '' : 's'} remaining.`
+            : 'Too many invalid attempts. Please request a new reset code.',
+        attemptsRemaining,
+      });
+    }
+
+    const user = await prisma.user.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' } },
+      select: { id: true, email: true, name: true },
+    });
+    if (!user) {
+      await prisma.passwordResetOtp.delete({ where: { id: record.id } }).catch(() => {});
+      return res.status(400).json({ error: 'Invalid or expired reset code.' });
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: {
+          password: hashedPassword,
+          password_changed_at: new Date(),
+        },
+      });
+      await tx.passwordResetOtp.delete({ where: { id: record.id } });
+    });
+
+    logger.info(`Password reset completed for user ${user.email}`);
+
+    sendPasswordChangedNotice({ email: user.email, name: user.name }).catch((err) => {
+      logger.error('Failed to send password changed notification', err);
+    });
+
+    return res.json({
+      message: 'Your password has been reset. You can now sign in with your new password.',
+    });
+  } catch (error) {
+    logger.error('Reset password failed', error);
+    return res.status(500).json({ error: 'Failed to reset password.' });
   }
 });
 

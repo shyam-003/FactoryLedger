@@ -11,6 +11,16 @@ const { buildPeriodLabel } = require('../utils/exportDates');
 const logger = require('../utils/logger');
 const { round2 } = require('../utils/amount');
 const { sortInvoices } = require('../utils/invoiceSort');
+const { computeDiff, recordAuditLog } = require('../services/auditService');
+
+const VENDOR_AUDIT_FIELDS = [
+  { key: 'name', label: 'Name' },
+  { key: 'company_name', label: 'Company Name' },
+  { key: 'gst_number', label: 'GSTIN' },
+  { key: 'phone', label: 'Phone' },
+  { key: 'address', label: 'Address' },
+  { key: 'notes', label: 'Notes' }
+];
 
 const router = express.Router();
 router.use(auth);
@@ -600,6 +610,13 @@ router.post('/', async (req, res) => {
         notes
       }
     });
+    await recordAuditLog({
+      req,
+      action: 'CREATE',
+      entityType: 'VENDOR',
+      entityId: newVendor.id,
+      summary: `Added vendor "${newVendor.name}"${newVendor.gst_number ? ` (GSTIN: ${newVendor.gst_number})` : ''}`,
+    });
     res.status(201).json(newVendor);
   } catch (error) {
     if (error?.code === 'P2002') {
@@ -666,6 +683,15 @@ router.put('/:id', async (req, res) => {
         notes
       }
     });
+    const vendorDiff = computeDiff(vendor, updatedVendor, VENDOR_AUDIT_FIELDS);
+    await recordAuditLog({
+      req,
+      action: 'UPDATE',
+      entityType: 'VENDOR',
+      entityId: id,
+      summary: `Updated vendor "${updatedVendor.name}"`,
+      changes: vendorDiff,
+    });
     res.json(updatedVendor);
   } catch (error) {
     if (error?.code === 'P2002') {
@@ -722,6 +748,13 @@ router.delete('/:id', async (req, res) => {
           data: { is_active: false }
         });
       }
+    });
+    await recordAuditLog({
+      req,
+      action: 'DELETE',
+      entityType: 'VENDOR',
+      entityId: id,
+      summary: `Deleted vendor "${vendor.name}"`,
     });
     res.json({ message: 'Vendor removed' });
   } catch (error) {

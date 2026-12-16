@@ -16,6 +16,22 @@ const { buildPeriodLabel } = require('../utils/exportDates');
 const { AMOUNT_EPSILON, parseAmount, round2 } = require('../utils/amount');
 const { calculateTaxBreakdown } = require('../utils/tax');
 const { sortInvoices } = require('../utils/invoiceSort');
+const { computeDiff, formatRupees, recordAuditLog } = require('../services/auditService');
+
+const PURCHASE_AUDIT_FIELDS = [
+  { key: 'invoice_number', label: 'Bill / Invoice #' },
+  { key: 'category', label: 'Category' },
+  { key: 'description', label: 'Description' },
+  { key: 'taxable_amount', label: 'Taxable Amount' },
+  { key: 'cgst_amount', label: 'CGST' },
+  { key: 'sgst_amount', label: 'SGST' },
+  { key: 'igst_amount', label: 'IGST' },
+  { key: 'transport_amount', label: 'Transport' },
+  { key: 'round_off', label: 'Round Off' },
+  { key: 'total_amount', label: 'Total Amount' },
+  { key: 'date', label: 'Date' },
+  { key: 'notes', label: 'Notes' }
+];
 
 const isPurchaseNote = (purchase) =>
   purchase?.document_type === 'DEBIT_NOTE' || purchase?.document_type === 'CREDIT_NOTE';
@@ -306,6 +322,16 @@ router.post('/', async (req, res) => {
       return tx.purchase.findUnique({ where: { id: newPurchase.id } });
     });
 
+    const docLabel = isCreditNote ? 'Purchase Credit/Debit Note' : 'Purchase Bill';
+    const refPart = result.invoice_number ? ` ${result.invoice_number}` : '';
+    await recordAuditLog({
+      req,
+      action: 'CREATE',
+      entityType: 'PURCHASE',
+      entityId: result.id,
+      summary: `Created ${docLabel}${refPart} from ${vendor.name} (${formatRupees(result.total_amount)})`,
+    });
+
     // console.log('[BACKEND] Transaction committed successfully. Purchase result:', result);
     res.status(201).json(result);
   } catch (error) {
@@ -332,7 +358,7 @@ router.post('/:id/payments', async (req, res) => {
   try {
     const purchase = await prisma.purchase.findFirst({
       where: { id, company_id: req.user.company_id, is_active: true },
-      include: { vendor: { select: { id: true, is_active: true } } }
+      include: { vendor: { select: { id: true, name: true, is_active: true } } }
     });
     if (!purchase) return res.status(404).json({ error: 'Purchase not found' });
     if (isPurchaseNote(purchase)) {
@@ -352,6 +378,15 @@ router.post('/:id/payments', async (req, res) => {
       notes,
       mode: 'manual',
       allocations: [{ purchase_id: id, allocated_amount: parsedAmount }]
+    });
+
+    const refPart = purchase.invoice_number ? ` ${purchase.invoice_number}` : '';
+    await recordAuditLog({
+      req,
+      action: 'PAYMENT',
+      entityType: 'VENDOR_PAYMENT',
+      entityId: payment.id,
+      summary: `Paid ${formatRupees(parsedAmount)} to ${purchase.vendor.name} for Purchase${refPart} (${payment_method || 'N/A'})`,
     });
 
     res.status(201).json({ updatedPurchase: updatedPurchases[0], newPayment: payment });
@@ -387,7 +422,8 @@ router.put('/:id', async (req, res) => {
   } = req.body;
   try {
     const purchase = await prisma.purchase.findFirst({
-      where: { id, company_id: req.user.company_id, is_active: true }
+      where: { id, company_id: req.user.company_id, is_active: true },
+      include: { vendor: { select: { name: true } } }
     });
     if (!purchase) return res.status(404).json({ error: 'Purchase not found' });
 
@@ -523,6 +559,19 @@ router.put('/:id', async (req, res) => {
 
       return tx.purchase.findUnique({ where: { id } });
     });
+
+    const purchDiff = computeDiff(purchase, updatedPurchase, PURCHASE_AUDIT_FIELDS);
+    const editLabel = isPurchaseNote(purchase) ? 'Purchase Note' : 'Purchase Bill';
+    const editRef = updatedPurchase.invoice_number || purchase.invoice_number;
+    await recordAuditLog({
+      req,
+      action: 'UPDATE',
+      entityType: 'PURCHASE',
+      entityId: id,
+      summary: `Updated ${editLabel}${editRef ? ` ${editRef}` : ''} from ${purchase.vendor?.name || 'vendor'} (${formatRupees(updatedPurchase.total_amount)})`,
+      changes: purchDiff,
+    });
+
     res.json(updatedPurchase);
   } catch (error) {
     console.error(error);
@@ -535,7 +584,8 @@ router.delete('/:id', async (req, res) => {
   const { id } = req.params;
   try {
     const purchase = await prisma.purchase.findFirst({
-      where: { id, company_id: req.user.company_id, is_active: true }
+      where: { id, company_id: req.user.company_id, is_active: true },
+      include: { vendor: { select: { name: true } } }
     });
     if (!purchase) return res.status(404).json({ error: 'Purchase not found' });
 
@@ -581,6 +631,15 @@ router.delete('/:id', async (req, res) => {
         company_id: req.user.company_id,
         vendor_id: purchase.vendor_id
       });
+    });
+
+    const delLabel = isPurchaseNote(purchase) ? 'Purchase Note' : 'Purchase Bill';
+    await recordAuditLog({
+      req,
+      action: 'DELETE',
+      entityType: 'PURCHASE',
+      entityId: id,
+      summary: `Deleted ${delLabel}${purchase.invoice_number ? ` ${purchase.invoice_number}` : ''} from ${purchase.vendor?.name || 'vendor'} (${formatRupees(purchase.total_amount)})`,
     });
 
     res.json({ message: 'Purchase removed successfully' });

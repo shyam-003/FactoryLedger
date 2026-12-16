@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useLocation, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
-import { LayoutDashboard, Users, FileText, BarChart3, Settings, LogOut, ShieldAlert, ShieldCheck, Menu, X } from 'lucide-react';
+import { LayoutDashboard, Users, FileText, BarChart3, Settings, LogOut, ShieldAlert, ShieldCheck, Menu, X, Receipt, History } from 'lucide-react';
 import LandingPage from './pages/LandingPage';
 import Dashboard from './pages/Dashboard';
 import ClientList from './pages/Clients/ClientList';
@@ -19,8 +19,11 @@ import Ledger from './pages/Ledger/Ledger';
 import BankBook from './pages/BankBook/BankBook';
 import Login from './pages/Auth/Login';
 import Register from './pages/Auth/Register';
+import ForgotPassword from './pages/Auth/ForgotPassword';
 import CompanyProfile from './pages/CompanyProfile';
 import CompanyRequests from './pages/Admin/CompanyRequests';
+import GstSummary from './pages/GST/GstSummary';
+import ActivityLog from './pages/Activity/ActivityLog';
 import { BookOpen, Landmark } from 'lucide-react';
 import { ConfirmProvider } from './components/ConfirmDialog';
 
@@ -72,13 +75,15 @@ function Sidebar({ onItemClick }) {
   if (!isSuperAdmin) {
     navItems.push(
       { name: 'Expenses', path: '/expenses', icon: <FileText size={20} /> },
-      { name: 'Ledger', path: '/ledger', icon: <BookOpen size={20} /> }
+      { name: 'Ledger', path: '/ledger', icon: <BookOpen size={20} /> },
+      { name: 'GST Summary', path: '/gst', icon: <Receipt size={20} /> }
     );
   }
 
   if (role === 'OWNER') {
     navItems.push(
-      { name: 'Bank Book', path: '/bank-book', icon: <Landmark size={20} /> }
+      { name: 'Bank Book', path: '/bank-book', icon: <Landmark size={20} /> },
+      { name: 'Activity Log', path: '/activity', icon: <History size={20} /> }
     );
   }
 
@@ -253,9 +258,15 @@ function MainLayout() {
                 
                 <Route path="/expenses" element={<Expenses />} />
                 <Route path="/ledger" element={<Ledger />} />
+                <Route path="/gst" element={<GstSummary />} />
                 <Route path="/bank-book" element={
                   <PrivateRoute requiredRole="OWNER">
                     <BankBook />
+                  </PrivateRoute>
+                } />
+                <Route path="/activity" element={
+                  <PrivateRoute requiredRole="OWNER">
+                    <ActivityLog />
                   </PrivateRoute>
                 } />
                 <Route path="/company" element={<CompanyProfile />} />
@@ -281,6 +292,7 @@ function App() {
           <Route path="/" element={token ? <Navigate to={defaultHome} replace /> : <LandingPage />} />
           <Route path="/login" element={!token ? <Login /> : <Navigate to={defaultHome} replace />} />
           <Route path="/register" element={!token ? <Register /> : <Navigate to={defaultHome} replace />} />
+          <Route path="/forgot-password" element={!token ? <ForgotPassword /> : <Navigate to={defaultHome} replace />} />
           <Route path="/*" element={
             <PrivateRoute>
               <MainLayout />

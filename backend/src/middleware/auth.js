@@ -17,15 +17,45 @@ const verifyToken = (req, res) => {
   }
 };
 
-// Verifies JWT without requiring an approved company (used by /auth/me and /admin/*)
-const authOnly = (req, res, next) => {
-  const decoded = verifyToken(req, res);
-  if (!decoded) return;
-  req.user = decoded; // { id, email, role, company_id, name }
-  next();
+const verifyActiveSession = async (decoded, res) => {
+  const user = await prisma.user.findUnique({
+    where: { id: decoded.id },
+    select: { id: true, password_changed_at: true },
+  });
+
+  if (!user) {
+    res.status(401).json({ error: 'User account not found.' });
+    return false;
+  }
+
+  if (user.password_changed_at && decoded.iat) {
+    const changedAtSec = Math.floor(new Date(user.password_changed_at).getTime() / 1000);
+    if (decoded.iat < changedAtSec) {
+      res.status(401).json({ error: 'Password was recently changed. Please sign in again.' });
+      return false;
+    }
+  }
+
+  return true;
 };
 
-// Verifies JWT AND ensures the user belongs to an APPROVED company
+// Verifies JWT and password freshness without requiring an approved company (used by /auth/me and /admin/*)
+const authOnly = async (req, res, next) => {
+  const decoded = verifyToken(req, res);
+  if (!decoded) return;
+
+  try {
+    const active = await verifyActiveSession(decoded, res);
+    if (!active) return;
+    req.user = decoded; // { id, email, role, company_id, name }
+    next();
+  } catch (error) {
+    console.error('Session verification failed:', error);
+    return res.status(500).json({ error: 'Failed to verify session.' });
+  }
+};
+
+// Verifies JWT, password freshness, AND ensures the user belongs to an APPROVED company
 const auth = async (req, res, next) => {
   const decoded = verifyToken(req, res);
   if (!decoded) return;
@@ -36,6 +66,9 @@ const auth = async (req, res, next) => {
   }
 
   try {
+    const active = await verifyActiveSession(decoded, res);
+    if (!active) return;
+
     const company = await prisma.company.findUnique({
       where: { id: req.user.company_id },
       select: { id: true, approval_status: true, rejection_reason: true },

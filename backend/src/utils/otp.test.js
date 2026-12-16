@@ -24,12 +24,17 @@ describe('otp utils', () => {
     }
   });
 
-  test('hashOtp and verifyOtpHash verify matching email + code and reject mismatches', () => {
-    const hash = hashOtp('Amar@Gmail.com', '482910');
-    expect(verifyOtpHash('amar@gmail.com', '482910', hash)).toBe(true);
-    expect(verifyOtpHash('amar@gmail.com', '482911', hash)).toBe(false);
-    expect(verifyOtpHash('other@gmail.com', '482910', hash)).toBe(false);
-    expect(verifyOtpHash('amar@gmail.com', '', hash)).toBe(false);
+  test('hashOtp and verifyOtpHash verify matching email + code and isolate purposes', () => {
+    const regHash = hashOtp('Amar@Gmail.com', '482910', 'register');
+    const resetHash = hashOtp('Amar@Gmail.com', '482910', 'reset');
+    expect(regHash).not.toBe(resetHash);
+
+    expect(verifyOtpHash('amar@gmail.com', '482910', regHash, 'register')).toBe(true);
+    expect(verifyOtpHash('amar@gmail.com', '482910', regHash, 'reset')).toBe(false);
+    expect(verifyOtpHash('amar@gmail.com', '482910', resetHash, 'reset')).toBe(true);
+    expect(verifyOtpHash('amar@gmail.com', '482911', regHash, 'register')).toBe(false);
+    expect(verifyOtpHash('other@gmail.com', '482910', regHash, 'register')).toBe(false);
+    expect(verifyOtpHash('amar@gmail.com', '', regHash, 'register')).toBe(false);
   });
 
   test('getRetryAfterSeconds enforces resend cooldown', () => {
