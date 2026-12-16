@@ -8,10 +8,14 @@ datasource db {
 }
 
 model Company {
-  id              String          @id @default(uuid())
-  name            String
-  invite_code     String          @unique
-  gst_number      String?
+  id                            String            @id @default(uuid())
+  name                          String
+  invite_code                   String?           @unique
+  approval_status               String            @default("APPROVED")
+  rejection_reason              String?
+  reviewed_at                   DateTime?
+  reviewed_by                   String?
+  gst_number                    String?
   phone           String?
   email           String?
   address_line1   String?
@@ -42,18 +46,39 @@ model Company {
   sales                Sale[]
   users                User[]
   vendors              Vendor[]
+
+  @@index([approval_status])
 }
 
 model User {
-  id         String   @id @default(uuid())
-  email      String   @unique
-  password   String
-  name       String
-  role       String
-  company_id String
-  created_at DateTime @default(now())
-  updated_at DateTime @updatedAt
-  company    Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  id             String   @id @default(uuid())
+  email          String   @unique
+  password       String
+  name           String
+  role           String
+  email_verified Boolean  @default(true)
+  company_id     String?
+  created_at     DateTime @default(now())
+  updated_at     DateTime @updatedAt
+  company        Company? @relation(fields: [company_id], references: [id], onDelete: Cascade)
+}
+
+model PendingRegistration {
+  id            String   @id @default(uuid())
+  email         String   @unique
+  name          String
+  password_hash String
+  role          String
+  company_name  String?
+  invite_code   String?
+  otp_hash      String
+  otp_expires   DateTime
+  attempts      Int      @default(0)
+  last_sent_at  DateTime @default(now())
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
+
+  @@index([otp_expires])
 }
 
 model Client {

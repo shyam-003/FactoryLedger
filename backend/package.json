@@ -7,6 +7,7 @@
     "dev": "nodemon src/index.js",
     "test": "jest",
     "seed": "node prisma/seed.js",
+    "seed:admin": "node prisma/seedAdmin.js",
     "generate-data": "node test-generateRandomData.js",
     "prisma:migrate": "dotenv -e .env.production -- prisma migrate dev",
     "prisma:deploy": "dotenv -e .env.production -- prisma migrate deploy",
@@ -28,7 +29,8 @@
     "express": "^5.2.1",
     "express-rate-limit": "^8.5.2",
     "helmet": "^8.2.0",
-    "jsonwebtoken": "^9.0.3"
+    "jsonwebtoken": "^9.0.3",
+    "nodemailer": "^10.6.7"
   },
   "devDependencies": {
     "@faker-js/faker": "^10.5.0",

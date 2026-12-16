@@ -20,13 +20,21 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response && error.response.status === 401) {
+    const status = error.response?.status;
+    const code = error.response?.data?.code;
+    const isRevokedCompany = status === 403 && (code === 'COMPANY_PENDING' || code === 'COMPANY_REJECTED');
+    const isAuthPage =
+      window.location.pathname === '/login' ||
+      window.location.pathname === '/register' ||
+      window.location.pathname === '/';
+
+    if (status === 401 || (isRevokedCompany && !isAuthPage)) {
       localStorage.removeItem('token');
       localStorage.removeItem('role');
       localStorage.removeItem('userName');
       localStorage.removeItem('companyName');
       localStorage.removeItem('companyCode');
-      if (window.location.pathname !== '/login' && window.location.pathname !== '/') {
+      if (!isAuthPage) {
         window.location.href = '/login';
       }
     }

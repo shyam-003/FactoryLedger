@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useLocation, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
-import { LayoutDashboard, Users, FileText, BarChart3, Settings, LogOut, ShieldAlert, Menu, X } from 'lucide-react';
+import { LayoutDashboard, Users, FileText, BarChart3, Settings, LogOut, ShieldAlert, ShieldCheck, Menu, X } from 'lucide-react';
 import LandingPage from './pages/LandingPage';
 import Dashboard from './pages/Dashboard';
 import ClientList from './pages/Clients/ClientList';
@@ -20,6 +20,7 @@ import BankBook from './pages/BankBook/BankBook';
 import Login from './pages/Auth/Login';
 import Register from './pages/Auth/Register';
 import CompanyProfile from './pages/CompanyProfile';
+import CompanyRequests from './pages/Admin/CompanyRequests';
 import { BookOpen, Landmark } from 'lucide-react';
 import { ConfirmProvider } from './components/ConfirmDialog';
 
@@ -32,7 +33,7 @@ function PrivateRoute({ children, requiredRole }) {
   }
 
   if (requiredRole && role !== requiredRole) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={role === 'SUPER_ADMIN' ? '/admin/requests' : '/dashboard'} replace />;
   }
 
   return children;
@@ -42,16 +43,23 @@ function Sidebar({ onItemClick }) {
   const location = useLocation();
   const role = localStorage.getItem('role');
   const userName = localStorage.getItem('userName') || 'User';
-  const companyName = localStorage.getItem('companyName') || 'FactoryLedger';
+  const isSuperAdmin = role === 'SUPER_ADMIN';
+  const companyName = isSuperAdmin
+    ? 'FactoryLedger Admin'
+    : localStorage.getItem('companyName') || 'FactoryLedger';
   const companyCode = localStorage.getItem('companyCode');
-  
-  const navItems = [
-    { name: 'Dashboard', path: '/dashboard', icon: <LayoutDashboard size={20} /> },
-    { name: 'Clients', path: '/clients', icon: <Users size={20} /> },
-    { name: 'Sales', path: '/sales', icon: <FileText size={20} /> },
-    { name: 'Vendors', path: '/vendors', icon: <Users size={20} /> },
-    { name: 'Purchases', path: '/purchases', icon: <FileText size={20} /> },
-  ];
+
+  const navItems = isSuperAdmin
+    ? [
+        { name: 'Company Requests', path: '/admin/requests', icon: <ShieldCheck size={20} /> },
+      ]
+    : [
+        { name: 'Dashboard', path: '/dashboard', icon: <LayoutDashboard size={20} /> },
+        { name: 'Clients', path: '/clients', icon: <Users size={20} /> },
+        { name: 'Sales', path: '/sales', icon: <FileText size={20} /> },
+        { name: 'Vendors', path: '/vendors', icon: <Users size={20} /> },
+        { name: 'Purchases', path: '/purchases', icon: <FileText size={20} /> },
+      ];
 
   // Only Owners can see Employees and Attendance
   if (role === 'OWNER') {
@@ -61,10 +69,12 @@ function Sidebar({ onItemClick }) {
     );
   }
 
-  navItems.push(
-    { name: 'Expenses', path: '/expenses', icon: <FileText size={20} /> },
-    { name: 'Ledger', path: '/ledger', icon: <BookOpen size={20} /> }
-  );
+  if (!isSuperAdmin) {
+    navItems.push(
+      { name: 'Expenses', path: '/expenses', icon: <FileText size={20} /> },
+      { name: 'Ledger', path: '/ledger', icon: <BookOpen size={20} /> }
+    );
+  }
 
   if (role === 'OWNER') {
     navItems.push(
@@ -81,11 +91,11 @@ function Sidebar({ onItemClick }) {
     <div className="w-64 bg-card border-r border-border h-screen flex flex-col justify-between">
       <div className="flex flex-col flex-1 overflow-y-auto">
         <Link
-          to="/company"
+          to={isSuperAdmin ? '/admin/requests' : '/company'}
           onClick={onItemClick}
-          title="Company Profile"
+          title={isSuperAdmin ? 'Admin Panel' : 'Company Profile'}
           className={`block p-6 border-b border-border transition-colors hover:bg-muted/60 ${
-            location.pathname === '/company' ? 'bg-muted/60' : ''
+            location.pathname === '/company' || location.pathname === '/admin/requests' ? 'bg-muted/60' : ''
           }`}
         >
           <div className="flex items-center gap-2 mb-2">
@@ -142,7 +152,11 @@ function Sidebar({ onItemClick }) {
 
 function MainLayout() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const companyName = localStorage.getItem('companyName') || 'FactoryLedger';
+  const role = localStorage.getItem('role');
+  const isSuperAdmin = role === 'SUPER_ADMIN';
+  const companyName = isSuperAdmin
+    ? 'FactoryLedger Admin'
+    : localStorage.getItem('companyName') || 'FactoryLedger';
 
   return (
     <div className="flex h-screen overflow-hidden bg-background flex-col lg:flex-row">
@@ -200,41 +214,54 @@ function MainLayout() {
       <main className="flex-1 overflow-y-auto overflow-x-hidden">
         <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
           <Routes>
-            <Route path="/dashboard" element={<Dashboard />} />
-            <Route path="/clients" element={<ClientList />} />
-            <Route path="/clients/:id" element={<ClientDetail />} />
-            <Route path="/sales" element={<SalesList />} />
-            <Route path="/vendors" element={<VendorList />} />
-            <Route path="/vendors/:id" element={<VendorDetail />} />
-            <Route path="/purchases" element={<PurchaseList />} />
-            <Route path="/reports" element={<Reports />} />
-            
-            {/* Restricted to OWNER */}
-            <Route path="/employees" element={
-              <PrivateRoute requiredRole="OWNER">
-                <EmployeeList />
-              </PrivateRoute>
-            } />
-            <Route path="/employees/:id" element={
-              <PrivateRoute requiredRole="OWNER">
-                <EmployeeDetail />
-              </PrivateRoute>
-            } />
-            <Route path="/attendance" element={
-              <PrivateRoute requiredRole="OWNER">
-                <Attendance />
-              </PrivateRoute>
-            } />
-            
-            <Route path="/expenses" element={<Expenses />} />
-            <Route path="/ledger" element={<Ledger />} />
-            <Route path="/bank-book" element={
-              <PrivateRoute requiredRole="OWNER">
-                <BankBook />
-              </PrivateRoute>
-            } />
-            <Route path="/company" element={<CompanyProfile />} />
-            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+            {isSuperAdmin ? (
+              <>
+                <Route path="/admin/requests" element={
+                  <PrivateRoute requiredRole="SUPER_ADMIN">
+                    <CompanyRequests />
+                  </PrivateRoute>
+                } />
+                <Route path="*" element={<Navigate to="/admin/requests" replace />} />
+              </>
+            ) : (
+              <>
+                <Route path="/dashboard" element={<Dashboard />} />
+                <Route path="/clients" element={<ClientList />} />
+                <Route path="/clients/:id" element={<ClientDetail />} />
+                <Route path="/sales" element={<SalesList />} />
+                <Route path="/vendors" element={<VendorList />} />
+                <Route path="/vendors/:id" element={<VendorDetail />} />
+                <Route path="/purchases" element={<PurchaseList />} />
+                <Route path="/reports" element={<Reports />} />
+                
+                {/* Restricted to OWNER */}
+                <Route path="/employees" element={
+                  <PrivateRoute requiredRole="OWNER">
+                    <EmployeeList />
+                  </PrivateRoute>
+                } />
+                <Route path="/employees/:id" element={
+                  <PrivateRoute requiredRole="OWNER">
+                    <EmployeeDetail />
+                  </PrivateRoute>
+                } />
+                <Route path="/attendance" element={
+                  <PrivateRoute requiredRole="OWNER">
+                    <Attendance />
+                  </PrivateRoute>
+                } />
+                
+                <Route path="/expenses" element={<Expenses />} />
+                <Route path="/ledger" element={<Ledger />} />
+                <Route path="/bank-book" element={
+                  <PrivateRoute requiredRole="OWNER">
+                    <BankBook />
+                  </PrivateRoute>
+                } />
+                <Route path="/company" element={<CompanyProfile />} />
+                <Route path="*" element={<Navigate to="/dashboard" replace />} />
+              </>
+            )}
           </Routes>
         </div>
       </main>
@@ -244,14 +271,16 @@ function MainLayout() {
 
 function App() {
   const token = localStorage.getItem('token');
+  const role = localStorage.getItem('role');
+  const defaultHome = role === 'SUPER_ADMIN' ? '/admin/requests' : '/dashboard';
 
   return (
     <ConfirmProvider>
       <Router>
         <Routes>
-          <Route path="/" element={token ? <Navigate to="/dashboard" replace /> : <LandingPage />} />
-          <Route path="/login" element={!token ? <Login /> : <Navigate to="/dashboard" replace />} />
-          <Route path="/register" element={!token ? <Register /> : <Navigate to="/dashboard" replace />} />
+          <Route path="/" element={token ? <Navigate to={defaultHome} replace /> : <LandingPage />} />
+          <Route path="/login" element={!token ? <Login /> : <Navigate to={defaultHome} replace />} />
+          <Route path="/register" element={!token ? <Register /> : <Navigate to={defaultHome} replace />} />
           <Route path="/*" element={
             <PrivateRoute>
               <MainLayout />

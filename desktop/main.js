@@ -297,6 +297,8 @@ async function startBackend(config) {
     STATIC_DIR: frontendDistDir,
     LOG_DIR: logsDir,
     FRONTEND_URL: `http://127.0.0.1:${port}`,
+    REQUIRE_COMPANY_APPROVAL: 'false',
+    REQUIRE_EMAIL_VERIFICATION: 'false',
   };
 
   let earlyExitError = null;

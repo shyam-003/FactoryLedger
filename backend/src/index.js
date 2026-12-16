@@ -78,6 +78,7 @@ const companyRoutes = require('./routes/company');
 const paymentsRoutes = require('./routes/payments');
 const vendorPaymentsRoutes = require('./routes/vendorPayments');
 const bankBookRoutes = require('./routes/bankBook');
+const adminRoutes = require('./routes/admin');
 
 app.use('/api/auth', authRoutes);
 app.use('/api/clients', clientsRoutes);
@@ -94,6 +95,7 @@ app.use('/api/company', companyRoutes);
 app.use('/api/payments', paymentsRoutes);
 app.use('/api/vendor-payments', vendorPaymentsRoutes);
 app.use('/api/bank-book', bankBookRoutes);
+app.use('/api/admin', adminRoutes);
 
 if (hasStaticDir) {
   app.use(express.static(STATIC_DIR));
