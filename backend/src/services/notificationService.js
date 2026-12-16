@@ -10,15 +10,62 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+function parseSenderAddress(from) {
+  const raw = String(from || '').trim();
+  const match = raw.match(/^(.*)<([^>]+)>$/);
+  if (match) {
+    const name = match[1].trim().replace(/^["']|["']$/g, '') || 'FactoryLedger';
+    const email = match[2].trim();
+    return { name, email };
+  }
+  return { name: 'FactoryLedger', email: raw };
+}
+
 async function sendEmail({ to, subject, html, text }, deps = {}) {
   if (!to) {
     return { sent: false, skipped: true, reason: 'No recipient email configured' };
   }
 
   const fetchImpl = deps.fetch || global.fetch;
-  const from = process.env.EMAIL_FROM || process.env.SMTP_USER || 'FactoryLedger <onboarding@resend.dev>';
+  const from =
+    process.env.EMAIL_FROM ||
+    process.env.SMTP_USER ||
+    process.env.ADMIN_EMAIL ||
+    'FactoryLedger <onboarding@resend.dev>';
 
-  // 1. Prefer Resend HTTP API if RESEND_API_KEY is configured
+  // 1. Prefer Brevo HTTP API if BREVO_API_KEY is configured (works on Render free tier over HTTPS 443, no custom domain needed)
+  if (process.env.BREVO_API_KEY) {
+    try {
+      const sender = parseSenderAddress(from);
+      const response = await fetchImpl('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': process.env.BREVO_API_KEY,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          sender,
+          to: [{ email: to }],
+          subject,
+          htmlContent: html,
+          textContent: text,
+        }),
+      });
+
+      if (!response.ok) {
+        const body = await response.text().catch(() => '');
+        throw new Error(`Brevo API error (${response.status}): ${body}`);
+      }
+      logger.info(`Email sent via Brevo to ${to}: ${subject}`);
+      return { sent: true, provider: 'brevo' };
+    } catch (err) {
+      logger.error(`Failed to send email via Brevo to ${to}`, err);
+      return { sent: false, provider: 'brevo', error: err.message };
+    }
+  }
+
+  // 2. Resend HTTP API if RESEND_API_KEY is configured (HTTPS 443)
   if (process.env.RESEND_API_KEY) {
     try {
       const response = await fetchImpl('https://api.resend.com/emails', {
@@ -42,7 +89,7 @@ async function sendEmail({ to, subject, html, text }, deps = {}) {
     }
   }
 
-  // 2. Fallback to SMTP via nodemailer if SMTP credentials are configured
+  // 3. Fallback to SMTP via nodemailer if SMTP credentials are configured
   if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
     try {
       const nodemailer = deps.nodemailer || require('nodemailer');
@@ -53,6 +100,9 @@ async function sendEmail({ to, subject, html, text }, deps = {}) {
         host: process.env.SMTP_HOST,
         port,
         secure,
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
         auth: {
           user: process.env.SMTP_USER,
           pass: process.env.SMTP_PASS,
@@ -68,7 +118,7 @@ async function sendEmail({ to, subject, html, text }, deps = {}) {
     }
   }
 
-  logger.info(`Email notification skipped (no RESEND_API_KEY or SMTP config) for ${to}: ${subject}`);
+  logger.info(`Email notification skipped (no BREVO_API_KEY, RESEND_API_KEY, or SMTP config) for ${to}: ${subject}`);
   return { sent: false, skipped: true, reason: 'Email provider not configured' };
 }
 

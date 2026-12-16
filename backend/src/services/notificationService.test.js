@@ -8,6 +8,7 @@ const {
 
 describe('notificationService', () => {
   const envKeys = [
+    'BREVO_API_KEY',
     'RESEND_API_KEY',
     'EMAIL_FROM',
     'SMTP_HOST',
@@ -155,5 +156,33 @@ describe('notificationService', () => {
         html: expect.stringContaining('654321'),
       })
     );
+  });
+
+  test('sendRegistrationOtp sends via Brevo HTTPS API when BREVO_API_KEY is set', async () => {
+    process.env.BREVO_API_KEY = 'xkeysib-test-key';
+    process.env.EMAIL_FROM = 'FactoryLedger <owner@gmail.com>';
+
+    const mockFetch = jest.fn().mockResolvedValue({
+      ok: true,
+      text: async () => '{"messageId":"<123>"}',
+    });
+
+    const res = await sendRegistrationOtp(
+      { email: 'masc2417@gmail.com', name: 'Test User', otp: '112233', expiresInMinutes: 10 },
+      { fetch: mockFetch }
+    );
+
+    expect(res).toEqual({ sent: true, provider: 'brevo' });
+    expect(mockFetch).toHaveBeenCalledWith(
+      'https://api.brevo.com/v3/smtp/email',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'api-key': 'xkeysib-test-key' }),
+      })
+    );
+    const body = JSON.parse(mockFetch.mock.calls[0][1].body);
+    expect(body.sender).toEqual({ name: 'FactoryLedger', email: 'owner@gmail.com' });
+    expect(body.to).toEqual([{ email: 'masc2417@gmail.com' }]);
+    expect(body.htmlContent).toContain('112233');
   });
 });
