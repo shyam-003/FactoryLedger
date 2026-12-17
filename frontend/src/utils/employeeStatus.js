@@ -68,6 +68,14 @@ export function isEmployeeVisibleInMonth(emp, monthDate) {
   const month = monthDate.getMonth();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const monthPrefix = `${year}-${String(month + 1).padStart(2, '0')}-`;
+  const monthEndKey = `${monthPrefix}${String(daysInMonth).padStart(2, '0')}`;
+  const joinKey = emp.joining_date ? toUtcDayKey(emp.joining_date) : null;
+
+  // Do not show employee in any month strictly before their joining month
+  if (joinKey && joinKey > monthEndKey) {
+    return false;
+  }
+
   const history = emp.status_history || [];
 
   const terminatedInThisMonth = history.some((h) => {
@@ -79,6 +87,7 @@ export function isEmployeeVisibleInMonth(emp, monthDate) {
 
   for (let d = 1; d <= daysInMonth; d++) {
     const dayKey = `${monthPrefix}${String(d).padStart(2, '0')}`;
+    if (joinKey && dayKey < joinKey) continue;
     if (getEffectiveStatusAtDate(history, dayKey) !== 'TERMINATED') {
       return true;
     }

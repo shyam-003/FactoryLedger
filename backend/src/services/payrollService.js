@@ -139,18 +139,29 @@ function isEmployeeVisibleInMonth(employee, monthKey) {
 /**
  * Calculates attendance + salary earned + salary paid breakdown for a single month (YYYY-MM).
  */
-function calculateMonthlyPayroll(employee, monthKey, rawSettings = DEFAULT_PAYROLL_SETTINGS, todayDayKey = getTodayUtcDateOnly().dayKey) {
+function calculateMonthlyPayroll(
+  employee,
+  monthKey,
+  rawSettings = DEFAULT_PAYROLL_SETTINGS,
+  todayDayKey = getTodayUtcDateOnly().dayKey,
+  precomputed = null
+) {
   const settings = { ...DEFAULT_PAYROLL_SETTINGS, ...rawSettings };
   const [year, month] = monthKey.split('-').map(Number);
   const daysInMonth = getDaysInMonthCount(year, month);
   const joinNorm = employee.joining_date ? toUtcDateOnly(employee.joining_date) : null;
   const joinDayKey = joinNorm ? joinNorm.dayKey : null;
 
-  const attMap = new Map();
-  for (const a of (employee.attendances || [])) {
-    const norm = toUtcDateOnly(a.date);
-    if (norm && norm.dayKey.startsWith(`${monthKey}-`)) {
-      attMap.set(norm.dayKey, a);
+  let attMap;
+  if (precomputed?.attMap) {
+    attMap = precomputed.attMap;
+  } else {
+    attMap = new Map();
+    for (const a of (employee.attendances || [])) {
+      const norm = toUtcDateOnly(a.date);
+      if (norm && norm.dayKey.startsWith(`${monthKey}-`)) {
+        attMap.set(norm.dayKey, a);
+      }
     }
   }
 
@@ -242,11 +253,13 @@ function calculateMonthlyPayroll(employee, monthKey, rawSettings = DEFAULT_PAYRO
   const roundedOtEarned = round2(overtimeEarned);
   const earnedSalary = round2(baseEarned + roundedOtEarned);
 
-  const paidSalary = round2(
-    (employee.salary_payments || [])
-      .filter(p => String(p.month || '').trim() === monthKey)
-      .reduce((sum, p) => sum + Number(p.amount_paid || 0), 0)
-  );
+  const paidSalary = precomputed && typeof precomputed.paidSalary === 'number'
+    ? precomputed.paidSalary
+    : round2(
+        (employee.salary_payments || [])
+          .filter(p => String(p.month || '').trim() === monthKey)
+          .reduce((sum, p) => sum + Number(p.amount_paid || 0), 0)
+      );
 
   const balance = round2(earnedSalary - paidSalary);
 
@@ -295,19 +308,33 @@ function calculateEmployeePayrollSummary(employee, rawSettings = DEFAULT_PAYROLL
   const settings = { ...DEFAULT_PAYROLL_SETTINGS, ...rawSettings };
   const currentMonthKey = todayDayKey.slice(0, 7);
 
-  // Determine earliest relevant month
+  // Pre-group attendances and payments by monthKey in O(N) once instead of rescanning per month
+  const attByMonth = new Map();
+  const paidByMonth = new Map();
   const candidateMonthKeys = [];
+
   if (employee.joining_date) {
     const j = toUtcDateOnly(employee.joining_date);
     if (j) candidateMonthKeys.push(j.dayKey.slice(0, 7));
   }
   for (const a of (employee.attendances || [])) {
     const n = toUtcDateOnly(a.date);
-    if (n) candidateMonthKeys.push(n.dayKey.slice(0, 7));
+    if (!n) continue;
+    const mk = n.dayKey.slice(0, 7);
+    candidateMonthKeys.push(mk);
+    let map = attByMonth.get(mk);
+    if (!map) {
+      map = new Map();
+      attByMonth.set(mk, map);
+    }
+    map.set(n.dayKey, a);
   }
   for (const p of (employee.salary_payments || [])) {
     const m = String(p.month || '').trim();
-    if (/^\d{4}-\d{2}$/.test(m)) candidateMonthKeys.push(m);
+    if (/^\d{4}-\d{2}$/.test(m)) {
+      candidateMonthKeys.push(m);
+      paidByMonth.set(m, round2((paidByMonth.get(m) || 0) + Number(p.amount_paid || 0)));
+    }
   }
   if (candidateMonthKeys.length === 0 && employee.created_at) {
     const c = toUtcDateOnly(employee.created_at);
@@ -322,19 +349,19 @@ function calculateEmployeePayrollSummary(employee, rawSettings = DEFAULT_PAYROLL
   const monthly_payroll = [];
 
   for (const monthKey of monthsDesc) {
-    const hasPaymentInMonth = (employee.salary_payments || []).some(
-      p => String(p.month || '').trim() === monthKey
-    );
-    const hasAttendanceInMonth = (employee.attendances || []).some(a => {
-      const n = toUtcDateOnly(a.date);
-      return Boolean(n && n.dayKey.startsWith(`${monthKey}-`));
-    });
+    const monthAttMap = attByMonth.get(monthKey) || null;
+    const monthPaid = paidByMonth.get(monthKey) || 0;
+    const hasPaymentInMonth = paidByMonth.has(monthKey);
+    const hasAttendanceInMonth = Boolean(monthAttMap && monthAttMap.size > 0);
 
     if (!isEmployeeVisibleInMonth(employee, monthKey) && !hasPaymentInMonth && !hasAttendanceInMonth) {
       continue;
     }
 
-    const row = calculateMonthlyPayroll(employee, monthKey, settings, todayDayKey);
+    const row = calculateMonthlyPayroll(employee, monthKey, settings, todayDayKey, {
+      attMap: monthAttMap || new Map(),
+      paidSalary: monthPaid
+    });
     if (row.workingDays > 0 || row.earnedSalary > 0 || row.paidSalary > 0) {
       monthly_payroll.push(row);
     }

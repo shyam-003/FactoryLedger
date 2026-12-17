@@ -107,7 +107,12 @@ router.get('/', async (req, res) => {
       fetchCompanyPayrollSettings(prisma, req.user.company_id)
     ]);
 
-    const enriched = employees.map(emp => enrichEmployee(emp, date, payrollSettings));
+    const enriched = employees.map(emp => {
+      const full = enrichEmployee(emp, date, payrollSettings);
+      // Omit raw multi-year arrays from list response to keep payload fast and compact
+      const { attendances, salary_payments, monthly_payroll, ...summary } = full;
+      return summary;
+    });
     res.json(enriched);
   } catch (error) {
     console.error(error);

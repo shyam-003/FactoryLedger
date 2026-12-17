@@ -1,11 +1,14 @@
 import { addMonths, eachDayOfInterval, endOfMonth, endOfWeek, format, isSameDay, startOfMonth, startOfWeek, subMonths } from 'date-fns';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, CalendarRange, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
+import { Input, Label } from '../../components/ui/Input';
+import { Modal } from '../../components/ui/Modal';
 import api from '../../lib/api';
 import { isValidDecimalInput } from '../../utils/amount';
+import { formatDate } from '../../utils/date';
 import {
   getEffectiveStatusAtDate,
   isEmployeeVisibleInMonth,
@@ -13,130 +16,210 @@ import {
   toUtcDayKey
 } from '../../utils/employeeStatus';
 
+const MONTH_OPTIONS = [
+  { value: 0, label: 'January' },
+  { value: 1, label: 'February' },
+  { value: 2, label: 'March' },
+  { value: 3, label: 'April' },
+  { value: 4, label: 'May' },
+  { value: 5, label: 'June' },
+  { value: 6, label: 'July' },
+  { value: 7, label: 'August' },
+  { value: 8, label: 'September' },
+  { value: 9, label: 'October' },
+  { value: 10, label: 'November' },
+  { value: 11, label: 'December' },
+];
+
+const WEEKDAY_OPTIONS = [
+  { value: 0, label: 'Sun' },
+  { value: 1, label: 'Mon' },
+  { value: 2, label: 'Tue' },
+  { value: 3, label: 'Wed' },
+  { value: 4, label: 'Thu' },
+  { value: 5, label: 'Fri' },
+  { value: 6, label: 'Sat' },
+];
+
+const BULK_STATUS_OPTIONS = [
+  { value: 'PRESENT', label: 'Present', activeClass: 'bg-emerald-600 text-white border-emerald-600' },
+  { value: 'ABSENT', label: 'Absent', activeClass: 'bg-red-600 text-white border-red-600' },
+  { value: 'HALF_DAY', label: 'Half Day', activeClass: 'bg-amber-600 text-white border-amber-600' },
+  { value: 'CLEAR', label: 'Clear / Unmark', activeClass: 'bg-slate-700 text-white border-slate-700' },
+];
+
+function computeLocalDateRangePreview({ startDate, endDate, todayStr, joiningDayKey, skipWeekdays }) {
+  if (!startDate || !endDate || startDate > endDate) return null;
+  const effStart = joiningDayKey && joiningDayKey > startDate ? joiningDayKey : startDate;
+  const effEnd = endDate > todayStr ? todayStr : endDate;
+  if (effStart > effEnd) {
+    return { totalDays: 0, targetDays: 0, skippedWeekdays: 0, clampedByJoining: Boolean(joiningDayKey && joiningDayKey > startDate) };
+  }
+  const [sy, sm, sd] = effStart.split('-').map(Number);
+  const [ey, em, ed] = effEnd.split('-').map(Number);
+  const start = new Date(Date.UTC(sy, sm - 1, sd));
+  const end = new Date(Date.UTC(ey, em - 1, ed));
+  const skipSet = new Set(skipWeekdays);
+  let totalDays = 0;
+  let skippedWeekdaysCount = 0;
+  const cursor = new Date(start.getTime());
+  while (cursor.getTime() <= end.getTime()) {
+    totalDays += 1;
+    if (skipSet.has(cursor.getUTCDay())) {
+      skippedWeekdaysCount += 1;
+    }
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return {
+    totalDays,
+    targetDays: totalDays - skippedWeekdaysCount,
+    skippedWeekdays: skippedWeekdaysCount,
+    clampedByJoining: Boolean(joiningDayKey && joiningDayKey > startDate),
+    effStart,
+    effEnd,
+  };
+}
+
 export default function Attendance() {
-  const [currentMonth, setCurrentMonth] = useState(new Date());
-  const [selectedDate, setSelectedDate] = useState(new Date());
+  const [currentMonth, setCurrentMonth] = useState(() => startOfMonth(new Date()));
+  const [selectedDate, setSelectedDate] = useState(() => new Date());
 
   const [employees, setEmployees] = useState([]);
+  const [monthRecordsByDay, setMonthRecordsByDay] = useState({});
+  const [loadedMonthKey, setLoadedMonthKey] = useState('');
   const [attendanceForDate, setAttendanceForDate] = useState({});
   const [overtimeForDate, setOvertimeForDate] = useState({});
-  const [monthlyStats, setMonthlyStats] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const fetchSeqRef = useRef(0);
+
+  const todayStr = toLocalDayKey(new Date());
+  const currentMonthKey = format(currentMonth, 'yyyy-MM');
+  const selectedDayKey = format(selectedDate, 'yyyy-MM-dd');
+  const isMonthReady = !loading && loadedMonthKey === currentMonthKey;
+
+  const [isBulkFillOpen, setIsBulkFillOpen] = useState(false);
+  const [bulkSubmitting, setBulkSubmitting] = useState(false);
+  const [bulkForm, setBulkForm] = useState({
+    employee_id: '',
+    start_date: '',
+    end_date: todayStr,
+    status: 'PRESENT',
+    skip_weekdays: [],
+    overwrite_existing: false,
+  });
 
   const todayEnd = new Date();
   todayEnd.setHours(23, 59, 59, 999);
 
-  useEffect(() => {
-    fetchData();
-  }, [selectedDate, currentMonth]);
-
-  const fetchData = async () => {
+  const fetchMonthData = async (monthString = currentMonthKey) => {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
+    setAttendanceForDate({});
+    setOvertimeForDate({});
+
     try {
-      const dateString = format(selectedDate, 'yyyy-MM-dd');
-      // Fetch employees evaluated for the selectedDate status
-      const empResp = await api.get(`/employees?date=${dateString}`);
-      const emps = empResp.data;
-      setEmployees(emps);
+      const resp = await api.get(`/attendance/month-data?month=${monthString}`);
+      if (seq !== fetchSeqRef.current) return;
 
-      // Fetch attendance for the specific selected date
-      const dateResp = await api.get(`/attendance?date=${dateString}`);
+      const emps = resp.data?.employees || [];
+      const recs = resp.data?.records || [];
 
-      const dateMap = {};
-      const otMap = {};
-      dateResp.data.forEach(record => {
-        dateMap[record.employee_id] = record.status;
-        if (record.status === 'OVERTIME' && record.overtime_hours > 0) {
-          otMap[record.employee_id] = String(record.overtime_hours);
-        }
-      });
-
-      // Set attendance and overtime hours for date directly from database records
-      setAttendanceForDate(dateMap);
-      setOvertimeForDate(otMap);
-
-      // Calculate monthly stats by fetching the whole month
-      const monthString = format(currentMonth, 'yyyy-MM');
-      const monthResp = await api.get(`/attendance?month=${monthString}`);
-
-      // Map fetched records by employee_id and date YYYY-MM-DD
-      const recordsMap = {};
-      monthResp.data.forEach(record => {
-        if (!recordsMap[record.employee_id]) {
-          recordsMap[record.employee_id] = {};
-        }
+      const byDay = {};
+      for (const record of recs) {
         const dStr = toUtcDayKey(record.date);
-        if (dStr) {
-          recordsMap[record.employee_id][dStr] = {
-            status: record.status,
-            overtime_hours: Number(record.overtime_hours || 0)
-          };
-        }
-      });
+        if (!dStr) continue;
+        if (!byDay[dStr]) byDay[dStr] = {};
+        byDay[dStr][record.employee_id] = {
+          status: record.status,
+          overtime_hours: Number(record.overtime_hours || 0),
+        };
+      }
 
-      const getDaysOfCurrentMonth = (dateObj) => {
-        const year = dateObj.getFullYear();
-        const month = dateObj.getMonth();
-        const start = new Date(year, month, 1);
-        const end = new Date(year, month + 1, 0);
-        const days = [];
-        let temp = new Date(start);
-        while (temp <= end) {
-          days.push(new Date(temp));
-          temp.setDate(temp.getDate() + 1);
-        }
-        return days;
-      };
-
-      const daysInMonthList = getDaysOfCurrentMonth(currentMonth);
-      const todayKey = toLocalDayKey(new Date());
-
-      const stats = {};
-      emps.forEach(emp => {
-        const joinKey = emp.joining_date ? toUtcDayKey(emp.joining_date) : null;
-        let present = 0, absent = 0, half = 0, overtimeHours = 0;
-
-        daysInMonthList.forEach(day => {
-          const dStr = format(day, 'yyyy-MM-dd');
-          const isBeforeJoining = joinKey && dStr < joinKey;
-          const isFuture = dStr > todayKey;
-          const statusOnDay = getEffectiveStatusAtDate(emp.status_history, dStr);
-
-          // Only count attendance if employee was ACTIVE/ON_LEAVE and record exists (or ON_LEAVE -> absent)
-          if (!isBeforeJoining && !isFuture && statusOnDay !== 'TERMINATED') {
-            const dStr = format(day, 'yyyy-MM-dd');
-            const rec = recordsMap[emp.id]?.[dStr];
-
-            if (rec) {
-              if (rec.status === 'PRESENT') {
-                present++;
-              } else if (rec.status === 'OVERTIME') {
-                present++;
-                if (rec.overtime_hours > 0) {
-                  overtimeHours = Math.round((overtimeHours + rec.overtime_hours) * 100) / 100;
-                }
-              } else if (rec.status === 'ABSENT') {
-                absent++;
-              } else if (rec.status === 'HALF_DAY') {
-                half++;
-              }
-            } else if (statusOnDay === 'ON_LEAVE') {
-              absent++;
-            }
-          }
-        });
-
-        stats[emp.id] = { present, absent, half, overtimeHours };
-      });
-      setMonthlyStats(stats);
-
+      setEmployees(emps);
+      setMonthRecordsByDay(byDay);
+      setLoadedMonthKey(monthString);
     } catch (e) {
+      if (seq !== fetchSeqRef.current) return;
       console.error('fetch attendance error', e);
+      toast.error(e.response?.data?.error || 'Failed to load attendance data');
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
+
+  // Only fetch from backend when the active month changes (day clicks inside the same month are 0ms instant!)
+  useEffect(() => {
+    fetchMonthData(currentMonthKey);
+  }, [currentMonthKey]);
+
+  // Synchronously populate daily buttons whenever selectedDayKey or monthRecordsByDay changes
+  useEffect(() => {
+    if (loadedMonthKey !== currentMonthKey) {
+      setAttendanceForDate({});
+      setOvertimeForDate({});
+      return;
+    }
+    const dayMap = monthRecordsByDay[selectedDayKey] || {};
+    const nextAtt = {};
+    const nextOt = {};
+    Object.entries(dayMap).forEach(([empId, rec]) => {
+      nextAtt[empId] = rec.status;
+      if (rec.status === 'OVERTIME' && rec.overtime_hours > 0) {
+        nextOt[empId] = String(rec.overtime_hours);
+      }
+    });
+    setAttendanceForDate(nextAtt);
+    setOvertimeForDate(nextOt);
+  }, [selectedDayKey, monthRecordsByDay, loadedMonthKey, currentMonthKey]);
+
+  // Derive monthly summary purely from loaded month records (zero drift, always matches calendar month)
+  const monthlyStats = useMemo(() => {
+    if (loadedMonthKey !== currentMonthKey) return {};
+    const year = currentMonth.getFullYear();
+    const monthIdx = currentMonth.getMonth();
+    const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+    const todayKey = toLocalDayKey(new Date());
+
+    const stats = {};
+    for (const emp of employees) {
+      const joinKey = emp.joining_date ? toUtcDayKey(emp.joining_date) : null;
+      let present = 0, absent = 0, half = 0, overtimeHours = 0;
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dStr = `${currentMonthKey}-${String(d).padStart(2, '0')}`;
+        const isBeforeJoining = Boolean(joinKey && dStr < joinKey);
+        const isFuture = dStr > todayKey;
+        if (isBeforeJoining || isFuture) continue;
+
+        const statusOnDay = getEffectiveStatusAtDate(emp.status_history, dStr);
+        if (statusOnDay === 'TERMINATED') continue;
+
+        const rec = monthRecordsByDay[dStr]?.[emp.id];
+        if (rec) {
+          if (rec.status === 'PRESENT') {
+            present++;
+          } else if (rec.status === 'OVERTIME') {
+            present++;
+            if (rec.overtime_hours > 0) {
+              overtimeHours = Math.round((overtimeHours + rec.overtime_hours) * 100) / 100;
+            }
+          } else if (rec.status === 'ABSENT') {
+            absent++;
+          } else if (rec.status === 'HALF_DAY') {
+            half++;
+          }
+        } else if (statusOnDay === 'ON_LEAVE') {
+          absent++;
+        }
+      }
+
+      stats[emp.id] = { present, absent, half, overtimeHours };
+    }
+    return stats;
+  }, [employees, monthRecordsByDay, currentMonth, currentMonthKey, loadedMonthKey]);
 
   const markAttendance = (empId, status) => {
     const isAlreadySelected = attendanceForDate[empId] === status;
@@ -168,16 +251,14 @@ export default function Attendance() {
   };
 
   const handleMarkAll = (status) => {
+    if (!isMonthReady) return;
     const nextMap = { ...attendanceForDate };
     const nextOtMap = { ...overtimeForDate };
-    const startOfSelected = new Date(selectedDate);
-    startOfSelected.setHours(0, 0, 0, 0);
 
     employees.forEach(emp => {
-      const joinedDate = emp.joining_date ? new Date(emp.joining_date) : null;
-      if (joinedDate) joinedDate.setHours(0, 0, 0, 0);
-      const isBeforeJoining = joinedDate && startOfSelected < joinedDate;
-      const isActiveOnDate = (emp.status || 'ACTIVE') === 'ACTIVE';
+      const joinKey = emp.joining_date ? toUtcDayKey(emp.joining_date) : null;
+      const isBeforeJoining = Boolean(joinKey && selectedDayKey < joinKey);
+      const isActiveOnDate = getEffectiveStatusAtDate(emp.status_history, selectedDayKey) === 'ACTIVE';
 
       if (!isBeforeJoining && isActiveOnDate) {
         if (status === 'CLEAR') {
@@ -193,16 +274,13 @@ export default function Attendance() {
   };
 
   const handleSave = async () => {
-    const dateString = format(selectedDate, 'yyyy-MM-dd');
-    const startOfSelected = new Date(selectedDate);
-    startOfSelected.setHours(0, 0, 0, 0);
+    if (!isMonthReady) return;
     const records = [];
 
     for (const emp of employees) {
-      const joinedDate = emp.joining_date ? new Date(emp.joining_date) : null;
-      if (joinedDate) joinedDate.setHours(0, 0, 0, 0);
-      const isBeforeJoining = joinedDate && startOfSelected < joinedDate;
-      const isActiveOnDate = (emp.status || 'ACTIVE') === 'ACTIVE';
+      const joinKey = emp.joining_date ? toUtcDayKey(emp.joining_date) : null;
+      const isBeforeJoining = Boolean(joinKey && selectedDayKey < joinKey);
+      const isActiveOnDate = getEffectiveStatusAtDate(emp.status_history, selectedDayKey) === 'ACTIVE';
 
       if (!isBeforeJoining && isActiveOnDate) {
         const status = attendanceForDate[emp.id] || 'CLEAR';
@@ -227,12 +305,27 @@ export default function Attendance() {
     setSaving(true);
     try {
       await api.post('/attendance/bulk', {
-        date: dateString,
+        date: selectedDayKey,
         records
       });
 
+      // Immediately reflect saved changes in local month cache (instant Monthly Summary update!)
+      setMonthRecordsByDay((prev) => {
+        const nextDayMap = { ...(prev[selectedDayKey] || {}) };
+        for (const rec of records) {
+          if (rec.status === 'CLEAR') {
+            delete nextDayMap[rec.employee_id];
+          } else {
+            nextDayMap[rec.employee_id] = {
+              status: rec.status,
+              overtime_hours: rec.overtime_hours,
+            };
+          }
+        }
+        return { ...prev, [selectedDayKey]: nextDayMap };
+      });
+
       toast.success('Attendance saved successfully');
-      fetchData();
     } catch (e) {
       console.error(e);
       toast.error(e.response?.data?.error || 'Failed to save attendance');
@@ -241,8 +334,138 @@ export default function Attendance() {
     }
   };
 
-  const nextMonth = () => setCurrentMonth(addMonths(currentMonth, 1));
-  const prevMonth = () => setCurrentMonth(subMonths(currentMonth, 1));
+  const nextMonth = () => {
+    const next = addMonths(currentMonth, 1);
+    jumpToMonthYear(next.getFullYear(), next.getMonth());
+  };
+  const prevMonth = () => {
+    const prev = subMonths(currentMonth, 1);
+    jumpToMonthYear(prev.getFullYear(), prev.getMonth());
+  };
+
+  const openBulkFillModal = () => {
+    const mStart = format(startOfMonth(currentMonth), 'yyyy-MM-dd');
+    const mEndRaw = format(endOfMonth(currentMonth), 'yyyy-MM-dd');
+    const mEnd = mEndRaw > todayStr ? todayStr : mEndRaw;
+    setBulkForm({
+      employee_id: '',
+      start_date: mStart > todayStr ? todayStr : mStart,
+      end_date: mEnd,
+      status: 'PRESENT',
+      skip_weekdays: [],
+      overwrite_existing: false,
+    });
+    setIsBulkFillOpen(true);
+  };
+
+  const selectedBulkEmployee = useMemo(
+    () => (!bulkForm.employee_id || bulkForm.employee_id === 'ALL' ? null : employees.find((e) => e.id === bulkForm.employee_id) || null),
+    [employees, bulkForm.employee_id]
+  );
+
+  const selectedBulkJoinKey = selectedBulkEmployee?.joining_date
+    ? toUtcDayKey(selectedBulkEmployee.joining_date)
+    : null;
+
+  const applyBulkQuickRange = (preset) => {
+    const now = new Date();
+    if (preset === 'this_month') {
+      const mStart = format(startOfMonth(now), 'yyyy-MM-dd');
+      setBulkForm((prev) => ({ ...prev, start_date: mStart, end_date: todayStr }));
+    } else if (preset === 'last_month') {
+      const lastM = subMonths(now, 1);
+      setBulkForm((prev) => ({
+        ...prev,
+        start_date: format(startOfMonth(lastM), 'yyyy-MM-dd'),
+        end_date: format(endOfMonth(lastM), 'yyyy-MM-dd'),
+      }));
+    } else if (preset === 'this_fy') {
+      const fyStartYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+      setBulkForm((prev) => ({
+        ...prev,
+        start_date: `${fyStartYear}-04-01`,
+        end_date: todayStr,
+      }));
+    } else if (preset === 'since_joining' && selectedBulkJoinKey) {
+      setBulkForm((prev) => ({
+        ...prev,
+        start_date: selectedBulkJoinKey,
+        end_date: todayStr,
+      }));
+    }
+  };
+
+  const toggleBulkSkipWeekday = (dayIdx) => {
+    setBulkForm((prev) => {
+      const exists = prev.skip_weekdays.includes(dayIdx);
+      return {
+        ...prev,
+        skip_weekdays: exists
+          ? prev.skip_weekdays.filter((d) => d !== dayIdx)
+          : [...prev.skip_weekdays, dayIdx].sort((a, b) => a - b),
+      };
+    });
+  };
+
+  const bulkPreview = useMemo(
+    () =>
+      computeLocalDateRangePreview({
+        startDate: bulkForm.start_date,
+        endDate: bulkForm.end_date,
+        todayStr,
+        joiningDayKey: selectedBulkJoinKey,
+        skipWeekdays: bulkForm.skip_weekdays,
+      }),
+    [bulkForm.start_date, bulkForm.end_date, todayStr, selectedBulkJoinKey, bulkForm.skip_weekdays]
+  );
+
+  const handleBulkFillSubmit = async (e) => {
+    e.preventDefault();
+    if (!bulkForm.employee_id) {
+      toast.error('Please select an employee');
+      return;
+    }
+    if (!bulkForm.start_date || !bulkForm.end_date) {
+      toast.error('Please select both From Date and To Date');
+      return;
+    }
+    if (bulkForm.start_date > bulkForm.end_date) {
+      toast.error('From Date cannot be after To Date');
+      return;
+    }
+    if (bulkForm.start_date > todayStr) {
+      toast.error('Cannot fill attendance for future dates');
+      return;
+    }
+
+    setBulkSubmitting(true);
+    try {
+      const resp = await api.post('/attendance/bulk-range', {
+        employee_id: bulkForm.employee_id,
+        start_date: bulkForm.start_date,
+        end_date: bulkForm.end_date,
+        status: bulkForm.status,
+        skip_weekdays: bulkForm.skip_weekdays,
+        overwrite_existing: bulkForm.overwrite_existing,
+      });
+
+      const s = resp.data?.stats;
+      const skippedParts = [];
+      if (s?.skippedWeekdays) skippedParts.push(`${s.skippedWeekdays} off-day(s)`);
+      if (s?.skippedExisting) skippedParts.push(`${s.skippedExisting} already marked`);
+      if (s?.skippedStatus) skippedParts.push(`${s.skippedStatus} leave/terminated`);
+      if (s?.skippedBeforeJoining) skippedParts.push(`${s.skippedBeforeJoining} before joining`);
+      const suffix = skippedParts.length > 0 ? ` (skipped ${skippedParts.join(', ')})` : '';
+      toast.success(`${resp.data?.message || 'Bulk attendance updated'}${suffix}`, { duration: 5000 });
+      setIsBulkFillOpen(false);
+      fetchMonthData(currentMonthKey);
+    } catch (err) {
+      console.error('Bulk fill attendance error', err);
+      toast.error(err.response?.data?.error || 'Failed to bulk fill attendance');
+    } finally {
+      setBulkSubmitting(false);
+    }
+  };
 
   const dailyEmployees = useMemo(
     () => employees.filter(emp => isEmployeeVisibleInMonth(emp, selectedDate)),
@@ -250,7 +473,7 @@ export default function Attendance() {
   );
 
   const monthlyEmployees = useMemo(
-    () => employees.filter(emp => isEmployeeVisibleInMonth(emp, currentMonth)),
+    () => employees.filter((emp) => isEmployeeVisibleInMonth(emp, currentMonth)),
     [employees, currentMonth]
   );
 
@@ -261,23 +484,115 @@ export default function Attendance() {
     return monthEnd > nowEnd ? nowEnd : monthEnd;
   }, [currentMonth]);
 
+  const yearOptions = useMemo(() => {
+    const nowYear = new Date().getFullYear();
+    let minYear = nowYear - 10;
+    for (const emp of employees) {
+      const joinKey = emp.joining_date ? toUtcDayKey(emp.joining_date) : null;
+      if (joinKey) {
+        const y = Number(joinKey.slice(0, 4));
+        if (Number.isFinite(y) && y < minYear) minYear = y;
+      }
+    }
+    const viewingYear = currentMonth.getFullYear();
+    if (viewingYear < minYear) minYear = viewingYear;
+    const years = [];
+    for (let y = nowYear; y >= minYear; y--) {
+      years.push(y);
+    }
+    return years;
+  }, [employees, currentMonth]);
+
+  const jumpToMonthYear = (targetYear, targetMonthIdx) => {
+    const now = new Date();
+    const nowYear = now.getFullYear();
+    const nowMonth = now.getMonth();
+    let y = Number(targetYear);
+    let m = Number(targetMonthIdx);
+    if (y > nowYear || (y === nowYear && m > nowMonth)) {
+      y = nowYear;
+      m = nowMonth;
+    }
+    const nextMonthStart = new Date(y, m, 1);
+    const maxDay = new Date(y, m + 1, 0).getDate();
+    let nextDay = Math.min(selectedDate.getDate(), maxDay);
+    if (y === nowYear && m === nowMonth && nextDay > now.getDate()) {
+      nextDay = now.getDate();
+    }
+    setCurrentMonth(nextMonthStart);
+    setSelectedDate(new Date(y, m, nextDay));
+  };
+
+  const jumpToToday = () => {
+    const now = new Date();
+    setCurrentMonth(startOfMonth(now));
+    setSelectedDate(now);
+  };
+
   const renderCalendar = () => {
     const monthStart = startOfMonth(currentMonth);
     const monthEnd = endOfMonth(monthStart);
     const startDate = startOfWeek(monthStart);
     const endDate = endOfWeek(monthEnd);
+    const now = new Date();
+    const isAtCurrentMonth =
+      currentMonth.getFullYear() === now.getFullYear() &&
+      currentMonth.getMonth() === now.getMonth();
+    const viewingYear = currentMonth.getFullYear();
+    const viewingMonth = currentMonth.getMonth();
 
     const days = eachDayOfInterval({ start: startDate, end: endDate });
 
     return (
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="font-semibold text-lg">{format(currentMonth, 'MMMM yyyy')}</h2>
-          <div className="flex gap-1">
-            <Button variant="ghost" size="icon" onClick={prevMonth}><ChevronLeft size={18} /></Button>
-            <Button variant="ghost" size="icon" onClick={nextMonth}><ChevronRight size={18} /></Button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 flex-1 min-w-[165px]">
+            <select
+              aria-label="Select month"
+              value={viewingMonth}
+              onChange={(e) => jumpToMonthYear(viewingYear, Number(e.target.value))}
+              className="h-8 flex-1 min-w-0 rounded-md border border-border bg-background px-2 text-xs sm:text-sm font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 cursor-pointer"
+            >
+              {MONTH_OPTIONS.map((m) => {
+                const disabled = viewingYear === now.getFullYear() && m.value > now.getMonth();
+                return (
+                  <option key={m.value} value={m.value} disabled={disabled}>
+                    {m.label}
+                  </option>
+                );
+              })}
+            </select>
+            <select
+              aria-label="Select year"
+              value={viewingYear}
+              onChange={(e) => jumpToMonthYear(Number(e.target.value), viewingMonth)}
+              className="h-8 w-[72px] shrink-0 rounded-md border border-border bg-background px-1.5 text-xs sm:text-sm font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 cursor-pointer"
+            >
+              {yearOptions.map((y) => (
+                <option key={y} value={y}>{y}</option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-center gap-0.5 shrink-0">
+            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={prevMonth} title="Previous month">
+              <ChevronLeft size={18} />
+            </Button>
+            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={nextMonth} disabled={isAtCurrentMonth} title="Next month">
+              <ChevronRight size={18} />
+            </Button>
           </div>
         </div>
+        {!isAtCurrentMonth && (
+          <div className="flex justify-end -mt-2">
+            <button
+              type="button"
+              onClick={jumpToToday}
+              className="text-xs font-medium text-primary hover:underline"
+            >
+              Jump to Today ({format(now, 'dd/MM/yyyy')})
+            </button>
+          </div>
+        )}
 
         <div className="grid grid-cols-7 text-center text-xs font-semibold text-muted-foreground uppercase py-2 border-b">
           <div>Su</div><div>Mo</div><div>Tu</div><div>We</div><div>Th</div><div>Fr</div><div>Sa</div>
@@ -292,7 +607,13 @@ export default function Attendance() {
             return (
               <div
                 key={idx}
-                onClick={() => !isFuture && setSelectedDate(day)}
+                onClick={() => {
+                  if (isFuture) return;
+                  setSelectedDate(day);
+                  if (day.getMonth() !== currentMonth.getMonth() || day.getFullYear() !== currentMonth.getFullYear()) {
+                    setCurrentMonth(startOfMonth(day));
+                  }
+                }}
                 className={`
                   p-2 rounded-md cursor-pointer transition-colors flex items-center justify-center font-medium
                   ${isSelected ? 'bg-primary text-primary-foreground font-bold shadow-sm' : 'hover:bg-muted'}
@@ -317,9 +638,14 @@ export default function Attendance() {
           <h1 className="text-3xl font-bold tracking-tight">Attendance</h1>
           <p className="text-sm text-muted-foreground">Manage and track daily employee logs</p>
         </div>
-        <Button onClick={handleSave} disabled={saving || loading || selectedDate > todayEnd}>
-          {saving ? 'Saving...' : 'Save Attendance'}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" onClick={openBulkFillModal} disabled={loading || employees.length === 0}>
+            <CalendarRange size={16} className="mr-1.5" /> Bulk Fill Attendance
+          </Button>
+          <Button onClick={handleSave} disabled={saving || !isMonthReady || selectedDate > todayEnd}>
+            {saving ? 'Saving...' : 'Save Attendance'}
+          </Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
@@ -355,6 +681,10 @@ export default function Attendance() {
                   <div className="py-8 text-center text-muted-foreground font-medium italic">
                     Cannot record or modify attendance for future dates.
                   </div>
+                ) : !isMonthReady ? (
+                  <div className="py-8 text-center text-muted-foreground">
+                    Loading attendance for {format(currentMonth, 'MMMM yyyy')}…
+                  </div>
                 ) : dailyEmployees.length === 0 ? (
                   <div className="py-8 text-center text-muted-foreground">
                     {employees.length === 0
@@ -364,9 +694,9 @@ export default function Attendance() {
                 ) : (
                   dailyEmployees.map(emp => {
                     const status = attendanceForDate[emp.id];
-                    const joinedDate = emp.joining_date ? new Date(emp.joining_date) : null;
-                    const isBeforeJoining = joinedDate && selectedDate < new Date(joinedDate.setHours(0, 0, 0, 0));
-                    const empStatus = (emp.status || 'ACTIVE').toUpperCase();
+                    const joinKey = emp.joining_date ? toUtcDayKey(emp.joining_date) : null;
+                    const isBeforeJoining = Boolean(joinKey && selectedDayKey < joinKey);
+                    const empStatus = getEffectiveStatusAtDate(emp.status_history, selectedDayKey);
 
                     return (
                       <div key={emp.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border last:border-0">
@@ -449,7 +779,7 @@ export default function Attendance() {
 
           <Card>
             <CardHeader>
-              <CardTitle>Monthly summary — {format(currentMonth, 'MMMM')}</CardTitle>
+              <CardTitle>Monthly summary — {format(currentMonth, 'MMMM yyyy')}</CardTitle>
             </CardHeader>
             <CardContent>
               <div className="overflow-x-auto rounded-md border border-border w-full">
@@ -464,7 +794,13 @@ export default function Attendance() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {monthlyEmployees.length === 0 ? (
+                    {!isMonthReady ? (
+                      <tr>
+                        <td colSpan="5" className="px-4 py-6 text-center text-muted-foreground">
+                          Loading {format(currentMonth, 'MMMM yyyy')} summary…
+                        </td>
+                      </tr>
+                    ) : monthlyEmployees.length === 0 ? (
                       <tr>
                         <td colSpan="5" className="px-4 py-6 text-center text-muted-foreground">
                           No active employees in {format(currentMonth, 'MMMM yyyy')}.
@@ -503,6 +839,240 @@ export default function Attendance() {
 
         </div>
       </div>
+
+      <Modal
+        isOpen={isBulkFillOpen}
+        onClose={() => !bulkSubmitting && setIsBulkFillOpen(false)}
+        title="Bulk Fill Attendance"
+      >
+        <form onSubmit={handleBulkFillSubmit} className="space-y-4">
+          <p className="text-xs text-muted-foreground">
+            Quickly fill or clear attendance across a date range (months or years) in one step. Future dates, pre-joining dates, and On Leave / Terminated days are skipped automatically.
+          </p>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="bulk-employee">Employee</Label>
+            <select
+              id="bulk-employee"
+              required
+              value={bulkForm.employee_id}
+              onChange={(e) => setBulkForm((prev) => ({ ...prev, employee_id: e.target.value }))}
+              className="w-full h-10 rounded-lg border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+            >
+              <option value="" disabled>-- Select Employee --</option>
+              {employees.map((emp) => (
+                <option key={emp.id} value={emp.id}>
+                  {emp.name}
+                  {emp.role ? ` — ${emp.role}` : ''}
+                  {emp.joining_date ? ` (Joined ${formatDate(emp.joining_date)})` : ''}
+                </option>
+              ))}
+              <option value="ALL">All Active Employees ({employees.length})</option>
+            </select>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <Label>Date Range</Label>
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => applyBulkQuickRange('this_month')}
+                  className="px-2 py-0.5 text-[11px] font-medium rounded border border-border bg-muted/40 hover:bg-muted text-foreground"
+                >
+                  This Month
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyBulkQuickRange('last_month')}
+                  className="px-2 py-0.5 text-[11px] font-medium rounded border border-border bg-muted/40 hover:bg-muted text-foreground"
+                >
+                  Last Month
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyBulkQuickRange('this_fy')}
+                  className="px-2 py-0.5 text-[11px] font-medium rounded border border-border bg-muted/40 hover:bg-muted text-foreground"
+                >
+                  This FY
+                </button>
+                {selectedBulkJoinKey && (
+                  <button
+                    type="button"
+                    onClick={() => applyBulkQuickRange('since_joining')}
+                    className="px-2 py-0.5 text-[11px] font-medium rounded border border-primary/40 bg-primary/10 hover:bg-primary/20 text-primary"
+                  >
+                    Since Joining ({formatDate(selectedBulkJoinKey)})
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label htmlFor="bulk-start-date" className="text-xs text-muted-foreground">From Date</Label>
+                <Input
+                  id="bulk-start-date"
+                  type="date"
+                  max={todayStr}
+                  required
+                  value={bulkForm.start_date}
+                  onChange={(e) => setBulkForm((prev) => ({ ...prev, start_date: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="bulk-end-date" className="text-xs text-muted-foreground">To Date</Label>
+                <Input
+                  id="bulk-end-date"
+                  type="date"
+                  max={todayStr}
+                  required
+                  value={bulkForm.end_date}
+                  onChange={(e) => setBulkForm((prev) => ({ ...prev, end_date: e.target.value }))}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label>Action / Status</Label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              {BULK_STATUS_OPTIONS.map((opt) => {
+                const active = bulkForm.status === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setBulkForm((prev) => ({ ...prev, status: opt.value }))}
+                    className={`px-2.5 py-2 rounded-lg border text-xs font-semibold transition-colors ${
+                      active
+                        ? opt.activeClass
+                        : 'bg-background border-border text-foreground hover:bg-muted'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label>Skip Weekly Off Days (optional)</Label>
+            <div className="grid grid-cols-7 gap-1">
+              {WEEKDAY_OPTIONS.map((wd) => {
+                const skipped = bulkForm.skip_weekdays.includes(wd.value);
+                return (
+                  <button
+                    key={wd.value}
+                    type="button"
+                    onClick={() => toggleBulkSkipWeekday(wd.value)}
+                    className={`py-1.5 rounded-md border text-xs font-medium transition-colors ${
+                      skipped
+                        ? 'bg-primary/15 border-primary text-primary font-semibold'
+                        : 'bg-background border-border text-muted-foreground hover:bg-muted'
+                    }`}
+                  >
+                    {wd.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {bulkForm.status !== 'CLEAR' && (
+            <div className="space-y-2">
+              <Label>Existing Records in Range</Label>
+              <div className="space-y-1.5">
+                <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-border bg-muted/30 cursor-pointer text-xs">
+                  <input
+                    type="radio"
+                    name="bulk-overwrite"
+                    checked={!bulkForm.overwrite_existing}
+                    onChange={() => setBulkForm((prev) => ({ ...prev, overwrite_existing: false }))}
+                    className="mt-0.5 accent-primary"
+                  />
+                  <span>
+                    <strong className="text-foreground block">Only fill unmarked days (Recommended)</strong>
+                    <span className="text-muted-foreground">Keeps any Absent, Half Day, or Overtime days you already marked.</span>
+                  </span>
+                </label>
+                <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-border bg-muted/30 cursor-pointer text-xs">
+                  <input
+                    type="radio"
+                    name="bulk-overwrite"
+                    checked={bulkForm.overwrite_existing}
+                    onChange={() => setBulkForm((prev) => ({ ...prev, overwrite_existing: true }))}
+                    className="mt-0.5 accent-primary"
+                  />
+                  <span>
+                    <strong className="text-foreground block">Overwrite existing attendance</strong>
+                    <span className="text-muted-foreground">Replaces all marked days in this range with the selected status.</span>
+                  </span>
+                </label>
+              </div>
+            </div>
+          )}
+
+          {bulkPreview && (
+            <div className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-xs space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">Target days per employee:</span>
+                <strong className="text-foreground">
+                  {bulkPreview.targetDays.toLocaleString('en-IN')} day{bulkPreview.targetDays === 1 ? '' : 's'}
+                </strong>
+              </div>
+              {bulkPreview.skippedWeekdays > 0 && (
+                <div className="text-muted-foreground">
+                  Skipping {bulkPreview.skippedWeekdays.toLocaleString('en-IN')} selected weekly-off day(s).
+                </div>
+              )}
+              {bulkPreview.clampedByJoining && (
+                <div className="text-muted-foreground">
+                  Starts from joining date ({formatDate(selectedBulkJoinKey)}).
+                </div>
+              )}
+            </div>
+          )}
+
+          {(bulkForm.status === 'CLEAR' || bulkForm.overwrite_existing) && (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+              <AlertTriangle size={15} className="shrink-0 mt-0.5" />
+              <span>
+                {bulkForm.status === 'CLEAR'
+                  ? 'This will remove all existing attendance records in the selected date range.'
+                  : 'Overwrite is enabled: existing Absent, Half Day, and Overtime records in this range will be replaced.'}
+              </span>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsBulkFillOpen(false)}
+              disabled={bulkSubmitting}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              disabled={bulkSubmitting || !bulkForm.employee_id || !bulkPreview || bulkPreview.targetDays === 0}
+              variant={bulkForm.status === 'CLEAR' ? 'destructive' : 'default'}
+            >
+              {bulkSubmitting ? (
+                <>
+                  <Loader2 size={15} className="mr-1.5 animate-spin" />
+                  Applying...
+                </>
+              ) : bulkForm.status === 'CLEAR' ? (
+                'Clear Attendance'
+              ) : (
+                'Apply Bulk Fill'
+              )}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
