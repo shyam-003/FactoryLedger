@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import { format } from 'date-fns';
+import { buildReportFilename } from './reportFilename';
 
 const EXCEL_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;charset=UTF-8';
 const EXCEL_EXTENSION = '.xlsx';
@@ -21,9 +22,15 @@ const autoFitColumns = (worksheet, data) => {
 const sanitizeForFilename = (value) =>
   (value || '').replace(/[^a-zA-Z0-9-_ ]/g, '').trim().replace(/\s+/g, '-');
 
-const defaultExpensesFilename = () => {
-  const companyName = sanitizeForFilename(localStorage.getItem('companyName')) || 'Company';
-  return `${companyName}-Expense-Report-${format(new Date(), 'yyyy-MM-dd')}`;
+const defaultExpensesFilename = (expenses = [], filter = null) => {
+  const quickPresets = ['all', 'today', 'week', 'month', 'quarter', 'year'];
+  const isQuick = filter && quickPresets.includes(filter.start);
+  return buildReportFilename({
+    reportName: 'Expenses-Report',
+    period: isQuick ? filter.start : filter ? 'custom' : 'all',
+    customRange: !isQuick && filter ? filter : null,
+    fallbackDates: (expenses || []).map((e) => e.date),
+  });
 };
 
 const EXPENSE_EXCEL_BUILDERS = {
@@ -37,8 +44,9 @@ const EXPENSE_EXCEL_BUILDERS = {
 
 const DEFAULT_EXPENSE_EXCEL_COLS = ['date', 'category', 'title', 'amount', 'payment_method', 'notes'];
 
-export const exportExpenses = (expenses, filename = defaultExpensesFilename(), selectedColumns = null) => {
+export const exportExpenses = (expenses, filename = null, selectedColumns = null, filter = null) => {
   if (!expenses || expenses.length === 0) return false;
+  const resolvedFilename = filename || defaultExpensesFilename(expenses, filter);
 
   const activeCols =
     Array.isArray(selectedColumns) && selectedColumns.length > 0
@@ -64,6 +72,6 @@ export const exportExpenses = (expenses, filename = defaultExpensesFilename(), s
   
   const excelBuffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
   const data = new Blob([excelBuffer], { type: EXCEL_TYPE });
-  saveAs(data, filename + EXCEL_EXTENSION);
+  saveAs(data, resolvedFilename + EXCEL_EXTENSION);
   return true;
 };

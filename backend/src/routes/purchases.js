@@ -11,7 +11,7 @@ const {
 } = require('../services/allocationService');
 const { requireNotFutureDate, requireOwner, sameOptionalText, sameText, startOfDay } = require('../utils/recordGuards');
 const { generatePurchasesStatement } = require('../services/statementService');
-const { buildExportFilename } = require('../utils/exportFilename');
+const { buildReportFilename } = require('../utils/exportFilename');
 const { buildPeriodLabel } = require('../utils/exportDates');
 const { AMOUNT_EPSILON, parseAmount, round2 } = require('../utils/amount');
 const { calculateTaxBreakdown } = require('../utils/tax');
@@ -152,7 +152,12 @@ router.get('/export', async (req, res) => {
       headerFields: req.query.header_fields
     });
 
-    const filename = buildExportFilename(company.name, 'Purchases Report');
+    const filename = buildReportFilename({
+      reportName: 'Purchase-Report',
+      startDate,
+      endDate,
+      fallbackDates: purchases.map((p) => p.date),
+    });
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

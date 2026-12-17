@@ -33,7 +33,7 @@ if (hasStaticDir) {
 }
 
 app.use(hasStaticDir ? helmet({ contentSecurityPolicy: false }) : helmet());
-app.use(cors({ origin: allowedOrigins }));
+app.use(cors({ origin: allowedOrigins, exposedHeaders: ['Content-Disposition'] }));
 app.use(express.json());
 app.use(requestLogger);
 

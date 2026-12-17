@@ -641,6 +641,8 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
         printEmployeeReport({
           employee: dataRes.data,
           company: companyRes.data,
+          period,
+          customRange,
           selectedColumns: selectedKeys,
           selectedHeaderKeys,
         });

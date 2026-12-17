@@ -6,7 +6,7 @@ const { buildDateRange } = require('../utils/dateFilter');
 const { requireOwner, sameOptionalText, sameText } = require('../utils/recordGuards');
 const { generateCustomerStatement } = require('../services/statementService');
 const { reallocateClientUnallocatedPayments } = require('../services/allocationService');
-const { buildExportFilename } = require('../utils/exportFilename');
+const { buildReportFilename } = require('../utils/exportFilename');
 const { buildPeriodLabel } = require('../utils/exportDates');
 const logger = require('../utils/logger');
 const { round2 } = require('../utils/amount');
@@ -543,7 +543,16 @@ router.get('/:id/export', async (req, res) => {
       headerFields: req.query.header_fields
     });
 
-    const filename = buildExportFilename(company.name, client.name);
+    const filename = buildReportFilename({
+      reportName: 'Customer-Statement',
+      partyName: client.name,
+      startDate,
+      endDate,
+      fallbackDates: [
+        ...invoices.map((inv) => inv.date),
+        ...payments.map((p) => p.payment_date),
+      ],
+    });
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

@@ -2,7 +2,8 @@ const express = require('express');
 const prisma = require('../db');
 const { auth, isOwner } = require('../middleware/auth');
 const { generateEmployeeStatement } = require('../services/statementService');
-const { buildExportFilename } = require('../utils/exportFilename');
+const { buildReportFilename } = require('../utils/exportFilename');
+const { buildDateRange } = require('../utils/dateFilter');
 const { parseAmount, round2 } = require('../utils/amount');
 const {
   toUtcDateOnly,
@@ -117,7 +118,7 @@ router.get('/', async (req, res) => {
 // Export employee report as Excel file
 router.get('/:id/export', async (req, res) => {
   const { id } = req.params;
-  const { tz } = req.query;
+  const { period = 'all', start, end, tz } = req.query;
   try {
     const emp = await prisma.employee.findFirst({
       where: { id, company_id: req.user.company_id, is_active: true },
@@ -145,7 +146,16 @@ router.get('/:id/export', async (req, res) => {
       headerFields: req.query.header_fields
     });
 
-    const filename = buildExportFilename(company.name, emp.name);
+    const { startDate, endDate } = period === 'custom'
+      ? buildDateRange('custom', start, end)
+      : buildDateRange(period);
+    const filename = buildReportFilename({
+      reportName: 'Employee-Payroll',
+      partyName: emp.name,
+      startDate,
+      endDate,
+      fallbackDates: (emp.salary_payments || []).map((p) => p.payment_date),
+    });
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

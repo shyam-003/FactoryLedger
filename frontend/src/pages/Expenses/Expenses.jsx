@@ -209,7 +209,7 @@ export default function Expenses() {
       return;
     }
     try {
-      exportExpenses(filtered, undefined, selectedCols);
+      exportExpenses(filtered, null, selectedCols, filter);
       toast.success('Expenses exported successfully.');
       setIsPrintExportOpen(false);
     } catch (err) {
@@ -230,6 +230,7 @@ export default function Expenses() {
         company: companyRes.data,
         selectedColumns: selectedCols,
         periodLabel: getExpensePeriodLabel(filter, categoryFilter),
+        filter,
         includeSummary,
       });
       setIsPrintExportOpen(false);

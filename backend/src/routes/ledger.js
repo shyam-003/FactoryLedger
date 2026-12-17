@@ -4,7 +4,7 @@ const { auth } = require('../middleware/auth');
 const { buildDateRange } = require('../utils/dateFilter');
 const { getUnifiedDaybookEntries } = require('../services/ledgerService');
 const { generateLedgerStatement } = require('../services/statementService');
-const { buildExportFilename } = require('../utils/exportFilename');
+const { buildReportFilename } = require('../utils/exportFilename');
 const { buildPeriodLabel } = require('../utils/exportDates');
 const logger = require('../utils/logger');
 
@@ -60,7 +60,12 @@ router.get('/export', async (req, res) => {
       headerFields: req.query.header_fields
     });
 
-    const filename = buildExportFilename(company.name, 'Master Ledger Report');
+    const filename = buildReportFilename({
+      reportName: 'Master-Ledger',
+      startDate,
+      endDate,
+      fallbackDates: entries.map((e) => e.date),
+    });
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

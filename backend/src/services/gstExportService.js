@@ -430,6 +430,7 @@ function buildNotesSheet(workbook, rows, summary, periodLabel, generatedOn, time
     ]);
     row.eachCell((cell, col) => {
       cell.border = THIN_BORDER;
+      cell.font = { color: { argb: 'FF1D4ED8' } };
       if (col === 1 && cell.value instanceof Date) cell.numFmt = DATE_FMT;
       else if (amountCols.includes(col)) {
         cell.numFmt = AMOUNT_FMT;

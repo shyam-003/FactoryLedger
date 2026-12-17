@@ -2,7 +2,7 @@ const express = require('express');
 const prisma = require('../db');
 const { auth } = require('../middleware/auth');
 const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
-const { buildExportFilename } = require('../utils/exportFilename');
+const { buildReportFilename } = require('../utils/exportFilename');
 const { buildGstSummary } = require('../services/gstService');
 const { buildGstWorkbook } = require('../services/gstExportService');
 const logger = require('../utils/logger');
@@ -184,10 +184,12 @@ router.get('/export', async (req, res) => {
     const timeZone = typeof req.query.tz === 'string' ? req.query.tz : null;
     const workbook = await buildGstWorkbook(summary, { timeZone });
 
-    const periodTag = summary.period?.month
-      ? `GST-Report-${summary.period.month}`
-      : 'GST-Report';
-    const filename = buildExportFilename(summary.company?.name || 'Company', periodTag);
+    const filename = buildReportFilename({
+      reportName: 'GST-Report',
+      month: summary.period?.month || null,
+      startDate: summary.period?.startDate || null,
+      endDate: summary.period?.endDate || null,
+    });
 
     res.setHeader(
       'Content-Type',

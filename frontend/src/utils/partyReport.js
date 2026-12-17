@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
-import { format } from 'date-fns';
 import { formatDateTime } from './date';
+import { formatFullFilenameDate, sanitizeFilenameSegment } from './reportFilename';
 
 const EXCEL_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;charset=UTF-8';
 
@@ -408,7 +408,27 @@ export function printPartyReport({
   doc.write(html);
   doc.close();
 
+  const filterSlug =
+    balanceFilter === 'all'
+      ? 'All'
+      : sanitizeFilenameSegment(BALANCE_FILTERS.find((f) => f.key === balanceFilter)?.label || balanceFilter);
+  const pdfFilename = `${isClient ? 'Clients-Report' : 'Vendors-Report'}_${filterSlug}_${formatFullFilenameDate(new Date())}`;
+
+  const originalTitle = document.title;
+  let cleaned = false;
+  const restoreTitle = () => {
+    if (document.title === pdfFilename) {
+      document.title = originalTitle;
+    }
+  };
+  const handleFocusRestore = () => {
+    setTimeout(restoreTitle, 300);
+  };
   const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    restoreTitle();
+    window.removeEventListener('focus', handleFocusRestore);
     setTimeout(() => {
       if (iframe.parentNode) {
         iframe.parentNode.removeChild(iframe);
@@ -418,6 +438,8 @@ export function printPartyReport({
 
   iframe.contentWindow.onafterprint = cleanup;
   setTimeout(() => {
+    document.title = pdfFilename;
+    window.addEventListener('focus', handleFocusRestore, { once: true });
     iframe.contentWindow.focus();
     iframe.contentWindow.print();
     setTimeout(cleanup, 15000);
@@ -498,13 +520,12 @@ export function exportPartyReportExcel({
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, isClient ? 'Clients' : 'Vendors');
 
-  const safeCompany = sanitizeFilename(companyName || localStorage.getItem('companyName')) || 'Company';
   const filterSlug =
     balanceFilter === 'all'
       ? 'All'
-      : sanitizeFilename(BALANCE_FILTERS.find((f) => f.key === balanceFilter)?.label || balanceFilter);
-  const dateStr = format(new Date(), 'yyyy-MM-dd');
-  const filename = `${safeCompany}-${isClient ? 'Clients' : 'Vendors'}-${filterSlug}-${dateStr}.xlsx`;
+      : sanitizeFilenameSegment(BALANCE_FILTERS.find((f) => f.key === balanceFilter)?.label || balanceFilter);
+  const dateStr = formatFullFilenameDate(new Date());
+  const filename = `${isClient ? 'Clients-Report' : 'Vendors-Report'}_${filterSlug}_${dateStr}.xlsx`;
 
   const excelBuffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
   saveAs(new Blob([excelBuffer], { type: EXCEL_TYPE }), filename);

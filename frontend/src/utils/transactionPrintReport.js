@@ -1,4 +1,5 @@
 import { formatDate, formatDateTime } from './date';
+import { buildReportFilename } from './reportFilename';
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -166,7 +167,7 @@ function buildPrintDocumentHtml({ title, companyName, useLandscape = false, colu
     .summary-label { font-size: 8px; text-transform: uppercase; color: #6b7280; font-weight: 600; }
     .summary-value { font-size: ${isDense ? '11px' : '12px'}; font-weight: 700; margin-top: 2px; }
     .summary-value.pending { color: #c2410c; }
-    .summary-value.positive { color: #047857; }
+    .summary-value.positive { color: #1d4ed8; }
     .section-title {
       font-size: 11px;
       font-weight: 700;
@@ -214,16 +215,20 @@ function buildPrintDocumentHtml({ title, companyName, useLandscape = false, colu
     .nowrap { white-space: nowrap; }
     .bold { font-weight: 700; }
     .pending { color: #c2410c; font-weight: 700; }
-    .positive { color: #047857; font-weight: 600; }
+    .positive { color: #1d4ed8; font-weight: 600; }
     .muted { color: #9ca3af; }
+    tr.note-row td:not(.balance-col),
+    tr.note-row .party-name {
+      color: #1d4ed8;
+    }
     .note-tag {
       display: inline-block;
       padding: 0 3px;
       border-radius: 3px;
       font-size: 7px;
       font-weight: 700;
-      background: #fee2e2;
-      color: #b91c1c;
+      background: #dbeafe;
+      color: #1d4ed8;
       font-family: sans-serif;
     }
     tfoot td {
@@ -248,7 +253,7 @@ function buildPrintDocumentHtml({ title, companyName, useLandscape = false, colu
 </html>`;
 }
 
-function triggerIframePrint(html) {
+function triggerIframePrint(html, pdfFilename = '') {
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';
   iframe.style.right = '0';
@@ -263,7 +268,21 @@ function triggerIframePrint(html) {
   doc.write(html);
   doc.close();
 
+  const originalTitle = document.title;
+  let cleaned = false;
+  const restoreTitle = () => {
+    if (pdfFilename && document.title === pdfFilename) {
+      document.title = originalTitle;
+    }
+  };
+  const handleFocusRestore = () => {
+    setTimeout(restoreTitle, 300);
+  };
   const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    restoreTitle();
+    window.removeEventListener('focus', handleFocusRestore);
     setTimeout(() => {
       if (iframe.parentNode) {
         iframe.parentNode.removeChild(iframe);
@@ -273,6 +292,10 @@ function triggerIframePrint(html) {
 
   iframe.contentWindow.onafterprint = cleanup;
   setTimeout(() => {
+    if (pdfFilename) {
+      document.title = pdfFilename;
+      window.addEventListener('focus', handleFocusRestore, { once: true });
+    }
     iframe.contentWindow.focus();
     iframe.contentWindow.print();
     setTimeout(cleanup, 15000);
@@ -475,7 +498,7 @@ export function printTransactionReport({
               return `<td class="num bold">${formatINR(entry.total)}</td>`;
             case 'received_amount':
             case 'paid_amount':
-              return `<td class="num ${entry.isNote ? 'muted' : ''}">${entry.isNote ? '—' : formatINR(entry.settled)}</td>`;
+              return `<td class="num ${entry.isNote ? 'muted' : entry.settled > 0 ? 'positive' : ''}">${entry.isNote ? '—' : formatINR(entry.settled)}</td>`;
             case 'pending_amount':
               return `<td class="num ${entry.isNote ? 'muted' : entry.pending > 0 ? 'pending' : 'muted'}">${entry.isNote ? '—' : formatINR(entry.pending)}</td>`;
             case 'payment_method':
@@ -489,7 +512,7 @@ export function printTransactionReport({
           }
         })
         .join('');
-      return `<tr>${cells}</tr>`;
+      return `<tr${entry.isNote ? ' class="note-row"' : ''}>${cells}</tr>`;
     })
     .join('');
 
@@ -515,7 +538,7 @@ export function printTransactionReport({
   if (headerSet.has('summary_taxable')) summaryBoxes.push({ label: 'Net Taxable', value: formatINR(totals.taxable) });
   if (headerSet.has('summary_gst')) summaryBoxes.push({ label: 'Total GST', value: formatINR(totals.gst) });
   if (headerSet.has('summary_total_value')) summaryBoxes.push({ label: isSales ? 'Total Sales' : 'Total Purchases', value: formatINR(totals.total) });
-  if (headerSet.has('summary_total_settled')) summaryBoxes.push({ label: isSales ? 'Total Received' : 'Total Paid', value: formatINR(totals.settled) });
+  if (headerSet.has('summary_total_settled')) summaryBoxes.push({ label: isSales ? 'Total Received' : 'Total Paid', value: formatINR(totals.settled), cls: 'positive' });
   if (headerSet.has('summary_outstanding')) summaryBoxes.push({ label: 'Total Pending', value: formatINR(totals.pending), cls: 'pending' });
 
   const bodyHtml = `
@@ -529,6 +552,13 @@ export function printTransactionReport({
     </table>
   `;
 
+  const pdfFilename = buildReportFilename({
+    reportName: isSales ? 'Sales-Report' : 'Purchase-Report',
+    period,
+    customRange,
+    fallbackDates: rows.map((r) => r.date),
+  });
+
   return triggerIframePrint(
     buildPrintDocumentHtml({
       title: reportTitle,
@@ -537,7 +567,8 @@ export function printTransactionReport({
       columnCount: activeColKeys.length,
       bodyHtml,
       generatedOn,
-    })
+    }),
+    pdfFilename
   );
 }
 
@@ -605,6 +636,7 @@ export function printAccountStatementReport({
     events.push({
       date: d.date,
       tier: isNote ? 2 : 1,
+      isNote,
       type: isNote ? (docType === 'DEBIT_NOTE' ? 'Debit Note' : 'Credit Note') : (isClient ? 'Invoice' : 'Purchase Bill'),
       reference: d.invoice_number || '—',
       description: isClient ? (d.work_description || '—') : (d.description || d.category || '—'),
@@ -623,13 +655,27 @@ export function printAccountStatementReport({
   for (const p of payments) {
     const isRefund = String(p.transaction_type || '').toUpperCase() === 'REFUND';
     const amt = Number(p.payment_amount ?? p.amount ?? 0);
+    const methodText = String(p.payment_method || '').trim();
+    const refText = String(p.reference_number || '').trim();
+    const notesText = String(p.notes || '').trim();
+    const refParts = [];
+    if (methodText) refParts.push(methodText);
+    if (refText && refText.toLowerCase() !== methodText.toLowerCase()) refParts.push(refText);
+    if (
+      notesText &&
+      notesText.toLowerCase() !== methodText.toLowerCase() &&
+      notesText.toLowerCase() !== refText.toLowerCase()
+    ) {
+      refParts.push(notesText);
+    }
     events.push({
       date: p.payment_date,
       tier: isRefund ? 4 : 3,
+      isPayment: true,
       type: isRefund ? (isClient ? 'Refund Paid' : 'Refund Received') : (isClient ? 'Payment Received' : 'Payment Made'),
-      reference: p.reference_number || (isClient ? p.work_ref : p.purchase_ref) || '—',
-      description: p.notes || (isRefund ? 'Refund' : 'Payment'),
-      payment_method: p.payment_method || '—',
+      reference: refParts.length > 0 ? refParts.join(' — ') : '—',
+      description: notesText || (isRefund ? 'Refund' : 'Payment'),
+      payment_method: methodText || '—',
       taxable_amount: null,
       cgst_amount: null,
       sgst_amount: null,
@@ -674,7 +720,7 @@ export function printAccountStatementReport({
           switch (k) {
             case 'date': return `<td class="nowrap">${escapeHtml(formatDate(ev.date))}</td>`;
             case 'type': return `<td class="bold">${escapeHtml(ev.type)}</td>`;
-            case 'reference': return `<td class="mono wrap-ref">${escapeHtml(ev.reference)}</td>`;
+            case 'reference': return `<td class="${ev.isPayment ? 'wrap-ref' : 'mono wrap-ref'}">${escapeHtml(ev.reference)}</td>`;
             case 'description': return `<td>${escapeHtml(ev.description)}</td>`;
             case 'payment_method': return `<td>${escapeHtml(ev.payment_method)}</td>`;
             case 'taxable_amount':
@@ -685,17 +731,17 @@ export function printAccountStatementReport({
             case 'round_off':
               return `<td class="num ${ev[k] === null ? 'muted' : ''}">${ev[k] === null ? '—' : formatINR(ev[k])}</td>`;
             case 'debit':
-              return `<td class="num">${ev.debit > 0 ? formatINR(ev.debit) : '—'}</td>`;
+              return `<td class="num ${ev.debit > 0 ? '' : 'muted'}">${ev.debit > 0 ? formatINR(ev.debit) : '—'}</td>`;
             case 'credit':
-              return `<td class="num positive">${ev.credit > 0 ? formatINR(ev.credit) : '—'}</td>`;
+              return `<td class="num ${ev.credit > 0 ? 'positive' : 'muted'}">${ev.credit > 0 ? formatINR(ev.credit) : '—'}</td>`;
             case 'balance':
-              return `<td class="num bold ${ev.balance > 0 ? 'pending' : ''}">${formatINR(ev.balance)}</td>`;
+              return `<td class="num bold balance-col ${ev.balance > 0 ? 'pending' : ''}">${formatINR(ev.balance)}</td>`;
             default:
               return '<td>—</td>';
           }
         })
         .join('');
-      return `<tr>${cells}</tr>`;
+      return `<tr${ev.isNote ? ' class="note-row"' : ''}>${cells}</tr>`;
     })
     .join('');
 
@@ -750,6 +796,14 @@ export function printAccountStatementReport({
     </table>
   `;
 
+  const pdfFilename = buildReportFilename({
+    reportName: isClient ? 'Customer-Statement' : 'Vendor-Statement',
+    partyName: partyData.name,
+    period,
+    customRange,
+    fallbackDates: events.map((ev) => ev.date),
+  });
+
   return triggerIframePrint(
     buildPrintDocumentHtml({
       title: `${reportTitle} — ${partyData.name}`,
@@ -758,7 +812,8 @@ export function printAccountStatementReport({
       columnCount: activeColKeys.length,
       bodyHtml,
       generatedOn,
-    })
+    }),
+    pdfFilename
   );
 }
 
@@ -845,13 +900,16 @@ export function printLedgerReport({
             case 'status_mode':
               return `<td>${escapeHtml(e.payment_method || e.status || '—')}</td>`;
             case 'balance':
-              return `<td class="num bold">${formatINR(e.balance)}</td>`;
+              return `<td class="num bold balance-col">${formatINR(e.balance)}</td>`;
             default:
               return '<td>—</td>';
           }
         })
         .join('');
-      return `<tr>${cells}</tr>`;
+      const isNoteRow =
+        String(e.type || '').toUpperCase().includes('NOTE') ||
+        /credit note|debit note/i.test(String(e.type_label || ''));
+      return `<tr${isNoteRow ? ' class="note-row"' : ''}>${cells}</tr>`;
     })
     .join('');
 
@@ -889,6 +947,13 @@ export function printLedgerReport({
     </table>
   `;
 
+  const pdfFilename = buildReportFilename({
+    reportName: 'Master-Ledger',
+    period,
+    customRange,
+    fallbackDates: entries.map((e) => e.date),
+  });
+
   return triggerIframePrint(
     buildPrintDocumentHtml({
       title: reportTitle,
@@ -897,7 +962,8 @@ export function printLedgerReport({
       columnCount: activeColKeys.length,
       bodyHtml,
       generatedOn,
-    })
+    }),
+    pdfFilename
   );
 }
 
@@ -1012,6 +1078,13 @@ export function printBankBookReport({
     </table>
   `;
 
+  const pdfFilename = buildReportFilename({
+    reportName: 'Bank-Book',
+    period,
+    customRange,
+    fallbackDates: chronological.map((e) => e.date),
+  });
+
   return triggerIframePrint(
     buildPrintDocumentHtml({
       title: reportTitle,
@@ -1020,7 +1093,8 @@ export function printBankBookReport({
       columnCount: activeColKeys.length,
       bodyHtml,
       generatedOn,
-    })
+    }),
+    pdfFilename
   );
 }
 
@@ -1039,6 +1113,8 @@ const EMP_COL_META = {
 export function printEmployeeReport({
   employee,
   company = null,
+  period = 'all',
+  customRange = null,
   selectedColumns = [],
   selectedHeaderKeys = [],
 }) {
@@ -1161,6 +1237,14 @@ export function printEmployeeReport({
     </table>
   `;
 
+  const pdfFilename = buildReportFilename({
+    reportName: 'Employee-Payroll',
+    partyName: employee.name,
+    period,
+    customRange,
+    fallbackDates: payments.map((p) => p.payment_date),
+  });
+
   return triggerIframePrint(
     buildPrintDocumentHtml({
       title: reportTitle,
@@ -1168,7 +1252,8 @@ export function printEmployeeReport({
       useLandscape: false,
       bodyHtml,
       generatedOn,
-    })
+    }),
+    pdfFilename
   );
 }
 
@@ -1190,6 +1275,7 @@ export function printExpensesReport({
   company = null,
   selectedColumns = null,
   periodLabel = 'Filtered Period',
+  filter = null,
   includeSummary = true,
 }) {
   if (!expenses.length) return false;
@@ -1250,6 +1336,15 @@ export function printExpensesReport({
     </table>
   `;
 
+  const quickPresets = ['all', 'today', 'week', 'month', 'quarter', 'year'];
+  const isQuick = filter && quickPresets.includes(filter.start);
+  const pdfFilename = buildReportFilename({
+    reportName: 'Expenses-Report',
+    period: isQuick ? filter.start : filter ? 'custom' : 'all',
+    customRange: !isQuick && filter ? filter : null,
+    fallbackDates: expenses.map((e) => e.date),
+  });
+
   return triggerIframePrint(
     buildPrintDocumentHtml({
       title: reportTitle,
@@ -1257,7 +1352,8 @@ export function printExpensesReport({
       useLandscape: false,
       bodyHtml,
       generatedOn,
-    })
+    }),
+    pdfFilename
   );
 }
 
@@ -1438,7 +1534,12 @@ export function printGstSummaryReport({ summary, periodLabel = '', sections = {}
             rows.length
               ? rows
                   .map(
-                    (r) => `<tr>
+                    (r) => {
+                      const isNoteRow =
+                        /credit|debit/i.test(title) ||
+                        r.document_type === 'CREDIT_NOTE' ||
+                        r.document_type === 'DEBIT_NOTE';
+                      return `<tr${isNoteRow ? ' class="note-row"' : ''}>
                       <td class="nowrap">${escapeHtml(formatDate(r.date))}</td>
                       <td class="mono wrap-ref">${escapeHtml(r.invoice_number || 'Missing')}</td>
                       <td class="party-name">${escapeHtml(r.party_name)}</td>
@@ -1450,7 +1551,8 @@ export function printGstSummaryReport({ summary, periodLabel = '', sections = {}
                       <td class="num">${formatINR(r.igst)}</td>
                       <td class="num bold">${formatINR(r.total_gst)}</td>
                       <td class="num bold">${formatINR(r.total_amount)}</td>
-                    </tr>`
+                    </tr>`;
+                    }
                   )
                   .join('')
               : `<tr><td colspan="${showGstin ? 11 : 10}" style="text-align:center;">No entries</td></tr>`
@@ -1503,6 +1605,14 @@ export function printGstSummaryReport({ summary, periodLabel = '', sections = {}
     ${sectionsHtml}
   `;
 
+  const gstPeriod = summary.period || {};
+  const pdfFilename = buildReportFilename({
+    reportName: 'GST-Report',
+    month: gstPeriod.month || null,
+    startDate: gstPeriod.startDate || null,
+    endDate: gstPeriod.endDate || null,
+  });
+
   return triggerIframePrint(
     buildPrintDocumentHtml({
       title: reportTitle,
@@ -1511,6 +1621,7 @@ export function printGstSummaryReport({ summary, periodLabel = '', sections = {}
       columnCount: 11,
       bodyHtml,
       generatedOn,
-    })
+    }),
+    pdfFilename
   );
 }

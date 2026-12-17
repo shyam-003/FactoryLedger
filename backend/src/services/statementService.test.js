@@ -197,7 +197,7 @@ describe('generateVendorStatement', () => {
     ['F', 'G', 'H', 'I', 'J', 'K'].forEach(col => {
       expect(sheet.getCell(`${col}22`).value).toBe('—');
     });
-    expect(sheet.getCell('C22').value).toBe('PMT-VPAY-000');
+    expect(sheet.getCell('C22').value).toBe('UPI');
     expect(sheet.getCell('D22').value).toBe('Payment against BILL-01');
     expect(sheet.getCell('M22').value).toBe(500);
   });
@@ -403,8 +403,8 @@ describe('generateVendorStatement', () => {
     expect(sheet.getCell('M22').value).toBe(1180);
     expect(sheet.getCell('N22').value).toBe(10620);
 
-    // Row 23 = Unallocated vendor payment: PMT prefix and "Payment made" description
-    expect(sheet.getCell('C23').value).toBe('PMT-VP-1');
+    // Row 23 = Unallocated vendor payment: shows payment method in Reference and "Payment made" description
+    expect(sheet.getCell('C23').value).toBe('NEFT');
     expect(sheet.getCell('D23').value).toBe('Payment made');
     expect(sheet.getCell('M23').value).toBe(5000);
     expect(sheet.getCell('N23').value).toBe(5620);

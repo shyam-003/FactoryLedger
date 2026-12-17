@@ -22,7 +22,7 @@ const {
 const { createOutgoingEntry } = require('../services/ledgerService');
 const { getBankBookEntries, isBankPaymentMethod } = require('../services/bankBookService');
 const { generateBankBookStatement } = require('../services/statementService');
-const { buildExportFilename } = require('../utils/exportFilename');
+const { buildReportFilename } = require('../utils/exportFilename');
 const { formatRupees, recordAuditLog } = require('../services/auditService');
 const { buildPeriodLabel } = require('../utils/exportDates');
 const logger = require('../utils/logger');
@@ -81,7 +81,12 @@ router.get('/export', async (req, res) => {
       headerFields: req.query.header_fields
     });
 
-    const filename = buildExportFilename(company.name, 'Bank Book');
+    const filename = buildReportFilename({
+      reportName: 'Bank-Book',
+      startDate,
+      endDate,
+      fallbackDates: entries.map((e) => e.date),
+    });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     await workbook.xlsx.write(res);

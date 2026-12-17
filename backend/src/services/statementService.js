@@ -5,7 +5,7 @@ const { sortInvoices, toDayKey } = require('../utils/invoiceSort');
 const FONT_NAME = 'Segoe UI';
 const COLOR_PRIMARY = '004D40'; // Zoho deep teal green
 const COLOR_GREY_LIGHT = 'F5F5F5';
-const COLOR_INCOME = '047857';
+const COLOR_INCOME = '1D4ED8';
 const COLOR_OUTGOING = 'DC2626';
 
 const BORDER_THIN = {
@@ -146,8 +146,8 @@ function applyStatusBadgeStyle(cell, statusText) {
   let bg = 'FFF3F4F6';
   let fg = 'FF374151';
   if (s === 'PAID') {
-    bg = 'FFDCFCE7'; // Light green pill (#DCFCE7)
-    fg = 'FF15803D'; // Dark green text (#15803D)
+    bg = 'FFDBEAFE'; // Soft blue pill (#DBEAFE)
+    fg = 'FF1D4ED8'; // Blue text (#1D4ED8)
   } else if (s === 'PARTIAL') {
     bg = 'FFFEF3C7'; // Soft amber pill (#FEF3C7)
     fg = 'FFB45309'; // Dark amber text (#B45309)
@@ -155,10 +155,14 @@ function applyStatusBadgeStyle(cell, statusText) {
     bg = 'FFFEE2E2'; // Soft red pill (#FEE2E2)
     fg = 'FFB91C1C'; // Dark red text (#B91C1C)
   } else if (s === 'CREDIT_NOTE' || s === 'CREDIT NOTE' || s === 'DEBIT_NOTE' || s === 'DEBIT NOTE') {
-    bg = 'FFF3E8FF'; // Soft purple pill (#F3E8FF)
-    fg = 'FF6B21A8'; // Dark purple text (#6B21A8)
+    bg = 'FFDBEAFE'; // Soft blue pill (#DBEAFE)
+    fg = 'FF1D4ED8'; // Blue text (#1D4ED8)
   }
-  cell.value = (s === 'CREDIT_NOTE' || s === 'DEBIT_NOTE' || s === 'DEBIT NOTE') ? 'CREDIT NOTE' : s;
+  cell.value = (s === 'DEBIT_NOTE' || s === 'DEBIT NOTE')
+    ? 'DEBIT NOTE'
+    : (s === 'CREDIT_NOTE' || s === 'CREDIT NOTE')
+      ? 'CREDIT NOTE'
+      : s;
   cell.font = { name: FONT_NAME, bold: true, size: 9, color: { argb: fg } };
   cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bg } };
   cell.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -182,7 +186,7 @@ function drawSummaryCard(sheet, startColIdx, endColIdx, title, value, colorType,
   const valueCell = sheet.getCell(valueRow, startColIdx);
   valueCell.value = value;
   const valueColors = {
-    positive: 'FF15803D',
+    positive: 'FF1D4ED8',
     negative: 'FFB91C1C',
     neutral: 'FF374151'
   };
@@ -196,12 +200,12 @@ function drawSummaryCard(sheet, startColIdx, endColIdx, title, value, colorType,
   valueCell.alignment = { horizontal: 'center', vertical: 'middle' };
 
   const bgColors = {
-    positive: 'FFDCFCE7', // Soft Green background
+    positive: 'FFDBEAFE', // Soft Blue background
     negative: 'FFFEE2E2', // Soft Red background
     neutral: 'FFF3F4F6'   // Soft Grey background
   };
   const borderColors = {
-    positive: 'FF86EFAC', // Soft Green border (#86EFAC)
+    positive: 'FF93C5FD', // Soft Blue border (#93C5FD)
     negative: 'FFFCA5A5', // Soft Red border (#FCA5A5)
     neutral: 'FFD1D5DB'   // Neutral Grey border (#D1D5DB)
   };
@@ -556,12 +560,29 @@ function buildStatementRows(invoices, payments, openingBalance = 0, options = {}
     });
   }
 
+  const buildPaymentReference = (payment, fallback) => {
+    const methodText = cleanText(payment.payment_method, '');
+    const refText = cleanText(payment.reference_number, '');
+    const notesText = cleanText(payment.notes, '');
+    const parts = [];
+    if (methodText) parts.push(methodText);
+    if (refText && refText.toLowerCase() !== methodText.toLowerCase()) parts.push(refText);
+    if (
+      notesText &&
+      notesText.toLowerCase() !== methodText.toLowerCase() &&
+      notesText.toLowerCase() !== refText.toLowerCase()
+    ) {
+      parts.push(notesText);
+    }
+    return parts.length > 0 ? parts.join(' — ') : fallback;
+  };
+
   for (const payment of payments) {
     if (payment.transaction_type === 'REFUND') {
       rows.push({
         date: new Date(payment.payment_date),
         type: 'Refund',
-        reference: payment.reference_number || shortRef('RFND', payment.id),
+        reference: buildPaymentReference(payment, shortRef('RFND', payment.id)),
         description: cleanText(payment.notes, 'Refund'),
         payment_method: cleanText(payment.payment_method, ''),
         taxable_amount: null,
@@ -588,7 +609,7 @@ function buildStatementRows(invoices, payments, openingBalance = 0, options = {}
     rows.push({
       date: new Date(payment.payment_date),
       type: 'Payment',
-      reference: payment.reference_number || shortRef(paymentRefPrefix, payment.id),
+      reference: buildPaymentReference(payment, shortRef(paymentRefPrefix, payment.id)),
       description: invoiceRefs ? `Payment against ${invoiceRefs}` : unallocatedPaymentDesc,
       payment_method: cleanText(payment.payment_method, ''),
       taxable_amount: null,
@@ -774,6 +795,7 @@ function generateStatement({ company, client, invoices, payments, openingBalance
         balance: entry.balance
       };
       const row = sheet.addRow(columns.map((col) => valueByKey[col.key]));
+      const isNoteEntry = entry.type === 'Credit Note' || entry.type === 'Debit Note';
 
       columns.forEach((col, idx) => {
         const cell = row.getCell(idx + 1);
@@ -797,6 +819,9 @@ function generateStatement({ company, client, invoices, payments, openingBalance
           }
         } else {
           cell.alignment = { horizontal: 'left', vertical: 'middle' };
+        }
+        if (isNoteEntry && col.key !== 'balance') {
+          cell.font = { size: 10, color: { argb: 'FF' + COLOR_INCOME } };
         }
       });
       currentRawRow++;
@@ -996,6 +1021,9 @@ function generateLedgerStatement({ company, entries, summary, periodLabel, timez
         balance: entry.balance
       };
       const row = sheet.addRow(LEDGER_COLUMNS.map((col) => valueByKey[col.key]));
+      const isNoteEntry =
+        String(entry.type || '').toUpperCase().includes('NOTE') ||
+        /credit note|debit note/i.test(String(entry.type_label || ''));
 
       LEDGER_COLUMNS.forEach((col, idx) => {
         const cell = row.getCell(idx + 1);
@@ -1023,6 +1051,9 @@ function generateLedgerStatement({ company, entries, summary, periodLabel, timez
           cell.alignment = { horizontal: 'center', vertical: 'middle' };
         } else {
           cell.alignment = { horizontal: 'left', vertical: 'middle' };
+        }
+        if (isNoteEntry && col.key !== 'balance') {
+          cell.font = { size: 10, color: { argb: 'FF' + COLOR_INCOME } };
         }
       });
       currentRawRow++;
@@ -1191,10 +1222,16 @@ function generateSalesStatement({ company, sales: rawSales, summary, periodLabel
         } else if (NUMERIC_KEYS.has(col.key)) {
           cell.numFmt = CURRENCY_FORMAT;
           cell.alignment = { horizontal: 'right', vertical: 'middle' };
+          if (!isCN && col.key === 'received_amount' && valueByKey.received_amount > 0) {
+            cell.font = { size: 10, color: { argb: 'FF' + COLOR_INCOME } };
+          }
         } else if (col.key === 'status') {
           applyStatusBadgeStyle(cell, valueByKey.status);
         } else {
           cell.alignment = { horizontal: 'left', vertical: 'middle' };
+        }
+        if (isCN && col.key !== 'status') {
+          cell.font = { size: 10, color: { argb: 'FF' + COLOR_INCOME } };
         }
       });
 
@@ -1334,7 +1371,7 @@ function generatePurchasesStatement({ company, purchases: rawPurchases, summary,
         total_amount: round2(sign * (p.total_amount || 0)),
         paid_amount: isNote ? 0 : round2(p.paid_amount || 0),
         pending_amount: isNote ? 0 : round2(p.pending_amount || 0),
-        status: isNote ? 'CREDIT_NOTE' : p.status,
+        status: isNote ? (p.document_type === 'DEBIT_NOTE' ? 'DEBIT_NOTE' : 'CREDIT_NOTE') : p.status,
         notes: cleanText(p.notes, '')
       };
 
@@ -1347,10 +1384,16 @@ function generatePurchasesStatement({ company, purchases: rawPurchases, summary,
         } else if (NUMERIC_KEYS.has(col.key)) {
           cell.numFmt = CURRENCY_FORMAT;
           cell.alignment = { horizontal: 'right', vertical: 'middle' };
+          if (!isNote && col.key === 'paid_amount' && valueByKey.paid_amount > 0) {
+            cell.font = { size: 10, color: { argb: 'FF' + COLOR_INCOME } };
+          }
         } else if (col.key === 'status') {
           applyStatusBadgeStyle(cell, valueByKey.status);
         } else {
           cell.alignment = { horizontal: 'left', vertical: 'middle' };
+        }
+        if (isNote && col.key !== 'status') {
+          cell.font = { size: 10, color: { argb: 'FF' + COLOR_INCOME } };
         }
       });
 
