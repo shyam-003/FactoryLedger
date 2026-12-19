@@ -3,7 +3,8 @@ const {
   generateCustomerStatement,
   generateVendorStatement,
   generateSalesStatement,
-  generatePurchasesStatement
+  generatePurchasesStatement,
+  generateEmployeeStatement
 } = require('./statementService');
 
 const invoice = (overrides = {}) => ({
@@ -911,5 +912,142 @@ describe('generateSalesStatement & generatePurchasesStatement GST columns', () =
     // Summary cards at row 17: Total Received = 10000 (15000 - 5000), Outstanding = 0
     expect(sheet.getCell('G17').value).toBe(10000);
     expect(sheet.getCell('I17').value).toBe(0);
+  });
+});
+
+describe('generateEmployeeStatement (Unified Running Salary Ledger)', () => {
+  test('combines monthly salary (dated 1st of month) and salary payments with separate attendance/OT columns and opening balance', () => {
+    const wb = generateEmployeeStatement({
+      company: { name: 'Art Pro Interiors', gst_number: '27ABCDE1234F1Z5', address_line1: 'Mumbai' },
+      employee: {
+        name: 'Bhuraram',
+        role: 'Supervisor',
+        phone: '9999999999',
+        base_salary: 15000,
+        salary_type: 'MONTHLY',
+        monthly_payroll: [
+          {
+            monthKey: '2020-09',
+            monthLabel: 'September 2020',
+            daysInMonth: 30,
+            dailyRate: 500,
+            workingDays: 30,
+            present: 28,
+            absent: 1,
+            halfDay: 1,
+            overtimeHours: 4,
+            overtimeEarned: 500,
+            earnedSalary: 15000,
+          },
+          {
+            monthKey: '2020-08',
+            monthLabel: 'August 2020',
+            daysInMonth: 31,
+            dailyRate: 500,
+            workingDays: 15,
+            present: 15,
+            absent: 0,
+            halfDay: 0,
+            overtimeHours: 0,
+            overtimeEarned: 0,
+            earnedSalary: 7500,
+          },
+        ],
+        salary_payments: [
+          {
+            id: 'sp-1',
+            amount_paid: 10000,
+            payment_method: 'NEFT',
+            payment_date: new Date('2020-09-15T00:00:00.000Z'),
+            notes: 'Jogaram',
+          },
+        ],
+        salary_history: [
+          {
+            id: 'sh-2',
+            salary_type: 'DAILY',
+            base_salary: 666.67,
+            effective_date: new Date('2021-01-01T00:00:00.000Z'),
+            reason: 'Annual increment',
+          },
+          {
+            id: 'sh-1',
+            salary_type: 'DAILY',
+            base_salary: 500,
+            effective_date: new Date('2020-08-17T00:00:00.000Z'),
+            reason: 'Joining salary',
+          },
+        ],
+      },
+      startDate: new Date(2020, 8, 1), // 01/09/2020 -> August 2020 (₹7,500) becomes Opening Balance
+      endDate: new Date(2020, 8, 30),
+      periodLabel: '01/09/2020 – 30/09/2020',
+      timezone: 'Asia/Kolkata',
+    });
+
+    const sheet = wb.getWorksheet('Employee Statement');
+    expect(sheet).toBeDefined();
+
+    // Locate header row dynamically
+    let headerRowIdx = -1;
+    for (let r = 1; r <= sheet.rowCount; r++) {
+      if (sheet.getCell(r, 1).value === 'Date' && sheet.getCell(r, 2).value === 'Type') {
+        headerRowIdx = r;
+        break;
+      }
+    }
+    expect(headerRowIdx).toBeGreaterThan(0);
+    expect(sheet.getCell(headerRowIdx, 4).value).toBe('Working Days');
+    expect(sheet.getCell(headerRowIdx, 5).value).toBe('Present');
+    expect(sheet.getCell(headerRowIdx, 6).value).toBe('Absent');
+    expect(sheet.getCell(headerRowIdx, 7).value).toBe('Half Day');
+    expect(sheet.getCell(headerRowIdx, 8).value).toBe('Daily Wage (₹)');
+    expect(sheet.getCell(headerRowIdx, 9).value).toBe('OT (hrs)');
+    expect(sheet.getCell(headerRowIdx, 10).value).toBe('Overtime (₹)');
+
+    // Row header+1 = Opening Balance (₹7,500 from Aug 2020)
+    expect(String(sheet.getCell(headerRowIdx + 1, 1).value)).toMatch(/Opening Balance/i);
+    expect(sheet.getCell(headerRowIdx + 1, 13).value).toBe(7500);
+
+    // Row header+2 = Monthly Salary dated 1st of September 2020
+    const salRow = headerRowIdx + 2;
+    const salDate = sheet.getCell(salRow, 1).value;
+    expect(salDate instanceof Date).toBe(true);
+    expect(salDate.getUTCDate()).toBe(1);
+    expect(salDate.getUTCMonth()).toBe(8); // September
+    expect(sheet.getCell(salRow, 2).value).toBe('Monthly Salary');
+    expect(sheet.getCell(salRow, 4).value).toBe(30);
+    expect(sheet.getCell(salRow, 5).value).toBe(28);
+    expect(sheet.getCell(salRow, 6).value).toBe(1);
+    expect(sheet.getCell(salRow, 7).value).toBe(1);
+    expect(sheet.getCell(salRow, 8).value).toBe(500);
+    expect(sheet.getCell(salRow, 9).value).toBe(4);
+    expect(sheet.getCell(salRow, 10).value).toBe(500);
+    expect(sheet.getCell(salRow, 11).value).toBe(15000);
+    expect(sheet.getCell(salRow, 13).value).toBe(22500); // 7500 + 15000
+
+    // Row header+3 = Salary Paid on 15/09/2020
+    const payRow = headerRowIdx + 3;
+    expect(sheet.getCell(payRow, 2).value).toBe('Salary Paid');
+    expect(sheet.getCell(payRow, 3).value).toBe('NEFT — Jogaram');
+    expect(sheet.getCell(payRow, 12).value).toBe(10000);
+    expect(sheet.getCell(payRow, 13).value).toBe(12500); // 22500 - 10000
+
+    // Salary History Timeline section rendered chronologically below ledger
+    let histHeaderIdx = -1;
+    for (let r = payRow + 1; r <= sheet.rowCount; r++) {
+      if (sheet.getCell(r, 1).value === 'Effective Date' && sheet.getCell(r, 3).value === 'Base Salary (₹)') {
+        histHeaderIdx = r;
+        break;
+      }
+    }
+    expect(histHeaderIdx).toBeGreaterThan(payRow);
+    expect(sheet.getCell(histHeaderIdx, 4).value).toBe('Monthly Equivalent (₹)');
+    expect(sheet.getCell(histHeaderIdx + 1, 3).value).toBe(500);
+    expect(sheet.getCell(histHeaderIdx + 1, 4).value).toBe(15000);
+    expect(sheet.getCell(histHeaderIdx + 1, 5).value).toBe('Initial Salary');
+    expect(sheet.getCell(histHeaderIdx + 2, 3).value).toBe(666.67);
+    expect(sheet.getCell(histHeaderIdx + 2, 4).value).toBe(20000);
+    expect(String(sheet.getCell(histHeaderIdx + 2, 5).value)).toMatch(/\+₹166\.67/);
   });
 });

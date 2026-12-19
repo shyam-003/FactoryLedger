@@ -571,6 +571,11 @@ export default function EmployeeDetail() {
             <div className="font-semibold text-base">
               ₹{(employee.base_salary || 0).toLocaleString('en-IN')} ({employee.salary_type === 'DAILY' ? 'Daily' : 'Monthly'})
             </div>
+            {employee.salary_type === 'DAILY' && Number(employee.base_salary || 0) > 0 && (
+              <div className="text-xs font-medium text-muted-foreground">
+                Monthly eq. <span className="text-foreground font-semibold">₹{Math.round(Number(employee.base_salary) * 30).toLocaleString('en-IN')}</span>
+              </div>
+            )}
             <div className="text-xs text-muted-foreground">
               Joined {employee.joining_date ? format(new Date(employee.joining_date), 'dd/MM/yyyy') : 'N/A'}
             </div>
@@ -781,9 +786,18 @@ export default function EmployeeDetail() {
                           <span className="font-bold text-base text-foreground">
                             ₹{rev.base_salary.toLocaleString('en-IN')}
                           </span>
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700">
-                            {rev.salary_type === 'DAILY' ? 'Daily' : 'Monthly'}
-                          </span>
+                          {rev.salary_type === 'DAILY' && Number(rev.base_salary || 0) > 0 ? (
+                            <span className="inline-flex items-center overflow-hidden rounded-md border border-border bg-background text-[11px] font-medium shadow-2xs">
+                              <span className="px-2 py-0.5 bg-muted/70 text-muted-foreground font-semibold">Daily</span>
+                              <span className="px-2 py-0.5 text-foreground font-semibold tabular-nums border-l border-border">
+                                ₹{Math.round(Number(rev.base_salary) * 30).toLocaleString('en-IN')}/mo
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-muted/70 text-muted-foreground border border-border">
+                              {rev.salary_type === 'DAILY' ? 'Daily' : 'Monthly'}
+                            </span>
+                          )}
                           {rev.isInitial ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-background border border-border text-muted-foreground">
                               Initial Salary

@@ -106,11 +106,19 @@ const EXPORT_COLUMN_PRESETS = {
     { key: 'balance', label: 'Bank Balance (₹)' }
   ],
   employee: [
-    { key: 'month', label: 'Month' },
-    { key: 'amount_paid', label: 'Amount Paid (₹)' },
-    { key: 'payment_method', label: 'Method' },
-    { key: 'payment_date', label: 'Date Paid' },
-    { key: 'notes', label: 'Notes' }
+    { key: 'date', label: 'Date' },
+    { key: 'type', label: 'Type' },
+    { key: 'particulars', label: 'Particulars / Mode' },
+    { key: 'working_days', label: 'Working Days' },
+    { key: 'present', label: 'Present' },
+    { key: 'absent', label: 'Absent' },
+    { key: 'half_day', label: 'Half Day' },
+    { key: 'daily_wage', label: 'Daily Wage (₹)' },
+    { key: 'overtime_hours', label: 'OT (hrs)' },
+    { key: 'overtime_earned', label: 'Overtime (₹)' },
+    { key: 'earned', label: 'Earned (₹)' },
+    { key: 'paid', label: 'Paid (₹)' },
+    { key: 'balance', label: 'Running Balance (₹)' }
   ]
 };
 
@@ -181,7 +189,8 @@ const EXPORT_HEADER_PRESETS = {
       title: 'Employee Details',
       fields: [
         { key: 'party_name', label: 'Employee Name', defaultOn: true },
-        { key: 'party_address', label: 'Role & Salary', defaultOn: true }
+        { key: 'party_address', label: 'Role & Salary', defaultOn: true },
+        { key: 'salary_history', label: 'Salary History Timeline', defaultOn: true }
       ]
     },
     { id: 'statement', title: 'Statement Info', fields: STATEMENT_INFO_FIELDS },
@@ -331,7 +340,9 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
     [customColumns, presetKey]
   );
   const allColumnKeys = useMemo(() => availableColumns.map((c) => c.key), [availableColumns]);
-  const storageKey = presetKey ? `factoryledger_export_cols_${presetKey}` : null;
+  const storageKey = presetKey
+    ? `factoryledger_export_cols_${presetKey === 'employee' ? 'employee_v3' : presetKey}`
+    : null;
 
   const headerPresetKey = useMemo(() => resolveHeaderPresetKey(exportPath), [exportPath]);
   const headerSections = useMemo(
@@ -347,7 +358,9 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
     () => allHeaderFields.filter((f) => f.defaultOn !== false).map((f) => f.key),
     [allHeaderFields]
   );
-  const headerStorageKey = headerPresetKey ? `factoryledger_export_header_v3_${headerPresetKey}` : null;
+  const headerStorageKey = headerPresetKey
+    ? `factoryledger_export_header_${headerPresetKey === 'employee' ? 'v4' : 'v3'}_${headerPresetKey}`
+    : null;
 
   const [selectedKeys, setSelectedKeys] = useState(() =>
     loadSavedKeys(storageKey, allColumnKeys, allColumnKeys, false)

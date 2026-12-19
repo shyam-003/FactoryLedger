@@ -176,6 +176,8 @@ function calculateMonthlyPayroll(
   let workedBaseEarned = 0;
   let overtimeEarned = 0;
   let monthlyWorkedUnits = 0;
+  let totalWorkedUnits = 0;
+  let lastDailyRate = 0;
   const missedMonthlyEntries = [];
 
   for (let d = 1; d <= daysInMonth; d++) {
@@ -191,6 +193,7 @@ function calculateMonthlyPayroll(
     const isMonthly = String(salary.salary_type || 'MONTHLY').toUpperCase() === 'MONTHLY';
     const dailyRate = getDailyRate(salary, daysInMonth, settings);
     const otHourlyRate = getOvertimeHourlyRate(dailyRate, settings);
+    lastDailyRate = dailyRate;
 
     const rec = attMap.get(dayKey);
     if (rec) {
@@ -198,10 +201,12 @@ function calculateMonthlyPayroll(
       if (rec.status === 'PRESENT') {
         present += 1;
         workedBaseEarned += dailyRate;
+        totalWorkedUnits += 1;
         if (isMonthly) monthlyWorkedUnits += 1;
       } else if (rec.status === 'OVERTIME') {
         present += 1;
         workedBaseEarned += dailyRate;
+        totalWorkedUnits += 1;
         if (isMonthly) monthlyWorkedUnits += 1;
         const hrs = Number(rec.overtime_hours || 0);
         if (hrs > 0) {
@@ -211,6 +216,7 @@ function calculateMonthlyPayroll(
       } else if (rec.status === 'HALF_DAY') {
         halfDay += 1;
         workedBaseEarned += 0.5 * dailyRate;
+        totalWorkedUnits += 0.5;
         if (isMonthly) {
           monthlyWorkedUnits += 0.5;
           missedMonthlyEntries.push({ units: 0.5, dailyRate, priority: 2 });
@@ -263,10 +269,16 @@ function calculateMonthlyPayroll(
 
   const balance = round2(earnedSalary - paidSalary);
 
+  const effectiveDailyRate =
+    totalWorkedUnits > 0
+      ? round2(workedBaseEarned / totalWorkedUnits)
+      : round2(lastDailyRate);
+
   return {
     monthKey,
     monthLabel: formatMonthLabel(monthKey),
     daysInMonth,
+    dailyRate: effectiveDailyRate,
     eligibleDays,
     workingDays,
     present,

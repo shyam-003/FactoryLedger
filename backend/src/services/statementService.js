@@ -1424,193 +1424,450 @@ function generatePurchasesStatement({ company, purchases: rawPurchases, summary,
   return workbook;
 }
 
-function generateEmployeeStatement({ company, employee, timezone, columns: selectedColumns, headerFields }) {
+function generateEmployeeStatement({
+  company,
+  employee,
+  startDate = null,
+  endDate = null,
+  periodLabel = 'All Time',
+  timezone,
+  columns: selectedColumns,
+  headerFields
+}) {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'FactoryLedger';
   workbook.created = new Date();
 
-  const sheet = workbook.addWorksheet('Employee Report');
+  const sheet = workbook.addWorksheet('Employee Statement');
   sheet.views = [{ showGridLines: false }];
 
-  const ALL_SAL_COLUMNS = [
-    { header: 'Month', key: 'month', width: 15 },
-    { header: 'Amount Paid (₹)', key: 'amount_paid', width: 22 },
-    { header: 'Method', key: 'payment_method', width: 18 },
-    { header: 'Date Paid', key: 'payment_date', width: 18 },
-    { header: 'Notes', key: 'notes', width: 35 }
+  const ALL_EMP_COLUMNS = [
+    { header: 'Date', key: 'date', width: 13 },
+    { header: 'Type', key: 'type', width: 16 },
+    { header: 'Particulars / Mode', key: 'particulars', width: 28 },
+    { header: 'Working Days', key: 'working_days', width: 13 },
+    { header: 'Present', key: 'present', width: 10 },
+    { header: 'Absent', key: 'absent', width: 10 },
+    { header: 'Half Day', key: 'half_day', width: 10 },
+    { header: 'Daily Wage (₹)', key: 'daily_wage', width: 15 },
+    { header: 'OT (hrs)', key: 'overtime_hours', width: 11 },
+    { header: 'Overtime (₹)', key: 'overtime_earned', width: 15 },
+    { header: 'Earned (₹)', key: 'earned', width: 16 },
+    { header: 'Paid (₹)', key: 'paid', width: 16 },
+    { header: 'Running Balance (₹)', key: 'balance', width: 19 }
   ];
-  const SAL_COLUMNS = selectActiveColumns(ALL_SAL_COLUMNS, selectedColumns);
-  const monthlyPayroll = [...(employee.monthly_payroll || [])].reverse(); // chronological ASC
-  const layoutCols = monthlyPayroll.length > 0 ? Math.max(SAL_COLUMNS.length, 9) : SAL_COLUMNS.length;
+  const EMP_COLUMNS = selectActiveColumns(ALL_EMP_COLUMNS, selectedColumns);
+  const layoutCols = Math.max(EMP_COLUMNS.length, 6);
 
-  const SHEET_COLUMN_WIDTHS = [15, 22, 18, 18, 35, 14, 14, 14, 25];
-  for (let idx = 0; idx < layoutCols; idx++) {
-    sheet.getColumn(idx + 1).width = SAL_COLUMNS[idx]?.width || SHEET_COLUMN_WIDTHS[idx] || 16;
+  EMP_COLUMNS.forEach((col, idx) => {
+    sheet.getColumn(idx + 1).width = col.width;
+  });
+
+  const formatDayKeyUtc = (val) => {
+    if (!val) return null;
+    if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}/.test(val.trim())) {
+      return val.trim().slice(0, 10);
+    }
+    const d = val instanceof Date ? val : new Date(val);
+    if (Number.isNaN(d.getTime())) return null;
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+  };
+
+  const formatLocalDayKey = (val) => {
+    if (!val) return null;
+    const d = val instanceof Date ? val : new Date(val);
+    if (Number.isNaN(d.getTime())) return null;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+
+  const formatPaymentParticulars = (p) => {
+    const method = cleanText(p.payment_method, '');
+    const notes = cleanText(p.notes, '');
+    const parts = [];
+    if (method) parts.push(method);
+    if (notes && notes.toLowerCase() !== method.toLowerCase()) parts.push(notes);
+    return parts.length > 0 ? parts.join(' — ') : 'Payment';
+  };
+
+  // Build unified chronological ledger: Monthly Salary dated 1st of month, Salary Paid on payment_date
+  const allEvents = [];
+  for (const m of (employee.monthly_payroll || [])) {
+    const earned = round2(m.earnedSalary || 0);
+    const hasActivity = (m.workingDays || 0) > 0 || earned > 0;
+    if (!hasActivity || !m.monthKey) continue;
+    const dayKey = `${m.monthKey}-01`;
+    const leaveNote = m.sanctionedLeaveDays > 0 ? ` · ${m.sanctionedLeaveDays} Paid Leave` : '';
+    const [mYear, mMon] = String(m.monthKey).split('-').map(Number);
+    const totalDaysInMonth = Number(
+      m.daysInMonth ?? (mYear && mMon ? new Date(Date.UTC(mYear, mMon, 0)).getUTCDate() : 0)
+    );
+    const workedUnits = Number(m.present ?? 0) + 0.5 * Number(m.halfDay ?? 0);
+    const dailyWage =
+      m.dailyRate !== undefined && m.dailyRate !== null
+        ? round2(m.dailyRate)
+        : workedUnits > 0
+          ? round2(Number(m.baseEarned ?? earned) / workedUnits)
+          : 0;
+    allEvents.push({
+      dayKey,
+      date: new Date(`${dayKey}T00:00:00.000Z`),
+      tier: 1,
+      isSalary: true,
+      type: 'Monthly Salary',
+      particulars: `${m.monthLabel || m.monthKey}${leaveNote}`,
+      working_days: totalDaysInMonth,
+      present: Number(m.present ?? 0),
+      absent: Number(m.absent ?? 0),
+      half_day: Number(m.halfDay ?? 0),
+      daily_wage: dailyWage,
+      overtime_hours: round2(m.overtimeHours ?? 0),
+      overtime_earned: round2(m.overtimeEarned ?? 0),
+      earned,
+      paid: 0
+    });
+  }
+
+  for (const p of (employee.salary_payments || [])) {
+    const dayKey = formatDayKeyUtc(p.payment_date);
+    if (!dayKey) continue;
+    allEvents.push({
+      dayKey,
+      date: new Date(p.payment_date),
+      tier: 2,
+      isSalary: false,
+      type: 'Salary Paid',
+      particulars: formatPaymentParticulars(p),
+      working_days: null,
+      present: null,
+      absent: null,
+      half_day: null,
+      daily_wage: null,
+      overtime_hours: null,
+      overtime_earned: null,
+      earned: 0,
+      paid: round2(p.amount_paid || 0)
+    });
+  }
+
+  allEvents.sort((a, b) => {
+    if (a.dayKey !== b.dayKey) return a.dayKey.localeCompare(b.dayKey);
+    return a.tier - b.tier;
+  });
+
+  const startDayKey = formatLocalDayKey(startDate);
+  const endDayKey = formatLocalDayKey(endDate);
+
+  let openingBalance = 0;
+  const visibleEvents = [];
+  for (const ev of allEvents) {
+    if (startDayKey && ev.dayKey < startDayKey) {
+      openingBalance = round2(openingBalance + ev.earned - ev.paid);
+      continue;
+    }
+    if (endDayKey && ev.dayKey > endDayKey) continue;
+    visibleEvents.push(ev);
+  }
+
+  let running = openingBalance;
+  const sums = {
+    present: 0,
+    absent: 0,
+    half_day: 0,
+    overtime_hours: 0,
+    overtime_earned: 0,
+    earned: 0,
+    paid: 0
+  };
+  for (const ev of visibleEvents) {
+    running = round2(running + ev.earned - ev.paid);
+    ev.balance = running;
+    if (ev.isSalary) {
+      sums.present += ev.present;
+      sums.absent += ev.absent;
+      sums.half_day += ev.half_day;
+      sums.overtime_hours = round2(sums.overtime_hours + ev.overtime_hours);
+      sums.overtime_earned = round2(sums.overtime_earned + ev.overtime_earned);
+    }
+    sums.earned = round2(sums.earned + ev.earned);
+    sums.paid = round2(sums.paid + ev.paid);
   }
 
   const employeeDetails = {
     name: cleanText(employee.name),
-    address: `Role: ${cleanText(employee.role)}  •  Salary Type: ${employee.salary_type || '—'}`
+    address: [
+      employee.role ? `Role: ${cleanText(employee.role)}` : null,
+      employee.phone ? `Phone: ${cleanText(employee.phone)}` : null,
+      `Base Salary: ₹${round2(employee.base_salary || 0).toLocaleString('en-IN')} / ${employee.salary_type || 'MONTHLY'}`
+    ].filter(Boolean).join('  •  ')
   };
 
   const { summaryStartRow } = drawHeaderAndDetails(
-    sheet, 'EMPLOYEE STATEMENT', company, 'Employee', employeeDetails, 'All Time', layoutCols, timezone, headerFields
+    sheet, 'EMPLOYEE SALARY STATEMENT', company, 'Employee', employeeDetails, periodLabel || 'All Time', layoutCols, timezone, headerFields
   );
-
-  const totalEarned = round2(employee.total_earned || 0);
-  const totalPaidVal = round2(employee.total_paid || 0);
-  const netBalance = round2(totalEarned - totalPaidVal);
 
   const summaryCards = filterSummaryCards([
     { key: 'summary_base_salary', title: 'Base Salary', value: round2(employee.base_salary || 0), colorType: 'neutral' },
-    { key: 'summary_total_earned', title: 'Total Earned', value: totalEarned, colorType: 'neutral' },
-    { key: 'summary_total_paid', title: 'Total Paid', value: totalPaidVal, colorType: 'positive' },
+    { key: 'summary_total_earned', title: 'Total Earned', value: sums.earned, colorType: 'neutral' },
+    { key: 'summary_total_paid', title: 'Total Paid', value: sums.paid, colorType: 'positive' },
     {
       key: 'summary_net_balance',
-      title: netBalance >= 0 ? 'Pending Salary' : 'Advance Paid',
-      value: Math.abs(netBalance),
-      colorType: netBalance > 0 ? 'negative' : 'positive'
+      title: running >= 0 ? 'Closing Due' : 'Advance Balance',
+      value: Math.abs(running),
+      colorType: running > 0 ? 'negative' : 'positive'
     }
   ], headerFields);
   const summaryEndRow = drawSummaryCards(sheet, summaryCards, layoutCols, summaryStartRow);
 
   let cursor = summaryEndRow !== null ? summaryEndRow + 2 : summaryStartRow;
 
-  // --- Salary Payment History ---
-  const NUMERIC_KEYS = new Set(['amount_paid']);
+  const CURRENCY_KEYS = new Set(['daily_wage', 'overtime_earned', 'earned', 'paid', 'balance']);
+  const COUNT_KEYS = new Set(['working_days', 'present', 'absent', 'half_day', 'overtime_hours']);
 
-  cursor = drawSectionHeader(sheet, cursor, 'SALARY PAYMENT HISTORY', SAL_COLUMNS.length);
-  const salHeaderRowNumber = cursor;
-  const salHeaderRow = sheet.getRow(salHeaderRowNumber);
-  SAL_COLUMNS.forEach((c, idx) => {
-    salHeaderRow.getCell(idx + 1).value = c.header;
+  const headerRowNumber = cursor;
+  const headerRow = sheet.getRow(headerRowNumber);
+  EMP_COLUMNS.forEach((c, idx) => {
+    headerRow.getCell(idx + 1).value = c.header;
   });
   cursor++;
 
-  const payments = employee.salary_payments || [];
-  let totalSalaryPaid = 0;
-  if (payments.length === 0) {
-    const emptyRow = sheet.getRow(cursor);
-    if (SAL_COLUMNS.length > 1) {
-      sheet.mergeCells(`A${cursor}:${String.fromCharCode(64 + SAL_COLUMNS.length)}${cursor}`);
+  if (startDayKey && EMP_COLUMNS.some((c) => c.key === 'balance')) {
+    const openRow = sheet.getRow(cursor);
+    EMP_COLUMNS.forEach((col, idx) => {
+      const cell = openRow.getCell(idx + 1);
+      if (idx === 0) {
+        cell.value = `Opening Balance Brought Forward (before ${formatExcelDate(startDate, timezone)})`;
+      } else if (col.key === 'balance') {
+        cell.value = openingBalance;
+        cell.numFmt = CURRENCY_FORMAT;
+        cell.alignment = { horizontal: 'right', vertical: 'middle' };
+        cell.font = { size: 10, bold: true, color: { argb: openingBalance > 0 ? 'FF' + COLOR_OUTGOING : 'FF' + COLOR_INCOME } };
+      } else {
+        cell.value = '';
+      }
+    });
+    const balIdx = EMP_COLUMNS.findIndex((c) => c.key === 'balance');
+    if (balIdx > 1) {
+      safeMergeRow(sheet, cursor, 1, balIdx);
     }
-    emptyRow.getCell(1).value = 'No salary payments recorded';
+    openRow.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+      if (colNumber <= EMP_COLUMNS.length) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFF6FF' } };
+        if (!cell.font) cell.font = { name: FONT_NAME, bold: true, size: 10 };
+      }
+    });
+    cursor++;
+  }
+
+  if (visibleEvents.length === 0) {
+    const emptyRow = sheet.getRow(cursor);
+    if (EMP_COLUMNS.length > 1) {
+      safeMergeRow(sheet, cursor, 1, EMP_COLUMNS.length);
+    }
+    emptyRow.getCell(1).value = 'No salary or payment entries in this period';
     emptyRow.getCell(1).alignment = { horizontal: 'center' };
     emptyRow.getCell(1).font = { name: FONT_NAME, italic: true, color: { argb: 'FF6B7280' } };
     cursor++;
   } else {
-    for (const p of payments) {
+    for (const ev of visibleEvents) {
       const valueByKey = {
-        month: cleanText(p.month),
-        amount_paid: p.amount_paid,
-        payment_method: cleanText(p.payment_method),
-        payment_date: toExcelDate(p.payment_date, timezone),
-        notes: cleanText(p.notes, '')
+        date: toExcelDate(ev.date, timezone),
+        type: ev.type,
+        particulars: ev.particulars,
+        working_days: ev.working_days === null ? '—' : ev.working_days,
+        present: ev.present === null ? '—' : ev.present,
+        absent: ev.absent === null ? '—' : ev.absent,
+        half_day: ev.half_day === null ? '—' : ev.half_day,
+        daily_wage: ev.daily_wage === null ? '—' : ev.daily_wage,
+        overtime_hours: ev.overtime_hours === null ? '—' : ev.overtime_hours,
+        overtime_earned: ev.overtime_earned === null ? '—' : ev.overtime_earned,
+        earned: ev.earned > 0 ? ev.earned : '—',
+        paid: ev.paid > 0 ? ev.paid : '—',
+        balance: ev.balance
       };
+
       const row = sheet.getRow(cursor);
-      SAL_COLUMNS.forEach((col, idx) => {
+      EMP_COLUMNS.forEach((col, idx) => {
         const cell = row.getCell(idx + 1);
-        cell.value = valueByKey[col.key];
-        if (col.key === 'payment_date') {
+        const val = valueByKey[col.key];
+        cell.value = val;
+
+        if (col.key === 'date') {
           cell.numFmt = DATE_FORMAT;
-        } else if (col.key === 'amount_paid') {
-          cell.numFmt = CURRENCY_FORMAT;
-          cell.alignment = { horizontal: 'right', vertical: 'middle' };
+          cell.alignment = { horizontal: 'left', vertical: 'middle' };
+        } else if (COUNT_KEYS.has(col.key)) {
+          if (typeof val === 'number') {
+            cell.alignment = { horizontal: 'right', vertical: 'middle' };
+          } else {
+            cell.alignment = { horizontal: 'center', vertical: 'middle' };
+            cell.font = { size: 10, color: { argb: 'FF9CA3AF' } };
+          }
+        } else if (CURRENCY_KEYS.has(col.key)) {
+          if (typeof val === 'number') {
+            cell.numFmt = CURRENCY_FORMAT;
+            cell.alignment = { horizontal: 'right', vertical: 'middle' };
+            if (col.key === 'paid') {
+              cell.font = { size: 10, bold: true, color: { argb: 'FF' + COLOR_INCOME } };
+            } else if (col.key === 'balance') {
+              cell.font = {
+                size: 10,
+                bold: true,
+                color: { argb: val > 0 ? 'FF' + COLOR_OUTGOING : val < 0 ? 'FF' + COLOR_INCOME : 'FF111827' }
+              };
+            }
+          } else {
+            cell.alignment = { horizontal: 'center', vertical: 'middle' };
+            cell.font = { size: 10, color: { argb: 'FF9CA3AF' } };
+          }
         } else {
           cell.alignment = { horizontal: 'left', vertical: 'middle' };
         }
       });
-
-      totalSalaryPaid += p.amount_paid || 0;
       cursor++;
     }
 
-    // Salary Payment Totals Row
+    const totalByKey = {
+      present: sums.present,
+      absent: sums.absent,
+      half_day: sums.half_day,
+      overtime_hours: sums.overtime_hours,
+      overtime_earned: sums.overtime_earned,
+      earned: sums.earned,
+      paid: sums.paid,
+      balance: running
+    };
     const totalRow = sheet.getRow(cursor);
-    SAL_COLUMNS.forEach((col, idx) => {
-      totalRow.getCell(idx + 1).value = col.key === 'amount_paid' ? round2(totalSalaryPaid) : '';
+    EMP_COLUMNS.forEach((col, idx) => {
+      totalRow.getCell(idx + 1).value = col.key in totalByKey ? totalByKey[col.key] : '';
     });
-    styleTotalRow(sheet, totalRow, SAL_COLUMNS, NUMERIC_KEYS);
+    styleTotalRow(sheet, totalRow, EMP_COLUMNS, CURRENCY_KEYS);
+    EMP_COLUMNS.forEach((col, idx) => {
+      if (COUNT_KEYS.has(col.key)) {
+        totalRow.getCell(idx + 1).alignment = { horizontal: 'right', vertical: 'middle' };
+      }
+    });
     cursor++;
   }
 
-  const tableRowCount = cursor - salHeaderRowNumber - 1;
-  applyPremiumTableStyle(sheet, salHeaderRowNumber, SAL_COLUMNS.length, tableRowCount);
+  const rowCount = cursor - headerRowNumber - 1;
+  applyPremiumTableStyle(sheet, headerRowNumber, EMP_COLUMNS.length, rowCount);
 
-  // --- Monthly Attendance & Salary Earned Breakdown ---
-  if (monthlyPayroll.length > 0) {
+  // Optional Salary History Timeline section (chronological ASC)
+  const parsedHeaders = parseHeaderFields(headerFields);
+  const showSalaryHistory = parsedHeaders === null || parsedHeaders.has('salary_history');
+  const salaryTimelineAsc = [...(employee.salary_history || [])]
+    .map((rev) => ({
+      ...rev,
+      dayKey: formatDayKeyUtc(rev.effective_date)
+    }))
+    .filter((rev) => Boolean(rev.dayKey))
+    .sort((a, b) => {
+      if (a.dayKey !== b.dayKey) return a.dayKey.localeCompare(b.dayKey);
+      return new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime();
+    });
+
+  if (showSalaryHistory && salaryTimelineAsc.length > 0) {
     cursor += 2;
-    const PAYROLL_COLS = [
-      { header: 'Month', key: 'monthLabel' },
-      { header: 'Present', key: 'present' },
-      { header: 'Absent', key: 'absent' },
-      { header: 'Half Days', key: 'halfDay' },
-      { header: 'OT (hrs)', key: 'overtimeHours' },
-      { header: 'Paid Leave', key: 'sanctionedLeaveDays' },
-      { header: 'Earned (₹)', key: 'earnedSalary' },
-      { header: 'Paid (₹)', key: 'paidSalary' },
-      { header: 'Balance (₹)', key: 'balance' }
+    const HIST_COLS = [
+      { header: 'Effective Date', key: 'effective_date' },
+      { header: 'Salary Type', key: 'salary_type' },
+      { header: 'Base Salary (₹)', key: 'base_salary' },
+      { header: 'Monthly Equivalent (₹)', key: 'monthly_equivalent' },
+      { header: 'Revision / Change', key: 'change' },
+      { header: 'Reason / Notes', key: 'reason' }
     ];
-    const PAYROLL_CURRENCY = new Set(['earnedSalary', 'paidSalary', 'balance']);
-
-    cursor = drawSectionHeader(sheet, cursor, 'MONTHLY ATTENDANCE & SALARY EARNED', PAYROLL_COLS.length);
-    const mpHeaderRowNumber = cursor;
-    const mpHeaderRow = sheet.getRow(mpHeaderRowNumber);
-    PAYROLL_COLS.forEach((c, idx) => {
-      mpHeaderRow.getCell(idx + 1).value = c.header;
+    cursor = drawSectionHeader(sheet, cursor, `SALARY HISTORY TIMELINE (${salaryTimelineAsc.length})`, Math.max(HIST_COLS.length, EMP_COLUMNS.length));
+    const histHeaderRowNumber = cursor;
+    const histHeaderRow = sheet.getRow(histHeaderRowNumber);
+    HIST_COLS.forEach((c, idx) => {
+      histHeaderRow.getCell(idx + 1).value = c.header;
     });
     cursor++;
 
-    let sumEarned = 0;
-    let sumPaid = 0;
-    for (const m of monthlyPayroll) {
-      const bal = round2((m.earnedSalary || 0) - (m.paidSalary || 0));
-      sumEarned = round2(sumEarned + (m.earnedSalary || 0));
-      sumPaid = round2(sumPaid + (m.paidSalary || 0));
-      const row = sheet.getRow(cursor);
-      const vals = {
-        monthLabel: m.monthLabel || m.monthKey,
-        present: m.present || 0,
-        absent: m.absent || 0,
-        halfDay: m.halfDay || 0,
-        overtimeHours: m.overtimeHours || 0,
-        sanctionedLeaveDays: m.sanctionedLeaveDays || 0,
-        earnedSalary: round2(m.earnedSalary || 0),
-        paidSalary: round2(m.paidSalary || 0),
-        balance: bal
-      };
-      PAYROLL_COLS.forEach((col, idx) => {
-        const cell = row.getCell(idx + 1);
-        cell.value = vals[col.key];
-        if (PAYROLL_CURRENCY.has(col.key)) {
-          cell.numFmt = CURRENCY_FORMAT;
-          cell.alignment = { horizontal: 'right', vertical: 'middle' };
-        } else if (col.key === 'monthLabel') {
-          cell.alignment = { horizontal: 'left', vertical: 'middle' };
+    salaryTimelineAsc.forEach((rev, idx) => {
+      const prev = idx > 0 ? salaryTimelineAsc[idx - 1] : null;
+      const isDaily = String(rev.salary_type || '').toUpperCase() === 'DAILY';
+      const approxMonthly = isDaily
+        ? Math.round(Number(rev.base_salary || 0) * 30)
+        : round2(rev.base_salary || 0);
+      let changeText = 'Initial Salary';
+      let changeColor = 'FF6B7280';
+      if (prev) {
+        if (prev.salary_type !== rev.salary_type) {
+          changeText = `Switched from ${prev.salary_type === 'DAILY' ? 'Daily' : 'Monthly'}`;
+          changeColor = 'FF' + COLOR_INCOME;
         } else {
-          cell.alignment = { horizontal: 'center', vertical: 'middle' };
+          const delta = round2(Number(rev.base_salary || 0) - Number(prev.base_salary || 0));
+          if (delta === 0) {
+            changeText = 'No Change';
+          } else {
+            const pct = Number(prev.base_salary || 0) > 0
+              ? Math.round((delta / Number(prev.base_salary)) * 1000) / 10
+              : null;
+            changeText = `${delta > 0 ? '+' : '-'}₹${Math.abs(delta).toLocaleString('en-IN')}${pct !== null ? ` (${delta > 0 ? '+' : ''}${pct}%)` : ''}`;
+            changeColor = delta > 0 ? 'FF' + COLOR_INCOME : 'FF' + COLOR_OUTGOING;
+          }
         }
-      });
+      }
+
+      const row = sheet.getRow(cursor);
+      const cDate = row.getCell(1);
+      cDate.value = toExcelDate(rev.effective_date, timezone);
+      cDate.numFmt = DATE_FORMAT;
+      cDate.alignment = { horizontal: 'left', vertical: 'middle' };
+
+      const cType = row.getCell(2);
+      cType.value = isDaily ? 'Daily' : 'Monthly';
+      cType.alignment = { horizontal: 'left', vertical: 'middle' };
+
+      const cBase = row.getCell(3);
+      cBase.value = round2(rev.base_salary || 0);
+      cBase.numFmt = CURRENCY_FORMAT;
+      cBase.alignment = { horizontal: 'right', vertical: 'middle' };
+      cBase.font = { size: 10, bold: true };
+
+      const cMonthly = row.getCell(4);
+      cMonthly.value = approxMonthly;
+      cMonthly.numFmt = CURRENCY_FORMAT;
+      cMonthly.alignment = { horizontal: 'right', vertical: 'middle' };
+      cMonthly.font = { size: 10, bold: true };
+
+      const cChange = row.getCell(5);
+      cChange.value = changeText;
+      cChange.alignment = { horizontal: 'left', vertical: 'middle' };
+      cChange.font = { size: 10, bold: true, color: { argb: changeColor } };
+
+      const cReason = row.getCell(6);
+      cReason.value = cleanText(rev.reason, '—');
+      cReason.alignment = { horizontal: 'left', vertical: 'middle' };
+
       cursor++;
-    }
-
-    const mpTotalRow = sheet.getRow(cursor);
-    PAYROLL_COLS.forEach((col, idx) => {
-      const cell = mpTotalRow.getCell(idx + 1);
-      if (col.key === 'monthLabel') cell.value = 'TOTAL';
-      else if (col.key === 'earnedSalary') cell.value = sumEarned;
-      else if (col.key === 'paidSalary') cell.value = sumPaid;
-      else if (col.key === 'balance') cell.value = round2(sumEarned - sumPaid);
-      else cell.value = '';
     });
-    styleTotalRow(sheet, mpTotalRow, PAYROLL_COLS, PAYROLL_CURRENCY);
-    cursor++;
 
-    const mpRowCount = cursor - mpHeaderRowNumber - 1;
-    applyPremiumTableStyle(sheet, mpHeaderRowNumber, PAYROLL_COLS.length, mpRowCount);
+    const histRowCount = cursor - histHeaderRowNumber - 1;
+    // Style history table without overriding the primary ledger's autoFilter or frozen pane
+    const hHeader = sheet.getRow(histHeaderRowNumber);
+    hHeader.height = 24;
+    for (let c = 1; c <= HIST_COLS.length; c++) {
+      const cell = hHeader.getCell(c);
+      cell.font = { name: FONT_NAME, bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLOR_PRIMARY } };
+      cell.border = BORDER_THIN;
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    }
+    for (let r = histHeaderRowNumber + 1; r <= histHeaderRowNumber + histRowCount; r++) {
+      const row = sheet.getRow(r);
+      row.height = 20;
+      const bg = r % 2 === 0 ? 'FFF9F9F9' : 'FFFFFFFF';
+      for (let c = 1; c <= HIST_COLS.length; c++) {
+        const cell = row.getCell(c);
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bg } };
+        cell.border = BORDER_THIN;
+        cell.font = { ...(cell.font || {}), name: FONT_NAME, size: 10 };
+      }
+    }
   }
 
-  applyPremiumPageSetupAndFooter(sheet, layoutCols, cursor - 1, 'EMPLOYEE STATEMENT', timezone, salHeaderRowNumber);
+  applyPremiumPageSetupAndFooter(sheet, layoutCols, cursor - 1, 'EMPLOYEE SALARY STATEMENT', timezone, headerRowNumber);
 
   return workbook;
 }

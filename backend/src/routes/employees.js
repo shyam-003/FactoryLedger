@@ -4,6 +4,7 @@ const { auth, isOwner } = require('../middleware/auth');
 const { generateEmployeeStatement } = require('../services/statementService');
 const { buildReportFilename } = require('../utils/exportFilename');
 const { buildDateRange } = require('../utils/dateFilter');
+const { buildPeriodLabel } = require('../utils/exportDates');
 const { parseAmount, round2 } = require('../utils/amount');
 const {
   toUtcDateOnly,
@@ -143,23 +144,32 @@ router.get('/:id/export', async (req, res) => {
     const payrollSettings = extractPayrollSettings(company);
     const enriched = enrichEmployee(emp, null, payrollSettings);
 
+    const { startDate, endDate } = period === 'custom'
+      ? buildDateRange('custom', start, end)
+      : buildDateRange(period);
+    const periodLabel = buildPeriodLabel(period, startDate, endDate, tz);
+
     const workbook = generateEmployeeStatement({
       company,
       employee: enriched,
+      startDate,
+      endDate,
+      periodLabel,
       timezone: tz,
       columns: req.query.columns,
       headerFields: req.query.header_fields
     });
 
-    const { startDate, endDate } = period === 'custom'
-      ? buildDateRange('custom', start, end)
-      : buildDateRange(period);
+    const fallbackDates = [
+      ...(enriched.monthly_payroll || []).map((m) => `${m.monthKey}-01`),
+      ...(emp.salary_payments || []).map((p) => p.payment_date),
+    ];
     const filename = buildReportFilename({
       reportName: 'Employee-Payroll',
       partyName: emp.name,
       startDate,
       endDate,
-      fallbackDates: (emp.salary_payments || []).map((p) => p.payment_date),
+      fallbackDates,
     });
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
