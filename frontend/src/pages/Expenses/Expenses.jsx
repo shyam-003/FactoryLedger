@@ -10,8 +10,9 @@ import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import api from '../../lib/api';
 import { isValidDecimalInput } from '../../utils/amount';
-import { formatDate } from '../../utils/date';
+import { formatDate, getIndiaTodayIso } from '../../utils/date';
 import { exportExpenses } from '../../utils/exportExcel';
+import { resolveFilterToExactPeriodLabel } from '../../utils/reportFilename';
 import { EXPENSE_COLUMNS, printExpensesReport } from '../../utils/transactionPrintReport';
 
 const EXPENSE_COLS_STORAGE_KEY = 'factoryledger_export_cols_expenses';
@@ -31,20 +32,7 @@ function loadSavedExpenseCols() {
 }
 
 function getExpensePeriodLabel(filter, categoryFilter) {
-  const labels = {
-    all: 'All Time',
-    today: 'Today',
-    week: 'This Week',
-    month: 'This Month',
-    quarter: 'This Quarter',
-    year: 'This Financial Year',
-  };
-  let base = labels[filter?.start] || 'Filtered Period';
-  if (!labels[filter?.start] && (filter?.start || filter?.end)) {
-    const s = filter?.start ? formatDate(filter.start) : '';
-    const e = filter?.end ? formatDate(filter.end) : '';
-    base = s && e ? `${s} – ${e}` : s ? `From ${s}` : `Up to ${e}`;
-  }
+  const base = resolveFilterToExactPeriodLabel(filter);
   return categoryFilter ? `${base} · ${categoryFilter}` : base;
 }
 
@@ -67,12 +55,12 @@ export default function Expenses() {
   const [editingExp, setEditingExp] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const role = localStorage.getItem('role');
-  const today = new Date().toISOString().split('T')[0];
+  const today = getIndiaTodayIso();
   const [formData, setFormData] = useState({
     title: '',
     amount: '',
     payment_method: 'CASH',
-    date: new Date().toISOString().split('T')[0],
+    date: getIndiaTodayIso(),
     category: '',
     notes: ''
   });
@@ -86,6 +74,7 @@ export default function Expenses() {
   });
 
   const fetchExpenses = async () => {
+    setLoading(true);
     try {
       const query = new URLSearchParams(filter).toString();
       const resp = await api.get(`/expenses?${query}`);
@@ -108,7 +97,7 @@ export default function Expenses() {
       await api.post('/expenses', formData);
       toast.success('Expense saved successfully.');
       setIsModalOpen(false);
-      setFormData({ title: '', amount: '', payment_method: 'CASH', date: new Date().toISOString().split('T')[0], category: '', notes: '' });
+      setFormData({ title: '', amount: '', payment_method: 'CASH', date: getIndiaTodayIso(), category: '', notes: '' });
       fetchExpenses();
     } catch (e) {
       console.error(e);

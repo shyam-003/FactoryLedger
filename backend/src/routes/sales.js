@@ -2,7 +2,7 @@ const express = require('express');
 const { format } = require('date-fns');
 const prisma = require('../db');
 const { auth } = require('../middleware/auth');
-const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
+const { buildDateRange, applyDateFilter, handleDateRangeError } = require('../utils/dateFilter');
 const {
   AllocationError,
   receivePayment,
@@ -16,6 +16,7 @@ const { buildPeriodLabel } = require('../utils/exportDates');
 const { AMOUNT_EPSILON, parseAmount, round2 } = require('../utils/amount');
 const { calculateTaxBreakdown } = require('../utils/tax');
 const { sortInvoices } = require('../utils/invoiceSort');
+const { buildSalesSummary, listSales, parseRegisterPagination } = require('../services/invoiceRegisterService');
 const { computeDiff, formatRupees, recordAuditLog } = require('../services/auditService');
 
 const SALE_AUDIT_FIELDS = [
@@ -32,77 +33,20 @@ const SALE_AUDIT_FIELDS = [
   { key: 'notes', label: 'Notes' }
 ];
 
-const buildSalesSummary = (sales) => {
-  const summary = sales.reduce((acc, sale) => {
-    const isCN = sale.document_type === 'CREDIT_NOTE';
-    const sign = isCN ? -1 : 1;
-    const taxable = sale.taxable_amount || sale.total_amount || 0;
-    const cgst = sale.cgst_amount || 0;
-    const sgst = sale.sgst_amount || 0;
-    const igst = sale.igst_amount || 0;
-    acc.totalTaxable = round2(acc.totalTaxable + sign * taxable);
-    acc.totalCgst = round2(acc.totalCgst + sign * cgst);
-    acc.totalSgst = round2(acc.totalSgst + sign * sgst);
-    acc.totalIgst = round2(acc.totalIgst + sign * igst);
-    acc.totalGst = round2(acc.totalGst + sign * (cgst + sgst + igst));
-    acc.totalTransport = round2(acc.totalTransport + sign * (sale.transport_amount || 0));
-    acc.totalRoundOff = round2(acc.totalRoundOff + sign * (sale.round_off || 0));
-    acc.totalSales = round2(acc.totalSales + sign * (sale.total_amount || 0));
-    acc.totalReceived = round2(acc.totalReceived + (isCN ? 0 : (sale.received_amount || 0)));
-    acc.totalPending = round2(acc.totalPending + (isCN ? -(sale.total_amount || 0) : (sale.pending_amount || 0)));
-    return acc;
-  }, {
-    totalTaxable: 0,
-    totalCgst: 0,
-    totalSgst: 0,
-    totalIgst: 0,
-    totalGst: 0,
-    totalTransport: 0,
-    totalRoundOff: 0,
-    totalSales: 0,
-    totalReceived: 0,
-    totalPending: 0,
-    count: sales.length
-  });
-  summary.totalPending = Math.max(0, summary.totalPending);
-  return summary;
-};
-
 const router = express.Router();
 router.use(auth);
 
-// Get all sales
+// List sales. Supply page or pageSize to opt into database pagination.
 router.get('/', async (req, res) => {
+  const { pagination, error } = parseRegisterPagination(req.query);
+  if (error) return res.status(400).json({ error });
+
   try {
     const { start, end } = req.query;
-    // console.log('[BACKEND] GET /sales called with query params:', req.query);
-
-    const { startDate, endDate } = buildDateRange('custom', start, end);
-    // console.log('[BACKEND] Computed date filters for sales:', { startDate, endDate });
-
-    const query = { where: { company_id: req.user.company_id, is_active: true, client: { is: { is_active: true } } } };
-    const filteredQuery = applyDateFilter(query, startDate, endDate, 'date');
-    // console.log('[BACKEND] Prisma query for sales:', JSON.stringify(filteredQuery, null, 2));
-
-    const rawSales = await prisma.sale.findMany({
-      ...filteredQuery,
-      orderBy: [{ date: 'desc' }, { created_at: 'desc' }],
-      include: {
-        client: {
-          select: { name: true, company_name: true, gst_number: true }
-        }
-      }
-    });
-    const sales = sortInvoices(rawSales, 'desc');
-    // console.log(`[BACKEND] Found ${sales.length} sales in database for company:`, req.user.company_id);
-
-    // Calculate summary
-    const summary = buildSalesSummary(sales);
-
-    // console.log('[BACKEND] Calculated sales summary:', summary);
-
-    res.json({ sales, summary });
+    const data = await listSales(prisma, { companyId: req.user.company_id, start, end, pagination });
+    res.json(data);
   } catch (error) {
+    if (handleDateRangeError(res, error)) return;
     console.error('[BACKEND] Error in GET /sales:', error);
     res.status(500).json({ error: 'Failed to fetch sales' });
   }
@@ -136,7 +80,7 @@ router.get('/export', async (req, res) => {
       where: { id: req.user.company_id }
     });
 
-    const periodLabel = buildPeriodLabel(period, startDate, endDate, tz);
+    const periodLabel = buildPeriodLabel(period, startDate, endDate);
 
     const workbook = generateSalesStatement({
       company,
@@ -160,6 +104,7 @@ router.get('/export', async (req, res) => {
     await workbook.xlsx.write(res);
     res.end();
   } catch (error) {
+    if (!res.headersSent && handleDateRangeError(res, error)) return;
     console.error('Failed to export sales', error);
     if (!res.headersSent) {
       res.status(500).json({ error: 'Failed to export sales report' });

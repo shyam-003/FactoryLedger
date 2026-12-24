@@ -1,3 +1,20 @@
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000; // UTC+05:30 (Asia/Kolkata, no DST)
+
+export function getIstCalendarParts(referenceDate = new Date()) {
+  const now = referenceDate instanceof Date ? referenceDate : new Date(referenceDate);
+  const shifted = new Date(now.getTime() + IST_OFFSET_MS);
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth() + 1, // 1..12
+    day: shifted.getUTCDate(), // 1..31
+    dayOfWeek: shifted.getUTCDay(), // 0=Sun..6=Sat
+  };
+}
+
+function lastDayOfMonth(year, month) {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
 const MONTH_NAMES = [
   'January',
   'February',
@@ -62,38 +79,41 @@ export function formatMonthYearFilename(monthKey) {
 
 /**
  * Resolves a quick period preset or custom range into concrete startDate/endDate Date objects,
- * matching backend/src/utils/dateFilter.js (including Indian Financial Year Apr 1 – Mar 31).
+ * matching backend/src/utils/dateFilter.js in India time (Asia/Kolkata; presets run through today).
  */
 export function resolvePeriodDates(period, customRange = null, referenceDate = new Date()) {
-  const now = new Date(referenceDate.getTime());
+  const { year, month, day, dayOfWeek } = getIstCalendarParts(referenceDate);
+  const todayLocal = new Date(year, month - 1, day);
 
   if (period === 'today') {
-    return { startDate: now, endDate: now };
+    return { startDate: todayLocal, endDate: todayLocal };
   }
   if (period === 'week') {
-    const day = now.getDay();
-    const diff = now.getDate() - day + (day === 0 ? -6 : 1);
-    const startDate = new Date(now.getFullYear(), now.getMonth(), diff);
-    return { startDate, endDate: now };
+    const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+    const mondayUtc = new Date(Date.UTC(year, month - 1, day + mondayOffset));
+    return {
+      startDate: new Date(mondayUtc.getUTCFullYear(), mondayUtc.getUTCMonth(), mondayUtc.getUTCDate()),
+      endDate: todayLocal,
+    };
   }
   if (period === 'month') {
     return {
-      startDate: new Date(now.getFullYear(), now.getMonth(), 1),
-      endDate: new Date(now.getFullYear(), now.getMonth() + 1, 0),
+      startDate: new Date(year, month - 1, 1),
+      endDate: todayLocal,
     };
   }
   if (period === 'quarter') {
-    const q = Math.floor(now.getMonth() / 3);
+    const qStartMonth = Math.floor((month - 1) / 3) * 3 + 1;
     return {
-      startDate: new Date(now.getFullYear(), q * 3, 1),
-      endDate: new Date(now.getFullYear(), q * 3 + 3, 0),
+      startDate: new Date(year, qStartMonth - 1, 1),
+      endDate: todayLocal,
     };
   }
   if (period === 'year') {
-    const fyStartYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+    const fyStartYear = month >= 4 ? year : year - 1;
     return {
       startDate: new Date(fyStartYear, 3, 1),
-      endDate: new Date(fyStartYear + 1, 2, 31),
+      endDate: todayLocal,
     };
   }
   if (period === 'custom') {
@@ -103,6 +123,39 @@ export function resolvePeriodDates(period, customRange = null, referenceDate = n
     };
   }
   return { startDate: null, endDate: null };
+}
+
+function formatDmyDate(date) {
+  const d = parseToLocalDate(date);
+  if (!d) return '';
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+}
+
+/**
+ * Formats a period preset or custom range as exact dd/MM/yyyy dates.
+ * A one-day range (e.g. Today or start === end) returns a single date.
+ */
+export function formatExactPeriodLabel(period, customRange = null, referenceDate = new Date()) {
+  if (!period || period === 'all') {
+    return 'All Time';
+  }
+  const { startDate, endDate } = resolvePeriodDates(period, customRange, referenceDate);
+  const s = formatDmyDate(startDate);
+  const e = formatDmyDate(endDate);
+  if (s && e) return s === e ? s : `${s} – ${e}`;
+  if (s) return `From ${s}`;
+  if (e) return `Up to ${e}`;
+  return 'All Time';
+}
+
+const QUICK_FILTER_PRESETS = ['all', 'today', 'week', 'month', 'quarter', 'year'];
+
+export function resolveFilterToExactPeriodLabel(filter, referenceDate = new Date()) {
+  if (!filter || (!filter.start && !filter.end)) return 'All Time';
+  if (QUICK_FILTER_PRESETS.includes(filter.start)) {
+    return formatExactPeriodLabel(filter.start, null, referenceDate);
+  }
+  return formatExactPeriodLabel('custom', filter, referenceDate);
 }
 
 function formatDateRangeSegment({ startDate, endDate, fallbackDates = [] }) {

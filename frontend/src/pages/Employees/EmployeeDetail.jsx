@@ -1,5 +1,5 @@
 import { format } from 'date-fns';
-import { AlertTriangle, ArrowLeft, Calendar, ChevronDown, ChevronRight, Edit2, Ellipsis, History, Lock, Pencil, Plus, Printer, Trash2, TrendingUp, UserCheck } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Calendar, ChevronDown, ChevronRight, Edit2, Ellipsis, History, Lock, Pencil, Plus, Printer, Trash2, TrendingUp, UserCheck, Wallet } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -11,6 +11,7 @@ import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import api from '../../lib/api';
 import { isValidDecimalInput } from '../../utils/amount';
+import { getIndiaCurrentMonthIso, getIndiaTodayIso } from '../../utils/date';
 import {
   buildTimelineDisplayEvents,
   dayKeyToLocalDate,
@@ -74,7 +75,7 @@ export default function EmployeeDetail() {
   const [salaryRevisionForm, setSalaryRevisionForm] = useState({
     salary_type: 'MONTHLY',
     base_salary: '',
-    effective_date: new Date().toISOString().split('T')[0],
+    effective_date: getIndiaTodayIso(),
     reason: ''
   });
 
@@ -86,16 +87,16 @@ export default function EmployeeDetail() {
   });
 
   const [salaryForm, setSalaryForm] = useState({
-    month: new Date().toISOString().slice(0, 7),
+    month: getIndiaCurrentMonthIso(),
     amount_paid: '',
     payment_method: 'CASH',
-    payment_date: new Date().toISOString().split('T')[0],
+    payment_date: getIndiaTodayIso(),
     notes: ''
   });
 
   const [statusForm, setStatusForm] = useState({
     status: 'ACTIVE',
-    effectiveDate: new Date().toISOString().split('T')[0],
+    effectiveDate: getIndiaTodayIso(),
     reason: ''
   });
 
@@ -491,6 +492,21 @@ export default function EmployeeDetail() {
           <p className="text-sm text-muted-foreground mt-1">{employee.role || 'Employee'} • {employee.phone || 'No phone'}</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {employee.employee_accounts?.[0] ? (
+            <Button
+              variant="outline"
+              onClick={() => navigate(`/accounts/${employee.employee_accounts[0].id}`)}
+            >
+              <Wallet size={16} className="mr-1.5" /> Expense Account
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              onClick={() => navigate(`/accounts?createForEmployee=${employee.id}`)}
+            >
+              <Wallet size={16} className="mr-1.5" /> Create Account
+            </Button>
+          )}
           <Button variant="outline" onClick={() => setIsExportOpen(true)}>
             <Printer size={16} className="mr-1.5" /> Print / Export
           </Button>
@@ -1563,7 +1579,7 @@ export default function EmployeeDetail() {
               <option value="UPI">UPI</option>
             </select>
           </div>
-          <div className="space-y-2"><Label htmlFor="payment_date">Payment Date</Label><Input id="payment_date" type="date" required value={salaryForm.payment_date} onChange={e => setSalaryForm({ ...salaryForm, payment_date: e.target.value })} /></div>
+          <div className="space-y-2"><Label htmlFor="payment_date">Payment Date</Label><Input id="payment_date" type="date" max={todayStr} required value={salaryForm.payment_date} onChange={e => setSalaryForm({ ...salaryForm, payment_date: e.target.value })} /></div>
           <div className="space-y-2"><Label htmlFor="notes">Notes</Label><Input id="notes" placeholder="Optional payment remarks" value={salaryForm.notes} onChange={e => setSalaryForm({ ...salaryForm, notes: e.target.value })} /></div>
           <div className="flex justify-end space-x-2 pt-2"><Button type="button" variant="outline" onClick={() => setIsSalaryOpen(false)}>Cancel</Button><Button type="submit">Save</Button></div>
         </form>
@@ -1582,7 +1598,7 @@ export default function EmployeeDetail() {
               <option value="UPI">UPI</option>
             </select>
           </div>
-          <div className="space-y-2"><Label htmlFor="edit_sal_date">Payment Date</Label><Input id="edit_sal_date" type="date" required value={editSalaryForm.payment_date} onChange={e => setEditSalaryForm({ ...editSalaryForm, payment_date: e.target.value })} /></div>
+          <div className="space-y-2"><Label htmlFor="edit_sal_date">Payment Date</Label><Input id="edit_sal_date" type="date" max={todayStr} required value={editSalaryForm.payment_date} onChange={e => setEditSalaryForm({ ...editSalaryForm, payment_date: e.target.value })} /></div>
           <div className="space-y-2"><Label htmlFor="edit_sal_notes">Notes</Label><Input id="edit_sal_notes" placeholder="Optional payment remarks" value={editSalaryForm.notes} onChange={e => setEditSalaryForm({ ...editSalaryForm, notes: e.target.value })} /></div>
           <div className="flex justify-end space-x-2 pt-2"><Button type="button" variant="outline" onClick={() => setIsEditSalaryOpen(false)}>Cancel</Button><Button type="submit">Save Changes</Button></div>
         </form>

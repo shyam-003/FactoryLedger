@@ -11,6 +11,7 @@ const {
 } = require('../services/allocationService');
 const logger = require('../utils/logger');
 const { AMOUNT_EPSILON, parseAmount, round2 } = require('../utils/amount');
+const { requireNotFutureDate } = require('../utils/recordGuards');
 const { computeDiff, formatRupees, recordAuditLog } = require('../services/auditService');
 
 const PAYMENT_AUDIT_FIELDS = [
@@ -191,6 +192,7 @@ router.put('/:id', async (req, res) => {
     });
     if (!payment) return res.status(404).json({ error: 'Payment record not found' });
 
+    if (payment_date && !requireNotFutureDate(res, payment_date, 'Payment date')) return;
     const isRefund = payment.transaction_type === 'REFUND';
     const nextMethod = payment_method || payment.payment_method;
     const nextDate = payment_date ? new Date(payment_date) : payment.payment_date;

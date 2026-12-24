@@ -38,37 +38,42 @@ async function getBankBookEntries(prisma, { company_id, startDate, endDate }) {
   let openingBalance = companyOpeningBalance;
   if (startDate) {
     const [priorCust, priorVend, priorExp, priorSal, priorBank] = await Promise.all([
-      prisma.payment.findMany({
+      prisma.payment.groupBy({
+        by: ['payment_method', 'transaction_type'],
         where: {
           OR: [{ company_id }, { client: { company_id } }],
           client: { is: { is_active: true } },
           payment_date: { lt: startDate }
         },
-        select: { amount: true, payment_method: true, transaction_type: true }
+        _sum: { amount: true }
       }),
-      prisma.vendorPayment.findMany({
+      prisma.vendorPayment.groupBy({
+        by: ['payment_method', 'transaction_type'],
         where: {
           OR: [{ company_id }, { vendor: { company_id } }],
           vendor: { is: { is_active: true } },
           payment_date: { lt: startDate }
         },
-        select: { amount: true, payment_method: true, transaction_type: true }
+        _sum: { amount: true }
       }),
-      prisma.expense.findMany({
+      prisma.expense.groupBy({
+        by: ['payment_method'],
         where: { company_id, is_active: true, date: { lt: startDate } },
-        select: { amount: true, payment_method: true }
+        _sum: { amount: true }
       }),
-      prisma.salaryPayment.findMany({
+      prisma.salaryPayment.groupBy({
+        by: ['payment_method'],
         where: {
           company_id,
           employee: { is: { is_active: true } },
           payment_date: { lt: startDate }
         },
-        select: { amount_paid: true, payment_method: true }
+        _sum: { amount_paid: true }
       }),
-      prisma.bankTransaction.findMany({
+      prisma.bankTransaction.groupBy({
+        by: ['transaction_type'],
         where: { company_id, is_active: true, transaction_date: { lt: startDate } },
-        select: { amount: true, transaction_type: true }
+        _sum: { amount: true }
       })
     ]);
 
@@ -76,27 +81,32 @@ async function getBankBookEntries(prisma, { company_id, startDate, endDate }) {
     let priorOut = 0;
     for (const p of priorCust) {
       if (isBankPaymentMethod(p.payment_method)) {
-        if (p.transaction_type === 'REFUND') priorOut = round2(priorOut + (p.amount || 0));
-        else priorIn = round2(priorIn + (p.amount || 0));
+        const amt = round2(p._sum?.amount || 0);
+        if (p.transaction_type === 'REFUND') priorOut = round2(priorOut + amt);
+        else priorIn = round2(priorIn + amt);
       }
     }
     for (const vp of priorVend) {
       if (isBankPaymentMethod(vp.payment_method)) {
-        if (vp.transaction_type === 'REFUND') priorIn = round2(priorIn + (vp.amount || 0));
-        else priorOut = round2(priorOut + (vp.amount || 0));
+        const amt = round2(vp._sum?.amount || 0);
+        if (vp.transaction_type === 'REFUND') priorIn = round2(priorIn + amt);
+        else priorOut = round2(priorOut + amt);
       }
     }
     for (const exp of priorExp) {
-      if (isBankPaymentMethod(exp.payment_method)) priorOut = round2(priorOut + (exp.amount || 0));
+      if (isBankPaymentMethod(exp.payment_method)) {
+        priorOut = round2(priorOut + round2(exp._sum?.amount || 0));
+      }
     }
     for (const sal of priorSal) {
       if (isBankPaymentMethod(sal.payment_method, { defaultToBank: true })) {
-        priorOut = round2(priorOut + (sal.amount_paid || 0));
+        priorOut = round2(priorOut + round2(sal._sum?.amount_paid || 0));
       }
     }
     for (const tx of priorBank) {
-      if (tx.transaction_type === 'CREDIT') priorIn = round2(priorIn + (tx.amount || 0));
-      else priorOut = round2(priorOut + (tx.amount || 0));
+      const amt = round2(tx._sum?.amount || 0);
+      if (tx.transaction_type === 'CREDIT') priorIn = round2(priorIn + amt);
+      else priorOut = round2(priorOut + amt);
     }
 
     openingBalance = round2(companyOpeningBalance + priorIn - priorOut);

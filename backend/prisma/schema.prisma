@@ -46,7 +46,9 @@ model Company {
   sales                Sale[]
   users                User[]
   vendors              Vendor[]
-  audit_logs           AuditLog[]
+  audit_logs               AuditLog[]
+  employee_accounts        EmployeeAccount[]
+  employee_account_entries EmployeeAccountEntry[]
 
   @@index([approval_status])
 }
@@ -143,6 +145,8 @@ model Sale {
   allocations      PaymentAllocation[]
   client           Client              @relation(fields: [client_id], references: [id], onDelete: Cascade)
   company          Company             @relation(fields: [company_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id, is_active, date])
 }
 
 model Payment {
@@ -161,6 +165,9 @@ model Payment {
   sale             Sale?               @relation(fields: [sale_id], references: [id], onDelete: Cascade)
   client           Client?             @relation(fields: [client_id], references: [id], onDelete: Cascade)
   allocations      PaymentAllocation[]
+
+  @@index([company_id, payment_date])
+  @@index([client_id, payment_date])
 }
 
 model PaymentAllocation {
@@ -224,6 +231,8 @@ model Purchase {
   vendor           Vendor                    @relation(fields: [vendor_id], references: [id], onDelete: Cascade)
   payments         VendorPayment[]
   allocations      VendorPaymentAllocation[]
+
+  @@index([company_id, is_active, date])
 }
 
 model VendorPayment {
@@ -242,6 +251,9 @@ model VendorPayment {
   purchase         Purchase?                 @relation(fields: [purchase_id], references: [id], onDelete: Cascade)
   vendor           Vendor?                   @relation(fields: [vendor_id], references: [id], onDelete: Cascade)
   allocations      VendorPaymentAllocation[]
+
+  @@index([company_id, payment_date])
+  @@index([vendor_id, payment_date])
 }
 
 model VendorPaymentAllocation {
@@ -274,8 +286,9 @@ model Employee {
   attendances     Attendance[]
   company         Company                 @relation(fields: [company_id], references: [id], onDelete: Cascade)
   salary_payments SalaryPayment[]
-  status_history  EmployeeStatusHistory[]
-  salary_history  EmployeeSalaryHistory[]
+  status_history    EmployeeStatusHistory[]
+  salary_history    EmployeeSalaryHistory[]
+  employee_accounts EmployeeAccount[]
 }
 
 model EmployeeSalaryHistory {
@@ -316,6 +329,8 @@ model Attendance {
   created_at     DateTime @default(now())
   company        Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
   employee       Employee @relation(fields: [employee_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id, date])
 }
 
 model SalaryPayment {
@@ -330,6 +345,8 @@ model SalaryPayment {
   created_at     DateTime @default(now())
   company        Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
   employee       Employee @relation(fields: [employee_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id, payment_date])
 }
 
 model Expense {
@@ -345,6 +362,8 @@ model Expense {
   updated_at     DateTime @updatedAt
   is_active      Boolean  @default(true)
   company        Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id, is_active, date])
 }
 
 model LedgerEntry {
@@ -360,6 +379,8 @@ model LedgerEntry {
   created_at       DateTime @default(now())
   is_active        Boolean  @default(true)
   company          Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id, is_active, transaction_date])
 }
 
 model BankTransaction {
@@ -379,6 +400,7 @@ model BankTransaction {
   company          Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
 
   @@index([company_id, transaction_date])
+  @@index([company_id, is_active, transaction_date])
 }
 
 model AuditLog {
@@ -400,4 +422,48 @@ model AuditLog {
   @@index([company_id, created_at(sort: Desc)])
   @@index([company_id, entity_type])
   @@index([company_id, action])
+}
+
+model EmployeeAccount {
+  id              String                 @id @default(uuid())
+  company_id      String
+  employee_id     String?
+  name            String
+  phone           String?
+  status          String                 @default("ACTIVE")
+  opening_balance Float                  @default(0)
+  notes           String?
+  is_active       Boolean                @default(true)
+  created_at      DateTime               @default(now())
+  updated_at      DateTime               @updatedAt
+  company         Company                @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  employee        Employee?              @relation(fields: [employee_id], references: [id], onDelete: SetNull)
+  entries         EmployeeAccountEntry[]
+
+  @@index([company_id, is_active])
+  @@index([company_id, employee_id])
+}
+
+model EmployeeAccountEntry {
+  id          String          @id @default(uuid())
+  company_id  String
+  account_id  String
+  date        DateTime        @default(now())
+  entry_type  String
+  mode        String?
+  description String
+  project     String?
+  amount      Float
+  remarks     String?
+  is_active   Boolean         @default(true)
+  created_at  DateTime        @default(now())
+  updated_at  DateTime        @updatedAt
+  company     Company         @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  account     EmployeeAccount @relation(fields: [account_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id, account_id, date])
+  @@index([company_id, account_id, is_active, date, created_at])
+  @@index([company_id, date])
+  @@index([company_id, is_active, date])
+  @@index([company_id, project])
 }

@@ -22,6 +22,7 @@ import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import api from '../../lib/api';
 import { formatINR, isValidDecimalInput, isValidSignedDecimalInput } from '../../utils/amount';
+import { getIndiaTodayIso } from '../../utils/date';
 
 const BANK_MODES = ['Bank Transfer', 'UPI', 'Cheque', 'NEFT', 'RTGS', 'IMPS', 'Online Payment'];
 
@@ -95,7 +96,7 @@ const createInitialEntryForm = (defaultDate) => ({
   category: '',
   amount: '',
   payment_method: 'NEFT',
-  date: defaultDate || new Date().toISOString().split('T')[0],
+  date: defaultDate || getIndiaTodayIso(),
   notes: ''
 });
 
@@ -127,7 +128,7 @@ export default function BankBook() {
   const [openingInput, setOpeningInput] = useState('0');
   const [savingOpening, setSavingOpening] = useState(false);
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = getIndiaTodayIso();
   const [lastUsedDate, setLastUsedDate] = useState(today);
   const [entryForm, setEntryForm] = useState(() => createInitialEntryForm(today));
   const [partyInput, setPartyInput] = useState('');

@@ -98,6 +98,7 @@ router.put('/:id', async (req, res) => {
       }
       newAmount = amountResult.value;
     }
+    if (payment_date && !requireNotFutureDate(res, payment_date, 'Payment date')) return;
     const newMonth = month !== undefined ? month : payment.month;
     const newDate = payment_date ? new Date(payment_date) : payment.payment_date;
 

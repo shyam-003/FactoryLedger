@@ -1,6 +1,18 @@
 const prisma = require('../db');
 const { createIncomeEntry, createOutgoingEntry } = require('./ledgerService');
 const { AMOUNT_EPSILON, parseAmount, round2 } = require('../utils/amount');
+const { parseValidatedDate } = require('../utils/recordGuards');
+
+function resolvePaymentDateOrThrow(rawDate, label = 'Payment date') {
+  if (rawDate === undefined || rawDate === null || (typeof rawDate === 'string' && rawDate.trim() === '')) {
+    return new Date();
+  }
+  const result = parseValidatedDate(rawDate, { label, allowEmpty: false, allowFuture: false });
+  if (result.error) {
+    throw new AllocationError(result.error, 400);
+  }
+  return result.date;
+}
 
 /**
  * Payment allocation service.
@@ -191,7 +203,7 @@ async function receivePayment(params, existingTx = null) {
     throw new AllocationError('Allocation mode must be "auto" or "manual"');
   }
 
-  const paymentDate = params.payment_date ? new Date(params.payment_date) : new Date();
+  const paymentDate = resolvePaymentDateOrThrow(params.payment_date, 'Payment date');
   if (Number.isNaN(paymentDate.getTime())) {
     throw new AllocationError('Invalid payment date');
   }
@@ -428,7 +440,7 @@ async function recordVendorPayment(params, existingTx = null) {
     throw new AllocationError('Allocation mode must be "auto" or "manual"');
   }
 
-  const paymentDate = params.payment_date ? new Date(params.payment_date) : new Date();
+  const paymentDate = resolvePaymentDateOrThrow(params.payment_date, 'Payment date');
   if (Number.isNaN(paymentDate.getTime())) {
     throw new AllocationError('Invalid payment date');
   }
@@ -524,7 +536,7 @@ async function recordClientRefund(params, existingTx = null) {
     throw new AllocationError('client_id is required');
   }
 
-  const paymentDate = params.payment_date ? new Date(params.payment_date) : new Date();
+  const paymentDate = resolvePaymentDateOrThrow(params.payment_date, 'Payment date');
   if (Number.isNaN(paymentDate.getTime())) {
     throw new AllocationError('Invalid refund date');
   }
@@ -587,7 +599,7 @@ async function recordVendorRefund(params, existingTx = null) {
     throw new AllocationError('vendor_id is required');
   }
 
-  const paymentDate = params.payment_date ? new Date(params.payment_date) : new Date();
+  const paymentDate = resolvePaymentDateOrThrow(params.payment_date, 'Payment date');
   if (Number.isNaN(paymentDate.getTime())) {
     throw new AllocationError('Invalid refund date');
   }

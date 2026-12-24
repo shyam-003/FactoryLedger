@@ -1,3 +1,5 @@
+const { getIstCalendarParts, formatYmd, isValidCalendarDate } = require('./dateFilter');
+
 const VALID_EMPLOYEE_STATUSES = ['ACTIVE', 'ON_LEAVE', 'TERMINATED'];
 
 const STATUS_LABELS = {
@@ -20,15 +22,19 @@ function toUtcDateOnly(dateInput) {
       const year = Number(ymdMatch[1]);
       const month = Number(ymdMatch[2]);
       const day = Number(ymdMatch[3]);
-      const utcDate = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
-      if (
-        utcDate.getUTCFullYear() !== year ||
-        utcDate.getUTCMonth() !== month - 1 ||
-        utcDate.getUTCDate() !== day
-      ) {
+      if (!isValidCalendarDate(year, month, day)) {
         return null;
       }
-      return { date: utcDate, dayKey: trimmed };
+      return { date: new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0)), dayKey: trimmed };
+    }
+    const isoMatch = /^(\d{4})-(\d{2})-(\d{2})T/.exec(trimmed);
+    if (isoMatch) {
+      const year = Number(isoMatch[1]);
+      const month = Number(isoMatch[2]);
+      const day = Number(isoMatch[3]);
+      if (!isValidCalendarDate(year, month, day)) {
+        return null;
+      }
     }
   }
 
@@ -38,19 +44,17 @@ function toUtcDateOnly(dateInput) {
   const year = parsed.getUTCFullYear();
   const month = parsed.getUTCMonth() + 1;
   const day = parsed.getUTCDate();
-  const dayKey = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const dayKey = formatYmd(year, month, day);
   const utcDate = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
   return { date: utcDate, dayKey };
 }
 
 /**
- * Returns today's calendar date as UTC midnight + YYYY-MM-DD key based on server local date.
+ * Returns today's calendar date as UTC midnight + YYYY-MM-DD key in India time (Asia/Kolkata).
  */
 function getTodayUtcDateOnly(now = new Date()) {
-  const year = now.getFullYear();
-  const month = now.getMonth() + 1;
-  const day = now.getDate();
-  const dayKey = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const { year, month, day } = getIstCalendarParts(now);
+  const dayKey = formatYmd(year, month, day);
   return {
     date: new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0)),
     dayKey

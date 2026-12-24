@@ -26,6 +26,7 @@ const ENTITY_OPTIONS = [
   { value: 'PURCHASE', label: 'Purchases' },
   { value: 'VENDOR_PAYMENT', label: 'Vendor Payments' },
   { value: 'EXPENSE', label: 'Expenses' },
+  { value: 'ACCOUNT', label: 'Accounts' },
   { value: 'BANK_BOOK', label: 'Bank Book' },
   { value: 'CLIENT', label: 'Clients' },
   { value: 'VENDOR', label: 'Vendors' },

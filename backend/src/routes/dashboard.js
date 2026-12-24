@@ -5,7 +5,7 @@ const { auth } = require('../middleware/auth');
 const router = express.Router();
 router.use(auth);
 
-const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
+const { buildDateRange, applyDateFilter, handleDateRangeError } = require('../utils/dateFilter');
 const { round2 } = require('../utils/amount');
 
 const getGroupKey = (date, diffDays) => {
@@ -309,6 +309,7 @@ router.get('/', async (req, res) => {
       recent_sales
     });
   } catch (error) {
+    if (handleDateRangeError(res, error)) return;
     console.error(error);
     res.status(500).json({ error: 'Failed to fetch dashboard stats' });
   }

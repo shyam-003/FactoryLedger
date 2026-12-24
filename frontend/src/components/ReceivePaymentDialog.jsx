@@ -7,13 +7,14 @@ import { Input, Label } from './ui/Input';
 import { Modal } from './ui/Modal';
 import api from '../lib/api';
 import { AMOUNT_EPSILON, formatINR as inr, hasAtMostTwoDecimals, isValidDecimalInput, round2 } from '../utils/amount';
+import { getIndiaTodayIso } from '../utils/date';
 
 const PAYMENT_METHODS = ['Cash', 'UPI', 'Cheque', 'Bank Transfer', 'Other'];
 
 const emptyForm = () => ({
   amount: '',
   payment_method: 'Cash',
-  payment_date: new Date().toISOString().split('T')[0],
+  payment_date: getIndiaTodayIso(),
   reference_number: '',
   notes: ''
 });
@@ -34,7 +35,7 @@ export default function ReceivePaymentDialog({ isOpen, onClose, clientId, client
   const [loadingPending, setLoadingPending] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = getIndiaTodayIso();
   const amount = round2(parseFloat(form.amount) || 0);
 
   useEffect(() => {

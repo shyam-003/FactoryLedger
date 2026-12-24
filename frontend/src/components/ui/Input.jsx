@@ -18,15 +18,22 @@ function autoFormatDmyInput(raw, prev) {
 }
 
 const DateInput = React.forwardRef(
-  ({ className, value = '', onChange, min, max, required, disabled, id, name, placeholder, ...rest }, ref) => {
+  ({ className, value = '', onChange, onValidationError, min, max, required, disabled, id, name, placeholder, ...rest }, ref) => {
     const normalizedIso = typeof value === 'string' && value.length >= 10 ? value.slice(0, 10) : '';
     const [text, setText] = useState(() => isoToDmy(normalizedIso));
+    const [inlineError, setInlineError] = useState('');
     const textInputRef = useRef(null);
     const nativePickerRef = useRef(null);
 
     useEffect(() => {
       setText(isoToDmy(normalizedIso));
+      setInlineError('');
     }, [normalizedIso]);
+
+    const reportError = (msg) => {
+      setInlineError(msg);
+      onValidationError?.(msg);
+    };
 
     const setMergedRef = (node) => {
       textInputRef.current = node;
@@ -40,10 +47,11 @@ const DateInput = React.forwardRef(
       }
     };
 
-    const validateBounds = (iso) => {
+    const validateBounds = (iso, displayText) => {
       if (!iso) return '';
-      if (min && iso < min) return `Date must be on or after ${isoToDmy(min)}`;
-      if (max && iso > max) return `Date must be on or before ${isoToDmy(max)}`;
+      const shown = displayText || isoToDmy(iso);
+      if (min && iso < min) return `Date "${shown}" must be on or after ${isoToDmy(min)}.`;
+      if (max && iso > max) return `Date "${shown}" cannot be after ${isoToDmy(max)}.`;
       return '';
     };
 
@@ -53,6 +61,7 @@ const DateInput = React.forwardRef(
 
       if (formatted === '') {
         e.target.setCustomValidity('');
+        reportError('');
         emitIso('');
         return;
       }
@@ -60,40 +69,62 @@ const DateInput = React.forwardRef(
       if (formatted.length === 10) {
         const parsedIso = dmyToIso(formatted);
         if (!parsedIso) {
-          e.target.setCustomValidity('Please enter a valid date in dd/mm/yyyy format');
+          const msg = `Invalid date "${formatted}". Please enter a valid calendar date (dd/mm/yyyy).`;
+          e.target.setCustomValidity(msg);
+          reportError(msg);
           return;
         }
-        const boundError = validateBounds(parsedIso);
+        const boundError = validateBounds(parsedIso, formatted);
         e.target.setCustomValidity(boundError);
+        reportError(boundError);
         if (!boundError) {
           emitIso(parsedIso);
         }
       } else {
         e.target.setCustomValidity('Please enter a complete date in dd/mm/yyyy format');
+        reportError('');
       }
     };
 
     const handleBlur = (e) => {
       if (!text) {
         e.target.setCustomValidity('');
+        reportError('');
+        if (rest.onBlur) rest.onBlur(e);
         return;
       }
       const parsedIso = dmyToIso(text);
-      const boundError = parsedIso ? validateBounds(parsedIso) : 'Invalid date';
+      const boundError = parsedIso
+        ? validateBounds(parsedIso, text)
+        : `Invalid date "${text}". Please enter a valid calendar date (dd/mm/yyyy).`;
       if (!parsedIso || boundError) {
-        // Revert to last valid ISO value so input never silently submits stale data
+        // Revert to last valid ISO value so input never silently submits stale/invalid data
         setText(isoToDmy(normalizedIso));
         e.target.setCustomValidity('');
+        reportError(boundError);
+      } else {
+        reportError('');
       }
       if (rest.onBlur) rest.onBlur(e);
     };
 
     const handleNativePickerChange = (e) => {
       const nextIso = e.target.value || '';
+      if (nextIso) {
+        const boundError = validateBounds(nextIso);
+        if (boundError) {
+          if (textInputRef.current) {
+            textInputRef.current.setCustomValidity(boundError);
+          }
+          reportError(boundError);
+          return;
+        }
+      }
       setText(isoToDmy(nextIso));
       if (textInputRef.current) {
         textInputRef.current.setCustomValidity('');
       }
+      reportError('');
       emitIso(nextIso);
     };
 
@@ -111,45 +142,52 @@ const DateInput = React.forwardRef(
     };
 
     return (
-      <div className="relative w-full">
-        <input
-          {...rest}
-          ref={setMergedRef}
-          id={id}
-          name={name}
-          type="text"
-          inputMode="numeric"
-          maxLength={10}
-          value={text}
-          onChange={handleTextChange}
-          onBlur={handleBlur}
-          required={required}
-          disabled={disabled}
-          placeholder={placeholder || 'dd/mm/yyyy'}
-          className={cn(BASE_INPUT_CLASS, 'pr-9', className)}
-        />
-        <div
-          className={cn(
-            'absolute right-1.5 top-1/2 -translate-y-1/2 h-7 w-7 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors',
-            disabled && 'pointer-events-none opacity-40'
-          )}
-          onClick={openNativePicker}
-          title="Pick date"
-        >
-          <Calendar className="h-4 w-4 pointer-events-none" />
+      <div className="w-full">
+        <div className="relative w-full">
           <input
-            ref={nativePickerRef}
-            type="date"
-            tabIndex={-1}
-            aria-label="Open calendar picker"
-            value={normalizedIso}
-            min={min}
-            max={max}
+            {...rest}
+            ref={setMergedRef}
+            id={id}
+            name={name}
+            type="text"
+            inputMode="numeric"
+            maxLength={10}
+            value={text}
+            onChange={handleTextChange}
+            onBlur={handleBlur}
+            required={required}
             disabled={disabled}
-            onChange={handleNativePickerChange}
-            className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+            placeholder={placeholder || 'dd/mm/yyyy'}
+            className={cn(BASE_INPUT_CLASS, 'pr-9', inlineError && 'border-red-400 focus-visible:border-red-500', className)}
           />
+          <div
+            className={cn(
+              'absolute right-1.5 top-1/2 -translate-y-1/2 h-7 w-7 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors',
+              disabled && 'pointer-events-none opacity-40'
+            )}
+            onClick={openNativePicker}
+            title="Pick date"
+          >
+            <Calendar className="h-4 w-4 pointer-events-none" />
+            <input
+              ref={nativePickerRef}
+              type="date"
+              tabIndex={-1}
+              aria-label="Open calendar picker"
+              value={normalizedIso}
+              min={min}
+              max={max}
+              disabled={disabled}
+              onChange={handleNativePickerChange}
+              className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+            />
+          </div>
         </div>
+        {!onValidationError && inlineError && (
+          <p role="alert" className="text-xs font-medium text-red-600 mt-1">
+            {inlineError}
+          </p>
+        )}
       </div>
     );
   }

@@ -26,10 +26,13 @@ desktop/build/icon.iconset/
 dist/
 backend/node_modules
 
+# Local docs / notes
+WORK_LOG.md
+DEPLOYMENT.md
+
 # OS and Editor files
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
 *.log
-tasks.md/

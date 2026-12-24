@@ -1,7 +1,7 @@
 const express = require('express');
 const prisma = require('../db');
 const { auth, isOwner } = require('../middleware/auth');
-const { buildDateRange } = require('../utils/dateFilter');
+const { buildDateRange, handleDateRangeError } = require('../utils/dateFilter');
 const { AMOUNT_EPSILON, hasAtMostTwoDecimals, parseAmount, round2 } = require('../utils/amount');
 const { requireNotFutureDate } = require('../utils/recordGuards');
 const {
@@ -47,6 +47,7 @@ router.get('/', async (req, res) => {
       entries: [...data.entries].reverse()
     });
   } catch (error) {
+    if (handleDateRangeError(res, error)) return;
     logger.error('Failed to fetch bank book entries', error);
     res.status(500).json({ error: 'Failed to fetch bank book entries' });
   }
@@ -70,7 +71,7 @@ router.get('/export', async (req, res) => {
       where: { id: req.user.company_id }
     });
 
-    const periodLabel = buildPeriodLabel(period, startDate, endDate, tz);
+    const periodLabel = buildPeriodLabel(period, startDate, endDate);
     const workbook = generateBankBookStatement({
       company,
       entries,
@@ -92,6 +93,7 @@ router.get('/export', async (req, res) => {
     await workbook.xlsx.write(res);
     res.end();
   } catch (error) {
+    if (!res.headersSent && handleDateRangeError(res, error)) return;
     logger.error('Failed to export bank book', error);
     if (!res.headersSent) {
       res.status(500).json({ error: 'Failed to export bank book' });

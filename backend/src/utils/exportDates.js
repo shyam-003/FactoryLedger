@@ -12,29 +12,35 @@
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-// Year/month/day of `value` in `timeZone`; falls back to UTC when the
-// timezone is missing or not a valid IANA name (matches the old behaviour,
-// where ExcelJS rendered the UTC day).
+const DEFAULT_EXPORT_TIMEZONE = 'Asia/Kolkata';
+
+// Year/month/day of `value` in `timeZone`; defaults to Asia/Kolkata when omitted
+// so India-time date boundaries always render exact Indian calendar dates.
 function calendarParts(value, timeZone) {
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return null;
 
-  if (typeof timeZone === 'string' && timeZone) {
-    try {
-      const parts = new Intl.DateTimeFormat('en-US', {
-        timeZone,
-        year: 'numeric',
-        month: 'numeric',
-        day: 'numeric'
-      }).formatToParts(date);
-      const get = (type) => Number(parts.find(p => p.type === type)?.value);
-      return { year: get('year'), month: get('month'), day: get('day') };
-    } catch {
-      // Unknown timezone name — fall through to UTC
-    }
+  const effectiveTz = (typeof timeZone === 'string' && timeZone.trim()) ? timeZone.trim() : DEFAULT_EXPORT_TIMEZONE;
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: effectiveTz,
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric'
+    }).formatToParts(date);
+    const get = (type) => Number(parts.find(p => p.type === type)?.value);
+    return { year: get('year'), month: get('month'), day: get('day') };
+  } catch {
+    // Unknown timezone name — fall back to Asia/Kolkata
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: DEFAULT_EXPORT_TIMEZONE,
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric'
+    }).formatToParts(date);
+    const get = (type) => Number(parts.find(p => p.type === type)?.value);
+    return { year: get('year'), month: get('month'), day: get('day') };
   }
-
-  return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() };
 }
 
 // Date at UTC midnight of the calendar day `value` falls on in `timeZone` —
@@ -77,22 +83,24 @@ function formatExcelDateTime(value, timeZone) {
   return `${get('day')}/${get('month')}/${get('year')}, ${get('hour')}:${get('minute')} ${get('dayPeriod').toUpperCase()}`;
 }
 
-// Format period label like "23 Jul 2026 – 17 Aug 2026" or "All Time"
+// Format period label as exact selected dates: "01/04/2026 – 31/03/2027",
+// a single date "24/12/2026" for one-day ranges, or "All Time".
 function buildPeriodLabel(period, startDate, endDate, timeZone) {
   if (period === 'all' && !startDate && !endDate) {
     return 'All Time';
   }
+  const effectiveTz = (typeof timeZone === 'string' && timeZone.trim()) ? timeZone.trim() : DEFAULT_EXPORT_TIMEZONE;
   if (startDate && endDate) {
-    const s = formatExcelDate(startDate, timeZone);
-    const e = formatExcelDate(endDate, timeZone);
+    const s = formatExcelDate(startDate, effectiveTz);
+    const e = formatExcelDate(endDate, effectiveTz);
     if (s === e) return s;
     return `${s} – ${e}`;
   }
   if (startDate) {
-    return `From ${formatExcelDate(startDate, timeZone)}`;
+    return `From ${formatExcelDate(startDate, effectiveTz)}`;
   }
   if (endDate) {
-    return `Up to ${formatExcelDate(endDate, timeZone)}`;
+    return `Up to ${formatExcelDate(endDate, effectiveTz)}`;
   }
   return 'All Time';
 }

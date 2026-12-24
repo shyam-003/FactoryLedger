@@ -15,6 +15,7 @@ import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import api from '../../lib/api';
 import { formatINR } from '../../utils/amount';
+import { getIndiaTodayIso } from '../../utils/date';
 import { buildTaxPayload, DEFAULT_TAX_FIELDS, extractTaxFieldsFromRecord } from '../../utils/tax';
 
 export default function ClientDetail() {
@@ -40,7 +41,7 @@ export default function ClientDetail() {
     date: '',
     notes: ''
   });
-  const today = new Date().toISOString().split('T')[0];
+  const today = getIndiaTodayIso();
   const [editPaymentForm, setEditPaymentForm] = useState({
     payment_method: 'CASH',
     payment_date: '',

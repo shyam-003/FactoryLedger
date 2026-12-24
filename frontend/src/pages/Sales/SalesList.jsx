@@ -14,6 +14,7 @@ import PartyCombobox from '../../components/PartyCombobox';
 import TaxBreakdownFields from '../../components/TaxBreakdownFields';
 import api from '../../lib/api';
 import { formatINR, isValidDecimalInput } from '../../utils/amount';
+import { getIndiaTodayIso } from '../../utils/date';
 import { buildTaxPayload, DEFAULT_TAX_FIELDS, extractTaxFieldsFromRecord } from '../../utils/tax';
 
 export default function SalesList() {
@@ -37,7 +38,7 @@ export default function SalesList() {
   const [clientInput, setClientInput] = useState('');
   const [pendingNewClientName, setPendingNewClientName] = useState('');
   const role = localStorage.getItem('role');
-  const today = new Date().toISOString().split('T')[0];
+  const today = getIndiaTodayIso();
 
   const [editSaleForm, setEditSaleForm] = useState({
     invoice_number: '',
@@ -55,18 +56,19 @@ export default function SalesList() {
     ...DEFAULT_TAX_FIELDS,
     received_amount: '0',
     payment_method: 'CASH',
-    date: new Date().toISOString().split('T')[0],
+    date: getIndiaTodayIso(),
     notes: ''
   });
 
   const [paymentForm, setPaymentForm] = useState({
     amount: '',
     payment_method: 'CASH',
-    payment_date: new Date().toISOString().split('T')[0],
+    payment_date: getIndiaTodayIso(),
     notes: ''
   });
 
   const fetchData = async () => {
+    setLoading(true);
     try {
       const query = new URLSearchParams(filter).toString();
       const [salesRes, clientsRes] = await Promise.all([

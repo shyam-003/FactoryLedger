@@ -3,7 +3,7 @@ const prisma = require('../db');
 const { auth, isOwner } = require('../middleware/auth');
 const { generateEmployeeStatement } = require('../services/statementService');
 const { buildReportFilename } = require('../utils/exportFilename');
-const { buildDateRange } = require('../utils/dateFilter');
+const { buildDateRange, handleDateRangeError } = require('../utils/dateFilter');
 const { buildPeriodLabel } = require('../utils/exportDates');
 const { parseAmount, round2 } = require('../utils/amount');
 const {
@@ -87,7 +87,11 @@ const fetchFullEmployee = (db, companyId, employeeId) =>
       attendances: { orderBy: { date: 'desc' } },
       salary_payments: { orderBy: { payment_date: 'desc' } },
       status_history: { orderBy: [{ effectiveDate: 'desc' }, { created_at: 'desc' }] },
-      salary_history: { orderBy: [{ effective_date: 'desc' }, { created_at: 'desc' }] }
+      salary_history: { orderBy: [{ effective_date: 'desc' }, { created_at: 'desc' }] },
+      employee_accounts: {
+        where: { is_active: true },
+        select: { id: true, name: true, status: true }
+      }
     }
   });
 
@@ -126,6 +130,10 @@ router.get('/:id/export', async (req, res) => {
   const { id } = req.params;
   const { period = 'all', start, end, tz } = req.query;
   try {
+    const { startDate, endDate } = period === 'custom'
+      ? buildDateRange('custom', start, end)
+      : buildDateRange(period);
+
     const emp = await prisma.employee.findFirst({
       where: { id, company_id: req.user.company_id, is_active: true },
       include: { 
@@ -143,11 +151,7 @@ router.get('/:id/export', async (req, res) => {
 
     const payrollSettings = extractPayrollSettings(company);
     const enriched = enrichEmployee(emp, null, payrollSettings);
-
-    const { startDate, endDate } = period === 'custom'
-      ? buildDateRange('custom', start, end)
-      : buildDateRange(period);
-    const periodLabel = buildPeriodLabel(period, startDate, endDate, tz);
+    const periodLabel = buildPeriodLabel(period, startDate, endDate);
 
     const workbook = generateEmployeeStatement({
       company,
@@ -177,6 +181,7 @@ router.get('/:id/export', async (req, res) => {
     await workbook.xlsx.write(res);
     res.end();
   } catch (error) {
+    if (!res.headersSent && handleDateRangeError(res, error)) return;
     console.error('Failed to export employee report', error);
     if (!res.headersSent) {
       res.status(500).json({ error: 'Failed to export employee report' });

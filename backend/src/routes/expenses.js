@@ -1,7 +1,7 @@
 const express = require('express');
 const prisma = require('../db');
 const { auth } = require('../middleware/auth');
-const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
+const { buildDateRange, applyDateFilter, handleDateRangeError } = require('../utils/dateFilter');
 const { createOutgoingEntry } = require('../services/ledgerService');
 const { requireNotFutureDate, requireOwner, sameOptionalText, sameText, startOfDay } = require('../utils/recordGuards');
 const { parseAmount, round2 } = require('../utils/amount');
@@ -58,6 +58,7 @@ router.get('/', async (req, res) => {
 
     res.json({ expenses, summary });
   } catch (error) {
+    if (handleDateRangeError(res, error)) return;
     console.error(error);
     res.status(500).json({ error: 'Failed to fetch expenses' });
   }

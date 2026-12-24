@@ -1,3 +1,5 @@
+const { getIstCalendarParts } = require('./dateFilter');
+
 const MONTH_NAMES = [
   'January',
   'February',
@@ -23,6 +25,7 @@ function sanitizeForFilename(value) {
 
 function parseDateValue(value) {
   if (!value) return null;
+  if (value._dateOnly) return value;
   if (value instanceof Date) {
     return Number.isNaN(value.getTime()) ? null : value;
   }
@@ -30,22 +33,22 @@ function parseDateValue(value) {
   const isoDateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
   if (isoDateOnly) {
     const [, y, m, d] = isoDateOnly;
-    return new Date(Number(y), Number(m) - 1, Number(d));
+    return { year: Number(y), month: Number(m), day: Number(d), _dateOnly: true };
   }
   const parsed = new Date(str);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
 /**
- * Formats a Date as DD-MMMM-YYYY (e.g. "01-April-2026").
+ * Formats a Date as DD-MMMM-YYYY in Asia/Kolkata (e.g. "01-April-2026").
  */
 function formatFullFilenameDate(value) {
-  const date = parseDateValue(value);
-  if (!date) return '';
-  const dd = String(date.getDate()).padStart(2, '0');
-  const monthName = MONTH_NAMES[date.getMonth()];
-  const yyyy = date.getFullYear();
-  return `${dd}-${monthName}-${yyyy}`;
+  const parsed = parseDateValue(value);
+  if (!parsed) return '';
+  const parts = parsed._dateOnly ? parsed : getIstCalendarParts(parsed);
+  const dd = String(parts.day).padStart(2, '0');
+  const monthName = MONTH_NAMES[parts.month - 1];
+  return `${dd}-${monthName}-${parts.year}`;
 }
 
 /**
@@ -65,11 +68,20 @@ function formatDateRangeSegment({ startDate, endDate, fallbackDates = [] }) {
   let e = parseDateValue(endDate);
 
   if (!s && !e && Array.isArray(fallbackDates) && fallbackDates.length > 0) {
-    const valid = fallbackDates.map(parseDateValue).filter(Boolean);
+    const valid = fallbackDates
+      .map((val) => {
+        const parsed = parseDateValue(val);
+        if (!parsed) return null;
+        const sortMs = parsed._dateOnly
+          ? Date.UTC(parsed.year, parsed.month - 1, parsed.day)
+          : parsed.getTime();
+        return { parsed, sortMs };
+      })
+      .filter(Boolean);
     if (valid.length > 0) {
-      valid.sort((a, b) => a.getTime() - b.getTime());
-      s = valid[0];
-      e = valid[valid.length - 1];
+      valid.sort((a, b) => a.sortMs - b.sortMs);
+      s = valid[0].parsed;
+      e = valid[valid.length - 1].parsed;
     }
   }
 

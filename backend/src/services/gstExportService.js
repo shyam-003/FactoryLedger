@@ -577,7 +577,7 @@ async function buildGstWorkbook(summary, { timeZone = null } = {}) {
   workbook.created = new Date();
 
   const period = summary.period || {};
-  const periodLabel = buildPeriodLabel(period.mode, period.startDate, period.endDate, timeZone);
+  const periodLabel = buildPeriodLabel(period.mode, period.startDate, period.endDate);
   const generatedOn = formatExcelDateTime(new Date(), timeZone);
 
   buildSummarySheet(workbook, summary, periodLabel, generatedOn);

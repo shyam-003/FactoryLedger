@@ -34,7 +34,7 @@ if (hasStaticDir) {
 
 app.use(hasStaticDir ? helmet({ contentSecurityPolicy: false }) : helmet());
 app.use(cors({ origin: allowedOrigins, exposedHeaders: ['Content-Disposition'] }));
-app.use(express.json());
+app.use(express.json({ limit: '5mb' }));
 app.use(requestLogger);
 
 app.get('/api/health', (req, res) => {
@@ -83,6 +83,7 @@ const bankBookRoutes = require('./routes/bankBook');
 const adminRoutes = require('./routes/admin');
 const gstRoutes = require('./routes/gst');
 const auditLogRoutes = require('./routes/auditLogs');
+const accountsRoutes = require('./routes/accounts');
 
 app.use('/api/auth', authRoutes);
 app.use('/api/clients', clientsRoutes);
@@ -102,6 +103,7 @@ app.use('/api/bank-book', bankBookRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/gst', gstRoutes);
 app.use('/api/audit-logs', auditLogRoutes);
+app.use('/api/accounts', accountsRoutes);
 
 if (hasStaticDir) {
   app.use(express.static(STATIC_DIR));

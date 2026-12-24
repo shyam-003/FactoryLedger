@@ -2,7 +2,7 @@ const express = require('express');
 const { format } = require('date-fns');
 const prisma = require('../db');
 const { auth } = require('../middleware/auth');
-const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
+const { buildDateRange, applyDateFilter, handleDateRangeError } = require('../utils/dateFilter');
 const {
   AllocationError,
   recordVendorPayment,
@@ -16,6 +16,7 @@ const { buildPeriodLabel } = require('../utils/exportDates');
 const { AMOUNT_EPSILON, parseAmount, round2 } = require('../utils/amount');
 const { calculateTaxBreakdown } = require('../utils/tax');
 const { sortInvoices } = require('../utils/invoiceSort');
+const { buildPurchaseSummary, listPurchases, parseRegisterPagination } = require('../services/invoiceRegisterService');
 const { computeDiff, formatRupees, recordAuditLog } = require('../services/auditService');
 
 const PURCHASE_AUDIT_FIELDS = [
@@ -36,77 +37,20 @@ const PURCHASE_AUDIT_FIELDS = [
 const isPurchaseNote = (purchase) =>
   purchase?.document_type === 'DEBIT_NOTE' || purchase?.document_type === 'CREDIT_NOTE';
 
-const buildPurchaseSummary = (purchases) => {
-  const summary = purchases.reduce((acc, purchase) => {
-    const isNote = isPurchaseNote(purchase);
-    const sign = isNote ? -1 : 1;
-    const taxable = purchase.taxable_amount || purchase.total_amount || 0;
-    const cgst = purchase.cgst_amount || 0;
-    const sgst = purchase.sgst_amount || 0;
-    const igst = purchase.igst_amount || 0;
-    acc.totalTaxable = round2(acc.totalTaxable + sign * taxable);
-    acc.totalCgst = round2(acc.totalCgst + sign * cgst);
-    acc.totalSgst = round2(acc.totalSgst + sign * sgst);
-    acc.totalIgst = round2(acc.totalIgst + sign * igst);
-    acc.totalGst = round2(acc.totalGst + sign * (cgst + sgst + igst));
-    acc.totalTransport = round2(acc.totalTransport + sign * (purchase.transport_amount || 0));
-    acc.totalRoundOff = round2(acc.totalRoundOff + sign * (purchase.round_off || 0));
-    acc.totalPurchased = round2(acc.totalPurchased + sign * (purchase.total_amount || 0));
-    acc.totalPaid = round2(acc.totalPaid + (isNote ? 0 : (purchase.paid_amount || 0)));
-    acc.totalPending = round2(acc.totalPending + (isNote ? -(purchase.total_amount || 0) : (purchase.pending_amount || 0)));
-    return acc;
-  }, {
-    totalTaxable: 0,
-    totalCgst: 0,
-    totalSgst: 0,
-    totalIgst: 0,
-    totalGst: 0,
-    totalTransport: 0,
-    totalRoundOff: 0,
-    totalPurchased: 0,
-    totalPaid: 0,
-    totalPending: 0,
-    count: purchases.length
-  });
-  summary.totalPending = Math.max(0, summary.totalPending);
-  return summary;
-};
-
 const router = express.Router();
 router.use(auth);
 
-// Get all purchases
+// List purchases. Supply page or pageSize to opt into database pagination.
 router.get('/', async (req, res) => {
+  const { pagination, error } = parseRegisterPagination(req.query);
+  if (error) return res.status(400).json({ error });
+
   try {
     const { start, end } = req.query;
-    // console.log('[BACKEND] GET /purchases called with query params:', req.query);
-
-    const { startDate, endDate } = buildDateRange('custom', start, end);
-    // console.log('[BACKEND] Computed date filters for purchases:', { startDate, endDate });
-
-    const query = { where: { company_id: req.user.company_id, is_active: true, vendor: { is: { is_active: true } } } };
-    const filteredQuery = applyDateFilter(query, startDate, endDate, 'date');
-    // console.log('[BACKEND] Prisma query for purchases:', JSON.stringify(filteredQuery, null, 2));
-
-    const rawPurchases = await prisma.purchase.findMany({
-      ...filteredQuery,
-      orderBy: [{ date: 'desc' }, { created_at: 'desc' }],
-      include: {
-        vendor: {
-          select: { name: true, company_name: true, gst_number: true }
-        }
-      }
-    });
-    const purchases = sortInvoices(rawPurchases, 'desc');
-    // console.log(`[BACKEND] Found ${purchases.length} purchases in database for company:`, req.user.company_id);
-
-    // Calculate summary
-    const summary = buildPurchaseSummary(purchases);
-
-    // console.log('[BACKEND] Calculated purchases summary:', summary);
-
-    res.json({ purchases, summary });
+    const data = await listPurchases(prisma, { companyId: req.user.company_id, start, end, pagination });
+    res.json(data);
   } catch (error) {
+    if (handleDateRangeError(res, error)) return;
     console.error('[BACKEND] Error in GET /purchases:', error);
     res.status(500).json({ error: 'Failed to fetch purchases' });
   }
@@ -140,7 +84,7 @@ router.get('/export', async (req, res) => {
       where: { id: req.user.company_id }
     });
 
-    const periodLabel = buildPeriodLabel(period, startDate, endDate, tz);
+    const periodLabel = buildPeriodLabel(period, startDate, endDate);
 
     const workbook = generatePurchasesStatement({
       company,
@@ -164,6 +108,7 @@ router.get('/export', async (req, res) => {
     await workbook.xlsx.write(res);
     res.end();
   } catch (error) {
+    if (!res.headersSent && handleDateRangeError(res, error)) return;
     console.error('Failed to export purchases', error);
     if (!res.headersSent) {
       res.status(500).json({ error: 'Failed to export purchases report' });

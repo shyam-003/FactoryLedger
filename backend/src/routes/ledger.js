@@ -1,7 +1,7 @@
 const express = require('express');
 const prisma = require('../db');
 const { auth } = require('../middleware/auth');
-const { buildDateRange } = require('../utils/dateFilter');
+const { buildDateRange, handleDateRangeError } = require('../utils/dateFilter');
 const { getUnifiedDaybookEntries } = require('../services/ledgerService');
 const { generateLedgerStatement } = require('../services/statementService');
 const { buildReportFilename } = require('../utils/exportFilename');
@@ -25,6 +25,7 @@ router.get('/', async (req, res) => {
 
     res.json({ entries, summary });
   } catch (error) {
+    if (handleDateRangeError(res, error)) return;
     console.error('[BACKEND] Error in GET /ledger:', error);
     res.status(500).json({ error: 'Failed to fetch ledger entries' });
   }
@@ -48,7 +49,7 @@ router.get('/export', async (req, res) => {
       where: { id: req.user.company_id }
     });
 
-    const periodLabel = buildPeriodLabel(period, startDate, endDate, tz);
+    const periodLabel = buildPeriodLabel(period, startDate, endDate);
 
     const workbook = generateLedgerStatement({
       company,
@@ -74,6 +75,7 @@ router.get('/export', async (req, res) => {
 
     logger.info(`Master Ledger exported by user ${req.user.email}`);
   } catch (error) {
+    if (!res.headersSent && handleDateRangeError(res, error)) return;
     logger.error('Failed to export ledger statement', error);
     if (!res.headersSent) {
       res.status(500).json({ error: 'Failed to export ledger statement' });

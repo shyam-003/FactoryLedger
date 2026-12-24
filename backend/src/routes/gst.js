@@ -1,7 +1,16 @@
 const express = require('express');
 const prisma = require('../db');
 const { auth } = require('../middleware/auth');
-const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
+const {
+  InvalidDateRangeError,
+  getIstCalendarParts,
+  istStartOfDay,
+  istEndOfDay,
+  lastDayOfMonth,
+  buildDateRange,
+  applyDateFilter,
+  handleDateRangeError
+} = require('../utils/dateFilter');
 const { buildReportFilename } = require('../utils/exportFilename');
 const { buildGstSummary } = require('../services/gstService');
 const { buildGstWorkbook } = require('../services/gstExportService');
@@ -13,29 +22,43 @@ router.use(auth);
 function resolveGstPeriod(query) {
   const { month, filterType, startDate, endDate, start, end } = query;
 
-  // Dedicated YYYY-MM month selector (e.g. "2026-11")
-  if (typeof month === 'string' && /^\d{4}-\d{2}$/.test(month.trim())) {
-    const [year, mon] = month.trim().split('-').map(Number);
-    if (mon >= 1 && mon <= 12) {
-      const rangeStart = new Date(year, mon - 1, 1, 0, 0, 0, 0);
-      const rangeEnd = new Date(year, mon, 0, 23, 59, 59, 999);
-      return {
-        startDate: rangeStart,
-        endDate: rangeEnd,
-        periodMeta: {
-          mode: 'month',
-          month: month.trim(),
-          startDate: rangeStart.toISOString(),
-          endDate: rangeEnd.toISOString(),
-        },
-      };
+  // Dedicated YYYY-MM month selector (e.g. "2026-11") in Asia/Kolkata
+  if (month !== undefined && month !== null && String(month).trim() !== '') {
+    const trimmedMonth = String(month).trim();
+    if (!/^\d{4}-\d{2}$/.test(trimmedMonth)) {
+      throw new InvalidDateRangeError(`Invalid month "${trimmedMonth}". Use YYYY-MM format.`);
     }
+    const [year, mon] = trimmedMonth.split('-').map(Number);
+    if (year < 1900 || year > 2200 || mon < 1 || mon > 12) {
+      throw new InvalidDateRangeError(`Invalid month "${trimmedMonth}".`);
+    }
+    const nowIst = getIstCalendarParts(new Date());
+    if (year > nowIst.year || (year === nowIst.year && mon > nowIst.month)) {
+      throw new InvalidDateRangeError(`Month "${trimmedMonth}" cannot be in the future.`);
+    }
+    const rangeStart = istStartOfDay(year, mon, 1);
+    const isCurrentMonth = year === nowIst.year && mon === nowIst.month;
+    const rangeEnd = isCurrentMonth
+      ? istEndOfDay(nowIst.year, nowIst.month, nowIst.day)
+      : istEndOfDay(year, mon, lastDayOfMonth(year, mon));
+    return {
+      startDate: rangeStart,
+      endDate: rangeEnd,
+      periodMeta: {
+        mode: 'month',
+        month: trimmedMonth,
+        startDate: rangeStart.toISOString(),
+        endDate: rangeEnd.toISOString(),
+      },
+    };
   }
 
   if (filterType === 'prev_month') {
-    const now = new Date();
-    const rangeStart = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
-    const rangeEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
+    const { year, month: curMonth } = getIstCalendarParts(new Date());
+    const prevYear = curMonth === 1 ? year - 1 : year;
+    const prevMonth = curMonth === 1 ? 12 : curMonth - 1;
+    const rangeStart = istStartOfDay(prevYear, prevMonth, 1);
+    const rangeEnd = istEndOfDay(prevYear, prevMonth, lastDayOfMonth(prevYear, prevMonth));
     return {
       startDate: rangeStart,
       endDate: rangeEnd,
@@ -172,6 +195,7 @@ router.get('/summary', async (req, res) => {
     const summary = await loadGstSummaryForCompany(req.user.company_id, req.query);
     res.json(summary);
   } catch (error) {
+    if (handleDateRangeError(res, error)) return;
     logger.error('Failed to compute GST summary', error);
     res.status(500).json({ error: 'Failed to load GST summary.' });
   }
@@ -201,6 +225,7 @@ router.get('/export', async (req, res) => {
     await workbook.xlsx.write(res);
     res.end();
   } catch (error) {
+    if (!res.headersSent && handleDateRangeError(res, error)) return;
     logger.error('Failed to export GST Excel report', error);
     if (!res.headersSent) {
       res.status(500).json({ error: 'Failed to export GST Excel report.' });

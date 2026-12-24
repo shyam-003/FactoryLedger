@@ -1,11 +1,61 @@
 import { format } from 'date-fns';
 
 const ISO_DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const ISO_DATETIME_PREFIX = /^(\d{4})-(\d{2})-(\d{2})T/;
 const DMY_PATTERN = /^(\d{2})\/(\d{2})\/(\d{4})$/;
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000; // UTC+05:30 (Asia/Kolkata, no DST)
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+export function isValidCalendarDate(year, month, day) {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
+  if (year < 1900 || year > 2200 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return check.getUTCFullYear() === year && check.getUTCMonth() === month - 1 && check.getUTCDate() === day;
+}
+
+/**
+ * Returns today's calendar date as YYYY-MM-DD in India time (Asia/Kolkata).
+ */
+export function getIndiaTodayIso(referenceDate = new Date()) {
+  const now = referenceDate instanceof Date ? referenceDate : new Date(referenceDate);
+  const shifted = new Date(now.getTime() + IST_OFFSET_MS);
+  return `${shifted.getUTCFullYear()}-${pad2(shifted.getUTCMonth() + 1)}-${pad2(shifted.getUTCDate())}`;
+}
+
+/**
+ * Returns current month as YYYY-MM in India time (Asia/Kolkata).
+ */
+export function getIndiaCurrentMonthIso(referenceDate = new Date()) {
+  return getIndiaTodayIso(referenceDate).slice(0, 7);
+}
+
+/**
+ * Validates a YYYY-MM-DD date string strictly (rejecting impossible calendar dates like 2026-02-31
+ * and, unless allowFuture is true, dates after today in India). Returns '' when valid or an error string.
+ */
+export function validateDateIso(isoValue, { label = 'Date', allowFuture = false, referenceDate = new Date() } = {}) {
+  const trimmed = String(isoValue || '').trim();
+  if (!trimmed) return `${label} is required.`;
+  const match = ISO_DATE_ONLY.exec(trimmed);
+  if (!match) return `Invalid ${label.toLowerCase()} "${trimmed}". Please enter a valid date (dd/mm/yyyy).`;
+  const [, y, m, d] = match.map(Number);
+  if (!isValidCalendarDate(y, m, d)) {
+    return `Invalid ${label.toLowerCase()} "${pad2(d)}/${pad2(m)}/${y}". Please enter a valid calendar date.`;
+  }
+  const todayIso = getIndiaTodayIso(referenceDate);
+  if (!allowFuture && trimmed > todayIso) {
+    return `${label} (${pad2(d)}/${pad2(m)}/${y}) cannot be after today (${isoToDmy(todayIso)}).`;
+  }
+  return '';
+}
 
 /**
  * Safely converts a Date, ISO timestamp, or YYYY-MM-DD string into a local Date.
  * Plain YYYY-MM-DD strings are parsed as local calendar dates to avoid UTC day shifts.
+ * Rejects impossible calendar dates (e.g. 2026-02-31) instead of silently rolling them over.
  */
 export function toValidDate(value) {
   if (!value) return null;
@@ -17,11 +67,13 @@ export function toValidDate(value) {
     const match = trimmed.match(ISO_DATE_ONLY);
     if (match) {
       const [, y, m, d] = match.map(Number);
-      const local = new Date(y, m - 1, d);
-      if (local.getFullYear() === y && local.getMonth() === m - 1 && local.getDate() === d) {
-        return local;
-      }
-      return null;
+      if (!isValidCalendarDate(y, m, d)) return null;
+      return new Date(y, m - 1, d);
+    }
+    const isoPrefix = trimmed.match(ISO_DATETIME_PREFIX);
+    if (isoPrefix) {
+      const [, y, m, d] = isoPrefix.map(Number);
+      if (!isValidCalendarDate(y, m, d)) return null;
     }
   }
   const parsed = new Date(value);
@@ -86,11 +138,6 @@ export function dmyToIso(dmyValue) {
   const d = Number(ddStr);
   const m = Number(mmStr);
   const y = Number(yyyyStr);
-  if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
-
-  const check = new Date(y, m - 1, d);
-  if (check.getFullYear() !== y || check.getMonth() !== m - 1 || check.getDate() !== d) {
-    return null;
-  }
+  if (!isValidCalendarDate(y, m, d)) return null;
   return `${yyyyStr}-${mmStr}-${ddStr}`;
 }

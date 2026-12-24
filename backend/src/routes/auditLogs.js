@@ -1,7 +1,7 @@
 const express = require('express');
 const prisma = require('../db');
 const { auth, isOwner } = require('../middleware/auth');
-const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
+const { buildDateRange, applyDateFilter, handleDateRangeError } = require('../utils/dateFilter');
 const logger = require('../utils/logger');
 
 const router = express.Router();
@@ -83,6 +83,7 @@ router.get('/', async (req, res) => {
       users,
     });
   } catch (error) {
+    if (handleDateRangeError(res, error)) return;
     logger.error('Failed to fetch audit logs', error);
     res.status(500).json({ error: 'Failed to load activity log.' });
   }

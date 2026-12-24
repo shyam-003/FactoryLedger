@@ -1,10 +1,11 @@
-import { ChevronDown, FileSpreadsheet, Loader2, Printer, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { AlertCircle, ChevronDown, FileSpreadsheet, Loader2, Printer, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Button } from './ui/Button';
 import { Input, Label } from './ui/Input';
 import { Modal } from './ui/Modal';
 import api from '../lib/api';
+import { getIndiaTodayIso, isoToDmy } from '../utils/date';
 import {
   printAccountStatementReport,
   printBankBookReport,
@@ -19,7 +20,7 @@ const PERIOD_OPTIONS = [
   { value: 'week', label: 'This Week' },
   { value: 'month', label: 'This Month' },
   { value: 'quarter', label: 'This Quarter' },
-  { value: 'year', label: 'This Year' },
+  { value: 'year', label: 'This Financial Year (April–March)' },
   { value: 'custom', label: 'Custom Date Range' }
 ];
 
@@ -328,10 +329,26 @@ function loadSavedKeys(storageKey, validKeys, fallbackKeys, allowEmpty = false) 
 export default function ExportStatementDialog({ isOpen, onClose, exportPath, columns: customColumns, defaultPeriod = 'year' }) {
   const [period, setPeriod] = useState(defaultPeriod);
   const [customRange, setCustomRange] = useState({ start: '', end: '' });
+  const [dateErrors, setDateErrors] = useState({ start: '', end: '' });
   const [generating, setGenerating] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [advancedTab, setAdvancedTab] = useState('header');
+
+  const todayIso = getIndiaTodayIso();
+  const isCustomStartFuture = period === 'custom' && Boolean(customRange.start && customRange.start > todayIso);
+  const isCustomEndFuture = period === 'custom' && Boolean(customRange.end && customRange.end > todayIso);
+  const isCustomReversed =
+    period === 'custom' &&
+    Boolean(customRange.start && customRange.end && customRange.start > customRange.end);
+  const customRangeError =
+    period === 'custom'
+      ? dateErrors.start ||
+        dateErrors.end ||
+        (isCustomStartFuture ? `Start date cannot be after today (${isoToDmy(todayIso)}).` : '') ||
+        (isCustomEndFuture ? `End date cannot be after today (${isoToDmy(todayIso)}).` : '') ||
+        (isCustomReversed ? 'Start date cannot be after end date.' : '')
+      : '';
 
   const presetKey = useMemo(() => resolveExportPresetKey(exportPath), [exportPath]);
   const supportsPrint = ['sales', 'purchases', 'account_statement', 'ledger', 'bank_book', 'employee'].includes(presetKey);
@@ -466,12 +483,16 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
   ]);
 
   const handleGenerate = async () => {
+    if (customRangeError) {
+      toast.error(customRangeError);
+      return;
+    }
     if (period === 'custom' && !customRange.start && !customRange.end) {
       toast.error('Please select a start or end date for the custom range');
       return;
     }
     if (period === 'custom' && customRange.start && customRange.end && customRange.start > customRange.end) {
-      toast.error('Start date cannot be after end date');
+      toast.error('Start date cannot be after end date.');
       return;
     }
     if (availableColumns.length > 0 && selectedKeys.length === 0) {
@@ -532,12 +553,16 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
   };
 
   const handlePrint = async () => {
+    if (customRangeError) {
+      toast.error(customRangeError);
+      return;
+    }
     if (period === 'custom' && !customRange.start && !customRange.end) {
       toast.error('Please select a start or end date for the custom range');
       return;
     }
     if (period === 'custom' && customRange.start && customRange.end && customRange.start > customRange.end) {
-      toast.error('Start date cannot be after end date');
+      toast.error('Start date cannot be after end date.');
       return;
     }
     if (availableColumns.length > 0 && selectedKeys.length === 0) {
@@ -695,7 +720,10 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
                   name="statement-period"
                   value={option.value}
                   checked={period === option.value}
-                  onChange={() => setPeriod(option.value)}
+                  onChange={() => {
+                    setPeriod(option.value);
+                    if (option.value !== 'custom') setDateErrors({ start: '', end: '' });
+                  }}
                   className="accent-primary"
                 />
                 {option.label}
@@ -705,25 +733,37 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
         </div>
 
         {period === 'custom' && (
-          <div className="grid grid-cols-2 gap-3 p-3 rounded-lg border border-border bg-muted/30">
-            <div className="space-y-2">
-              <Label htmlFor="export-start">Start Date</Label>
-              <Input
-                id="export-start"
-                type="date"
-                value={customRange.start}
-                onChange={(e) => setCustomRange({ ...customRange, start: e.target.value })}
-              />
+          <div className="space-y-2">
+            <div className={`grid grid-cols-2 gap-3 p-3 rounded-lg border bg-muted/30 ${customRangeError ? 'border-red-300' : 'border-border'}`}>
+              <div className="space-y-2">
+                <Label htmlFor="export-start">Start Date</Label>
+                <Input
+                  id="export-start"
+                  type="date"
+                  max={todayIso}
+                  value={customRange.start}
+                  onChange={(e) => setCustomRange((prev) => ({ ...prev, start: e.target.value }))}
+                  onValidationError={(msg) => setDateErrors((prev) => ({ ...prev, start: msg }))}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="export-end">End Date</Label>
+                <Input
+                  id="export-end"
+                  type="date"
+                  max={todayIso}
+                  value={customRange.end}
+                  onChange={(e) => setCustomRange((prev) => ({ ...prev, end: e.target.value }))}
+                  onValidationError={(msg) => setDateErrors((prev) => ({ ...prev, end: msg }))}
+                />
+              </div>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="export-end">End Date</Label>
-              <Input
-                id="export-end"
-                type="date"
-                value={customRange.end}
-                onChange={(e) => setCustomRange({ ...customRange, end: e.target.value })}
-              />
-            </div>
+            {customRangeError && (
+              <p role="alert" className="flex items-center gap-1.5 text-xs font-medium text-red-600 px-1">
+                <AlertCircle size={13} className="shrink-0" />
+                <span>{customRangeError}</span>
+              </p>
+            )}
           </div>
         )}
 
@@ -916,14 +956,14 @@ export default function ExportStatementDialog({ isOpen, onClose, exportPath, col
           <Button variant="outline" onClick={onClose} disabled={generating || printing}>
             Cancel
           </Button>
-          <Button variant={supportsPrint ? 'outline' : 'default'} onClick={handleGenerate} disabled={generating || printing}>
+          <Button variant={supportsPrint ? 'outline' : 'default'} onClick={handleGenerate} disabled={generating || printing || Boolean(customRangeError)}>
             {generating
               ? <Loader2 size={16} className="mr-1.5 animate-spin" />
               : <FileSpreadsheet size={16} className="mr-1.5" />}
             {generating ? 'Generating...' : 'Export Excel'}
           </Button>
           {supportsPrint && (
-            <Button onClick={handlePrint} disabled={generating || printing}>
+            <Button onClick={handlePrint} disabled={generating || printing || Boolean(customRangeError)}>
               {printing
                 ? <Loader2 size={16} className="mr-1.5 animate-spin" />
                 : <Printer size={16} className="mr-1.5" />}

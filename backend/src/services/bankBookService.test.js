@@ -199,4 +199,59 @@ describe('bankBookService', () => {
       closingBalance: 18700
     });
   });
+
+  test('getBankBookEntries computes prior opening balance using DB groupBy aggregates when startDate is set', async () => {
+    const mockPrisma = {
+      company: { findUnique: jest.fn().mockResolvedValue({ opening_bank_balance: 10000 }) },
+      payment: {
+        groupBy: jest.fn().mockResolvedValue([
+          { payment_method: 'UPI', transaction_type: 'PAYMENT', _sum: { amount: 5000 } },
+          { payment_method: 'CASH', transaction_type: 'PAYMENT', _sum: { amount: 9000 } },
+          { payment_method: 'NEFT', transaction_type: 'REFUND', _sum: { amount: 500 } }
+        ]),
+        findMany: jest.fn().mockResolvedValue([])
+      },
+      vendorPayment: {
+        groupBy: jest.fn().mockResolvedValue([
+          { payment_method: 'BANK', transaction_type: 'PAYMENT', _sum: { amount: 2000 } },
+          { payment_method: 'UPI', transaction_type: 'REFUND', _sum: { amount: 300 } }
+        ]),
+        findMany: jest.fn().mockResolvedValue([])
+      },
+      expense: {
+        groupBy: jest.fn().mockResolvedValue([
+          { payment_method: 'BANK', _sum: { amount: 100 } },
+          { payment_method: 'CASH', _sum: { amount: 400 } }
+        ]),
+        findMany: jest.fn().mockResolvedValue([])
+      },
+      salaryPayment: {
+        groupBy: jest.fn().mockResolvedValue([
+          { payment_method: null, _sum: { amount_paid: 1200 } }
+        ]),
+        findMany: jest.fn().mockResolvedValue([])
+      },
+      bankTransaction: {
+        groupBy: jest.fn().mockResolvedValue([
+          { transaction_type: 'CREDIT', _sum: { amount: 800 } },
+          { transaction_type: 'DEBIT', _sum: { amount: 300 } }
+        ]),
+        findMany: jest.fn().mockResolvedValue([])
+      }
+    };
+
+    const result = await getBankBookEntries(mockPrisma, {
+      company_id: 'comp-1',
+      startDate: new Date('2026-06-01T00:00:00.000Z')
+    });
+
+    // 10000 + (5000 + 300 + 800) - (500 + 2000 + 100 + 1200 + 300) = 10000 + 6100 - 4100 = 12000
+    expect(result.summary.openingBalance).toBe(12000);
+    expect(result.summary.closingBalance).toBe(12000);
+    expect(mockPrisma.payment.groupBy).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.vendorPayment.groupBy).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.expense.groupBy).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.salaryPayment.groupBy).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.bankTransaction.groupBy).toHaveBeenCalledTimes(1);
+  });
 });

@@ -1,6 +1,7 @@
 const express = require('express');
 const prisma = require('../db');
 const { auth, isOwner } = require('../middleware/auth');
+const { isValidCalendarDate } = require('../utils/dateFilter');
 const { getEffectiveStatusAtDate, getTodayUtcDateOnly } = require('../utils/employeeStatus');
 const { planBulkRangeAttendance } = require('../utils/attendanceBulkRange');
 const { recordAuditLog } = require('../services/auditService');
@@ -19,10 +20,16 @@ function getUtcDayBounds(dateInput) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
   if (match) {
     const [, y, m, d] = match.map(Number);
+    if (!isValidCalendarDate(y, m, d)) return null;
     return {
       start: new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0)),
       end: new Date(Date.UTC(y, m - 1, d, 23, 59, 59, 999))
     };
+  }
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})T/.exec(str);
+  if (isoMatch) {
+    const [, y, m, d] = isoMatch.map(Number);
+    if (!isValidCalendarDate(y, m, d)) return null;
   }
   const parsed = new Date(dateInput);
   if (Number.isNaN(parsed.getTime())) return null;
@@ -174,12 +181,11 @@ router.post('/', async (req, res) => {
 
     const bounds = getUtcDayBounds(date);
     if (!bounds) {
-      return res.status(400).json({ error: 'Invalid attendance date.' });
+      return res.status(400).json({ error: `Invalid attendance date "${date || ''}".` });
     }
-    const today = new Date();
-    today.setHours(23, 59, 59, 999);
-    if (bounds.start > today) {
-      return res.status(400).json({ error: 'Cannot record attendance for a future date.' });
+    const todayIst = getTodayUtcDateOnly();
+    if (bounds.start > todayIst.date) {
+      return res.status(400).json({ error: `Attendance date cannot be after today in India (${todayIst.dayKey}).` });
     }
 
     if (employee.joining_date) {
@@ -249,12 +255,11 @@ router.post('/bulk', async (req, res) => {
 
     const bounds = getUtcDayBounds(date);
     if (!bounds) {
-      return res.status(400).json({ error: 'Invalid attendance date.' });
+      return res.status(400).json({ error: `Invalid attendance date "${date || ''}".` });
     }
-    const today = new Date();
-    today.setHours(23, 59, 59, 999);
-    if (bounds.start > today) {
-      return res.status(400).json({ error: 'Cannot record attendance for a future date.' });
+    const todayIst = getTodayUtcDateOnly();
+    if (bounds.start > todayIst.date) {
+      return res.status(400).json({ error: `Attendance date cannot be after today in India (${todayIst.dayKey}).` });
     }
 
     // Fetch joining dates & status history for all employees in records and ensure they belong to this company

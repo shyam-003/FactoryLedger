@@ -1,5 +1,5 @@
 import { formatDate, formatDateTime } from './date';
-import { buildReportFilename, resolvePeriodDates } from './reportFilename';
+import { buildReportFilename, formatExactPeriodLabel, resolvePeriodDates } from './reportFilename';
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -34,27 +34,15 @@ function formatCompanyAddress(company) {
 }
 
 function formatPeriodLabel(period, customRange) {
-  const labels = {
-    all: 'All Time',
-    today: 'Today',
-    week: 'This Week',
-    month: 'This Month',
-    quarter: 'This Quarter',
-    year: 'This Financial Year',
-  };
-  if (period === 'custom') {
-    const s = customRange?.start ? formatDate(customRange.start) : '';
-    const e = customRange?.end ? formatDate(customRange.end) : '';
-    if (s && e) return `${s} – ${e}`;
-    if (s) return `From ${s}`;
-    if (e) return `Up to ${e}`;
-    return 'Custom Range';
-  }
-  return labels[period] || 'All Time';
+  return formatExactPeriodLabel(period, customRange);
 }
 
 const COL_WIDTH_WEIGHTS = {
   date: 7.5,
+  sr_no: 4.5,
+  mode: 7.5,
+  project: 10.5,
+  remarks: 11,
   payment_date: 8,
   month: 8,
   type: 8,
@@ -1921,6 +1909,174 @@ export function printGstSummaryReport({ summary, periodLabel = '', sections = {}
       companyName,
       useLandscape: true,
       columnCount: 11,
+      bodyHtml,
+      generatedOn,
+    }),
+    pdfFilename
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 8. Employee Account Passbook Report
+// ---------------------------------------------------------------------------
+
+export const ACCOUNT_ENTRY_COLUMNS = [
+  { key: 'sr_no', label: 'Sr. No', defaultEnabled: true },
+  { key: 'date', label: 'Date', defaultEnabled: true },
+  { key: 'mode', label: 'Mode', defaultEnabled: true },
+  { key: 'description', label: 'Description', defaultEnabled: true },
+  { key: 'project', label: 'Project', defaultEnabled: true },
+  { key: 'debit', label: 'Debit (₹)', defaultEnabled: true },
+  { key: 'credit', label: 'Credit (₹)', defaultEnabled: true },
+  { key: 'balance', label: 'Balance (₹)', defaultEnabled: true },
+  { key: 'remarks', label: 'Remarks', defaultEnabled: true },
+];
+
+export function printAccountPassbookReport({
+  account = {},
+  entries = [],
+  summary = null,
+  hasSubFilter = false,
+  omitBalancesAndTotals = false,
+  company = null,
+  selectedColumns = null,
+  periodLabel = 'All Time',
+  filter = null,
+  includeSummary = true,
+}) {
+  if (!entries.length) return false;
+
+  const cols = selectedColumns || ACCOUNT_ENTRY_COLUMNS.map((c) => c.key);
+  const colMap = Object.fromEntries(ACCOUNT_ENTRY_COLUMNS.map((c) => [c.key, c]));
+  const activeCols = cols.filter((k) => Boolean(colMap[k]) && (!omitBalancesAndTotals || k !== 'balance'));
+  if (activeCols.length === 0) return false;
+
+  const companyName = company?.name || localStorage.getItem('companyName') || 'FactoryLedger';
+  const generatedOn = formatDateTime(new Date());
+  const accountName = account.name || 'Employee Account';
+  const reportTitle = `Account Passbook — ${accountName}`;
+
+  const numKeys = new Set(['debit', 'credit', 'balance']);
+  const headerCellsHtml = activeCols
+    .map((k) => `<th class="${numKeys.has(k) ? 'num' : ''}">${escapeHtml(colMap[k].label)}</th>`)
+    .join('');
+
+  const showOpeningRow =
+    !omitBalancesAndTotals &&
+    !hasSubFilter &&
+    activeCols.includes('balance') &&
+    Number(summary?.openingBalance || 0) !== 0;
+  const balIdx = activeCols.indexOf('balance');
+  const openingRowHtml = showOpeningRow
+    ? `<tr class="opening-row">
+        <td colspan="${balIdx}">Opening Balance</td>
+        <td class="num">${formatINR(summary?.openingBalance || 0)}</td>
+        ${activeCols.length - balIdx - 1 > 0 ? `<td colspan="${activeCols.length - balIdx - 1}"></td>` : ''}
+      </tr>`
+    : '';
+
+  const rowsHtml = entries
+    .map((e, idx) => {
+      const cells = activeCols
+        .map((k) => {
+          switch (k) {
+            case 'sr_no': return `<td class="muted">${e.sr_no ?? idx + 1}</td>`;
+            case 'date': return `<td class="nowrap">${escapeHtml(formatDate(e.date))}</td>`;
+            case 'mode': return `<td class="nowrap bold">${escapeHtml(e.mode || '—')}</td>`;
+            case 'description': return `<td>${escapeHtml(e.description || '—')}</td>`;
+            case 'project': return `<td>${escapeHtml(e.project || '—')}</td>`;
+            case 'debit': return `<td class="num ${e.debit ? 'pending' : 'muted'}">${e.debit ? formatINR(e.debit) : '—'}</td>`;
+            case 'credit': return `<td class="num ${e.credit ? 'positive' : 'muted'}">${e.credit ? formatINR(e.credit) : '—'}</td>`;
+            case 'balance': return `<td class="num bold">${formatINR(e.balance)}</td>`;
+            case 'remarks': return `<td>${escapeHtml(e.remarks || '—')}</td>`;
+            default: return '<td>—</td>';
+          }
+        })
+        .join('');
+      return `<tr>${cells}</tr>`;
+    })
+    .join('');
+
+  let tfootHtml = '';
+  let summaryBoxes = [];
+
+  if (!omitBalancesAndTotals) {
+    const totalDebit = entries.reduce((s, e) => s + Number(e.debit || 0), 0);
+    const totalCredit = entries.reduce((s, e) => s + Number(e.credit || 0), 0);
+    const closingBalance = summary?.closingBalance ?? (Number(summary?.openingBalance || 0) + totalCredit - totalDebit);
+
+    const firstNumIdx = activeCols.findIndex((k) => numKeys.has(k));
+    if (firstNumIdx === -1) {
+      tfootHtml = `<tfoot><tr><td colspan="${activeCols.length}">TOTAL (${entries.length} entries)</td></tr></tfoot>`;
+    } else {
+      const trailing = activeCols
+        .slice(firstNumIdx)
+        .map((k) => {
+          if (k === 'debit') return `<td class="num pending">${formatINR(totalDebit)}</td>`;
+          if (k === 'credit') return `<td class="num positive">${formatINR(totalCredit)}</td>`;
+          if (k === 'balance') return `<td class="num">${hasSubFilter ? '—' : formatINR(closingBalance)}</td>`;
+          return '<td></td>';
+        })
+        .join('');
+      tfootHtml = `<tfoot><tr><td colspan="${firstNumIdx}">TOTAL (${entries.length} entries)</td>${trailing}</tr></tfoot>`;
+    }
+
+    summaryBoxes = includeSummary
+      ? [
+          ...(!hasSubFilter ? [{ label: 'Opening Balance', value: formatINR(summary?.openingBalance || 0) }] : []),
+          { label: 'Total Credit (Received)', value: formatINR(totalCredit), cls: 'positive' },
+          { label: 'Total Debit (Spent)', value: formatINR(totalDebit), cls: 'pending' },
+          {
+            label: hasSubFilter ? 'Filtered Net (Credit − Debit)' : 'Closing Balance',
+            value: formatINR(hasSubFilter ? totalCredit - totalDebit : closingBalance),
+            cls: (hasSubFilter ? totalCredit - totalDebit : closingBalance) < 0 ? 'pending' : 'positive',
+          },
+        ]
+      : [];
+  }
+
+  const statusLabelMap = { ACTIVE: 'Active', ON_LEAVE: 'On Leave', TERMINATED: 'Terminated', CLOSED: 'Closed' };
+  const accountStatusLabel = statusLabelMap[(account.status || 'ACTIVE').toUpperCase()] || 'Closed';
+
+  const partyLineHtml = `
+    <div style="margin-bottom:10px;padding:8px 12px;border:1px solid #e5e7eb;border-radius:6px;background:#f9fafb;font-size:9.5px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+      <div>
+        <strong>Account:</strong> ${escapeHtml(accountName)}
+        ${account.phone ? ` &nbsp;·&nbsp; <strong>Phone:</strong> ${escapeHtml(account.phone)}` : ''}
+        ${account.notes ? ` &nbsp;·&nbsp; <strong>Notes:</strong> ${escapeHtml(account.notes)}` : ''}
+      </div>
+      <div><strong>Status:</strong> ${escapeHtml(accountStatusLabel)}</div>
+    </div>
+  `;
+
+  const bodyHtml = `
+    ${buildHeaderHtml({ company, reportTitle, periodLabel, generatedOn, entryCount: entries.length })}
+    ${partyLineHtml}
+    ${buildSummaryCardsHtml(summaryBoxes)}
+    <table class="fixed-table">
+      ${buildColGroupHtml(activeCols)}
+      <thead><tr>${headerCellsHtml}</tr></thead>
+      <tbody>${openingRowHtml}${rowsHtml}</tbody>
+      ${tfootHtml}
+    </table>
+  `;
+
+  const quickPresets = ['all', 'today', 'week', 'month', 'quarter', 'year'];
+  const isQuick = filter && quickPresets.includes(filter.start);
+  const pdfFilename = buildReportFilename({
+    reportName: 'Account-Passbook',
+    partyName: accountName,
+    period: isQuick ? filter.start : filter ? 'custom' : 'all',
+    customRange: !isQuick && filter ? filter : null,
+    fallbackDates: entries.map((e) => e.date),
+  });
+
+  return triggerIframePrint(
+    buildPrintDocumentHtml({
+      title: reportTitle,
+      companyName,
+      useLandscape: activeCols.length > 6,
+      columnCount: activeCols.length,
       bodyHtml,
       generatedOn,
     }),

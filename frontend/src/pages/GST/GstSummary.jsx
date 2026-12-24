@@ -25,7 +25,7 @@ import {
   Scale,
   Search,
 } from 'lucide-react';
-import { formatDate } from '../../utils/date';
+import { formatDate, getIndiaCurrentMonthIso, getIndiaTodayIso, isoToDmy } from '../../utils/date';
 import { printGstSummaryReport } from '../../utils/transactionPrintReport';
 import api from '../../lib/api';
 import { Button } from '../../components/ui/Button';
@@ -115,6 +115,19 @@ export default function GstSummary() {
   const [selectedMonth, setSelectedMonth] = useState(() => getMonthKey());
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
+  const [customDateErrors, setCustomDateErrors] = useState({ start: '', end: '' });
+
+  const todayIso = getIndiaTodayIso();
+  const currentMonthIso = getIndiaCurrentMonthIso();
+  const isCustomStartFuture = Boolean(customStart && customStart > todayIso);
+  const isCustomEndFuture = Boolean(customEnd && customEnd > todayIso);
+  const isCustomReversed = Boolean(customStart && customEnd && customStart > customEnd);
+  const customRangeError =
+    customDateErrors.start ||
+    customDateErrors.end ||
+    (isCustomStartFuture ? `Start date cannot be after today (${isoToDmy(todayIso)}).` : '') ||
+    (isCustomEndFuture ? `End date cannot be after today (${isoToDmy(todayIso)}).` : '') ||
+    (isCustomReversed ? 'Start date cannot be after end date.' : '');
 
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -143,24 +156,24 @@ export default function GstSummary() {
     if (mode === 'month') {
       fetchSummary({ month: selectedMonth });
     } else if (mode === 'custom') {
-      if (customStart && customEnd) {
+      if (customStart && customEnd && !customRangeError) {
         fetchSummary({ filterType: 'custom', startDate: customStart, endDate: customEnd });
       }
     } else {
       fetchSummary({ filterType: mode });
     }
-  }, [mode, selectedMonth, customStart, customEnd, fetchSummary]);
+  }, [mode, selectedMonth, customStart, customEnd, customRangeError, fetchSummary]);
 
   const getActiveQueryParams = useCallback(() => {
     if (mode === 'month') {
       return { month: selectedMonth };
     }
     if (mode === 'custom') {
-      if (!customStart || !customEnd) return null;
+      if (!customStart || !customEnd || customRangeError) return null;
       return { filterType: 'custom', startDate: customStart, endDate: customEnd };
     }
     return { filterType: mode };
-  }, [mode, selectedMonth, customStart, customEnd]);
+  }, [mode, selectedMonth, customStart, customEnd, customRangeError]);
 
   const handleRefresh = () => {
     const params = getActiveQueryParams();
@@ -211,7 +224,9 @@ export default function GstSummary() {
     if (mode === 'year') return 'This Financial Year';
     if (mode === 'all') return 'All Time';
     if (mode === 'custom' && customStart && customEnd) {
-      return `${formatDate(customStart)} – ${formatDate(customEnd)}`;
+      const s = formatDate(customStart);
+      const e = formatDate(customEnd);
+      return s === e ? s : `${s} – ${e}`;
     }
     return 'Custom Range';
   }, [mode, selectedMonth, customStart, customEnd]);
@@ -419,17 +434,23 @@ export default function GstSummary() {
                 <Calendar className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 pointer-events-none" />
                 <input
                   type="month"
+                  max={currentMonthIso}
                   value={selectedMonth}
                   onChange={(e) => {
-                    if (e.target.value) setSelectedMonth(e.target.value);
+                    if (e.target.value && e.target.value <= currentMonthIso) {
+                      setSelectedMonth(e.target.value);
+                    } else if (e.target.value > currentMonthIso) {
+                      toast.error('Future months cannot be selected.');
+                    }
                   }}
                   className="text-xs font-semibold pl-8 pr-2.5 py-1.5 border border-border rounded-lg bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
                 />
               </div>
               <button
                 type="button"
+                disabled={selectedMonth >= currentMonthIso}
                 onClick={() => setSelectedMonth((prev) => shiftMonth(prev, 1))}
-                className="p-1.5 rounded-lg border border-border bg-background hover:bg-muted text-foreground"
+                className="p-1.5 rounded-lg border border-border bg-background hover:bg-muted text-foreground disabled:opacity-40 disabled:pointer-events-none"
                 title="Next month"
               >
                 <ChevronRight className="h-4 w-4" />
@@ -445,34 +466,46 @@ export default function GstSummary() {
           )}
 
           {mode === 'custom' && (
-            <div className="flex flex-wrap items-center gap-2 bg-muted/40 p-2 rounded-lg border border-border">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-semibold text-muted-foreground">From:</span>
-                <Input
-                  type="date"
-                  value={customStart}
-                  onChange={(e) => setCustomStart(e.target.value)}
-                  className="h-8 w-36 text-xs px-2 py-1"
-                />
+            <div className="flex flex-col items-start md:items-end gap-1.5">
+              <div className={`flex flex-wrap items-center gap-2 bg-muted/40 p-2 rounded-lg border ${customRangeError ? 'border-red-300' : 'border-border'}`}>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-semibold text-muted-foreground">From:</span>
+                  <Input
+                    type="date"
+                    max={todayIso}
+                    value={customStart}
+                    onChange={(e) => setCustomStart(e.target.value)}
+                    onValidationError={(msg) => setCustomDateErrors((prev) => ({ ...prev, start: msg }))}
+                    className="h-8 w-36 text-xs px-2 py-1"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-semibold text-muted-foreground">To:</span>
+                  <Input
+                    type="date"
+                    max={todayIso}
+                    value={customEnd}
+                    onChange={(e) => setCustomEnd(e.target.value)}
+                    onValidationError={(msg) => setCustomDateErrors((prev) => ({ ...prev, end: msg }))}
+                    className="h-8 w-36 text-xs px-2 py-1"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={!customStart || !customEnd || Boolean(customRangeError)}
+                  onClick={() => fetchSummary({ filterType: 'custom', startDate: customStart, endDate: customEnd })}
+                  className="p-1.5 bg-primary text-primary-foreground rounded-md hover:bg-primary/90 disabled:opacity-50"
+                  title="Apply custom range"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                </button>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-semibold text-muted-foreground">To:</span>
-                <Input
-                  type="date"
-                  value={customEnd}
-                  onChange={(e) => setCustomEnd(e.target.value)}
-                  className="h-8 w-36 text-xs px-2 py-1"
-                />
-              </div>
-              <button
-                type="button"
-                disabled={!customStart || !customEnd}
-                onClick={() => fetchSummary({ filterType: 'custom', startDate: customStart, endDate: customEnd })}
-                className="p-1.5 bg-primary text-primary-foreground rounded-md hover:bg-primary/90 disabled:opacity-50"
-                title="Apply custom range"
-              >
-                <Check className="h-3.5 w-3.5" />
-              </button>
+              {customRangeError && (
+                <p role="alert" className="flex items-center gap-1.5 text-xs font-medium text-red-600 px-1">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{customRangeError}</span>
+                </p>
+              )}
             </div>
           )}
         </div>

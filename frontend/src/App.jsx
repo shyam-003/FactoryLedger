@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useLocation, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
-import { LayoutDashboard, Users, FileText, BarChart3, Settings, LogOut, ShieldAlert, ShieldCheck, Menu, X, Receipt, History } from 'lucide-react';
+import { LayoutDashboard, Users, FileText, BarChart3, Settings, LogOut, ShieldAlert, ShieldCheck, Menu, X, Receipt, History, Wallet } from 'lucide-react';
 import LandingPage from './pages/LandingPage';
 import Dashboard from './pages/Dashboard';
 import ClientList from './pages/Clients/ClientList';
@@ -15,6 +15,8 @@ import EmployeeList from './pages/Employees/EmployeeList';
 import EmployeeDetail from './pages/Employees/EmployeeDetail';
 import Attendance from './pages/Attendance/Attendance';
 import Expenses from './pages/Expenses/Expenses';
+import AccountsList from './pages/Accounts/AccountsList';
+import AccountDetail from './pages/Accounts/AccountDetail';
 import Ledger from './pages/Ledger/Ledger';
 import BankBook from './pages/BankBook/BankBook';
 import Login from './pages/Auth/Login';
@@ -75,6 +77,7 @@ function Sidebar({ onItemClick }) {
   if (!isSuperAdmin) {
     navItems.push(
       { name: 'Expenses', path: '/expenses', icon: <FileText size={20} /> },
+      { name: 'Accounts', path: '/accounts', icon: <Wallet size={20} /> },
       { name: 'Ledger', path: '/ledger', icon: <BookOpen size={20} /> },
       { name: 'GST Summary', path: '/gst', icon: <Receipt size={20} /> }
     );
@@ -257,6 +260,8 @@ function MainLayout() {
                 } />
                 
                 <Route path="/expenses" element={<Expenses />} />
+                <Route path="/accounts" element={<AccountsList />} />
+                <Route path="/accounts/:id" element={<AccountDetail />} />
                 <Route path="/ledger" element={<Ledger />} />
                 <Route path="/gst" element={<GstSummary />} />
                 <Route path="/bank-book" element={

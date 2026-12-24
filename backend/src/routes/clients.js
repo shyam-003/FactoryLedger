@@ -2,7 +2,7 @@ const express = require('express');
 const { format } = require('date-fns');
 const prisma = require('../db');
 const { auth } = require('../middleware/auth');
-const { buildDateRange } = require('../utils/dateFilter');
+const { buildDateRange, handleDateRangeError } = require('../utils/dateFilter');
 const { requireOwner, sameOptionalText, sameText } = require('../utils/recordGuards');
 const { generateCustomerStatement } = require('../services/statementService');
 const { reallocateClientUnallocatedPayments } = require('../services/allocationService');
@@ -137,14 +137,15 @@ router.get('/', async (req, res) => {
 router.get('/:id', async (req, res) => {
   const { id } = req.params;
   try {
+    const { start, end } = req.query;
+    const { startDate, endDate } = buildDateRange('custom', start, end);
+
     // Ensure any unallocated/freed payments are applied FIFO to pending invoices
     await reallocateClientUnallocatedPayments(prisma, {
       company_id: req.user.company_id,
       client_id: id
     });
 
-    const { start, end } = req.query;
-    const { startDate, endDate } = buildDateRange('custom', start, end);
     const dateFilter = {};
     if (startDate) dateFilter.gte = startDate;
     if (endDate) dateFilter.lte = endDate;
@@ -356,6 +357,7 @@ router.get('/:id', async (req, res) => {
       advance_balance: effective_advance
     });
   } catch (error) {
+    if (handleDateRangeError(res, error)) return;
     logger.error('Failed to fetch client details', error);
     res.status(500).json({ error: 'Failed to fetch client details' });
   }
@@ -367,7 +369,7 @@ const PERIOD_LABELS = {
   week: 'This Week',
   month: 'This Month',
   quarter: 'This Quarter',
-  year: 'This Year'
+  year: 'This Financial Year'
 };
 
 // Export a customer account statement as an Excel file
@@ -529,7 +531,7 @@ router.get('/:id/export', async (req, res) => {
       where: { id: req.user.company_id }
     });
 
-    const periodLabel = buildPeriodLabel(period, startDate, endDate, tz);
+    const periodLabel = buildPeriodLabel(period, startDate, endDate);
 
     const workbook = generateCustomerStatement({
       company,
@@ -561,6 +563,7 @@ router.get('/:id/export', async (req, res) => {
 
     logger.info(`Statement exported for client "${client.name}" (${period}) by user ${req.user.email}`);
   } catch (error) {
+    if (!res.headersSent && handleDateRangeError(res, error)) return;
     logger.error('Failed to export client statement', error);
     if (!res.headersSent) {
       res.status(500).json({ error: 'Failed to export client statement' });

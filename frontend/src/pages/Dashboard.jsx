@@ -209,8 +209,13 @@ export default function Dashboard() {
           <div>
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <div>
-                <CardTitle className="text-lg font-bold">Pending Collections</CardTitle>
-                <p className="text-xs text-muted-foreground mt-0.5">Outstanding customer payments</p>
+                <div className="flex items-center gap-2">
+                  <CardTitle className="text-lg font-bold">Pending Collections</CardTitle>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-muted text-muted-foreground border border-border">
+                    All time
+                  </span>
+                </div>
+                <p className="text-xs text-muted-foreground mt-0.5">All-time outstanding customer payments</p>
               </div>
               <AlertCircle className="h-5 w-5 text-orange-500" />
             </CardHeader>
@@ -252,8 +257,13 @@ export default function Dashboard() {
           <div>
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <div>
-                <CardTitle className="text-lg font-bold">Vendor Dues</CardTitle>
-                <p className="text-xs text-muted-foreground mt-0.5">Unpaid purchases to suppliers</p>
+                <div className="flex items-center gap-2">
+                  <CardTitle className="text-lg font-bold">Vendor Dues</CardTitle>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-muted text-muted-foreground border border-border">
+                    All time
+                  </span>
+                </div>
+                <p className="text-xs text-muted-foreground mt-0.5">All-time unpaid purchases to suppliers</p>
               </div>
               <Clock className="h-5 w-5 text-red-500" />
             </CardHeader>

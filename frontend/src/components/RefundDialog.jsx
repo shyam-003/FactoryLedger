@@ -6,13 +6,14 @@ import { Input, Label } from './ui/Input';
 import { Modal } from './ui/Modal';
 import api from '../lib/api';
 import { AMOUNT_EPSILON, formatINR as inr, hasAtMostTwoDecimals, isValidDecimalInput, round2 } from '../utils/amount';
+import { getIndiaTodayIso } from '../utils/date';
 
 const REFUND_METHODS = ['Cash', 'UPI', 'Bank Transfer', 'NEFT', 'RTGS', 'IMPS', 'Cheque', 'Other'];
 
 const emptyForm = () => ({
   amount: '',
   payment_method: 'Bank Transfer',
-  payment_date: new Date().toISOString().split('T')[0],
+  payment_date: getIndiaTodayIso(),
   reference_number: '',
   notes: ''
 });
@@ -29,7 +30,7 @@ export default function RefundDialog({ isOpen, onClose, partyType = 'client', pa
   const [loadingBalances, setLoadingBalances] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = getIndiaTodayIso();
   const amount = round2(parseFloat(form.amount) || 0);
   const isBankMethod = form.payment_method.toLowerCase() !== 'cash';
   const exceedsAdvance = amount > advanceBalance + AMOUNT_EPSILON;

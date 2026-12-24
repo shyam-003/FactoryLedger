@@ -7,6 +7,7 @@ import { Plus, Search, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import PayrollSettingsModal from '../../components/PayrollSettingsModal';
 import api from '../../lib/api';
 import { isValidDecimalInput } from '../../utils/amount';
+import { getIndiaTodayIso } from '../../utils/date';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
@@ -39,7 +40,7 @@ export const renderStatusBadge = (status) => {
 export default function EmployeeList() {
   const [employees, setEmployees] = useState([]);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ACTIVE');
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isPayrollSettingsOpen, setIsPayrollSettingsOpen] = useState(false);
@@ -148,7 +149,7 @@ export default function EmployeeList() {
                 ) : filtered.length === 0 ? (
                   <tr>
                     <td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">
-                      {search || statusFilter ? 'No employees match your filters' : 'No employees'}
+                      {employees.length === 0 ? 'No employees' : 'No employees match your filters'}
                     </td>
                   </tr>
                 ) : (
@@ -195,7 +196,7 @@ export default function EmployeeList() {
           <div className="space-y-2"><Label htmlFor="role">Role</Label><Input id="role" value={formData.role} onChange={e=>setFormData({...formData, role:e.target.value})} /></div>
           <div className="space-y-2"><Label htmlFor="salary_type">Salary Type</Label><select id="salary_type" value={formData.salary_type} onChange={e=>setFormData({...formData, salary_type:e.target.value})} className="w-full border rounded-md px-3 py-2 text-sm bg-background"><option value="MONTHLY">Monthly</option><option value="DAILY">Daily</option></select></div>
           <div className="space-y-2"><Label htmlFor="base_salary">Base Salary (₹)</Label><Input id="base_salary" type="number" step="0.01" min="0" placeholder="Optional" value={formData.base_salary} onChange={e=>isValidDecimalInput(e.target.value) && setFormData({...formData, base_salary:e.target.value})} /></div>
-          <div className="space-y-2"><Label htmlFor="joining_date">Joining Date</Label><Input id="joining_date" type="date" value={formData.joining_date} onChange={e=>setFormData({...formData, joining_date:e.target.value})} /></div>
+          <div className="space-y-2"><Label htmlFor="joining_date">Joining Date</Label><Input id="joining_date" type="date" max={getIndiaTodayIso()} value={formData.joining_date} onChange={e=>setFormData({...formData, joining_date:e.target.value})} /></div>
           <div className="space-y-2"><Label htmlFor="notes">Notes</Label><Input id="notes" value={formData.notes} onChange={e=>setFormData({...formData, notes:e.target.value})} /></div>
           <div className="flex justify-end space-x-2"><Button type="button" variant="outline" onClick={()=>setIsModalOpen(false)}>Cancel</Button><Button type="submit" disabled={isSubmitting}>{isSubmitting ? 'Saving...' : 'Save'}</Button></div>
         </form>
