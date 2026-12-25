@@ -1,5 +1,6 @@
 const { PrismaClient } = require('@prisma/client');
 const { toDayKey } = require('../utils/invoiceSort');
+const { formatDateOnlyYmd, toUtcDateRangeFromIst } = require('../utils/dateFilter');
 
 /**
  * Creates an INCOME ledger entry within a Prisma transaction.
@@ -74,6 +75,15 @@ async function getUnifiedDaybookEntries(prisma, { company_id, startDate, endDate
     if (endDate) return { [field]: { lte: endDate } };
     return {};
   };
+  const expenseDateRange = toUtcDateRangeFromIst(startDate, endDate);
+  const expenseDateFilter = () => {
+    if (expenseDateRange.startDate && expenseDateRange.endDate) {
+      return { date: { gte: expenseDateRange.startDate, lte: expenseDateRange.endDate } };
+    }
+    if (expenseDateRange.startDate) return { date: { gte: expenseDateRange.startDate } };
+    if (expenseDateRange.endDate) return { date: { lte: expenseDateRange.endDate } };
+    return {};
+  };
 
   // 1. Calculate Opening Balance before startDate if startDate is specified
   let openingBalance = 0;
@@ -128,7 +138,7 @@ async function getUnifiedDaybookEntries(prisma, { company_id, startDate, endDate
         where: {
           company_id,
           is_active: true,
-          date: { lt: startDate }
+          date: { lt: expenseDateRange.startDate }
         },
         _sum: { amount: true }
       }),
@@ -242,7 +252,7 @@ async function getUnifiedDaybookEntries(prisma, { company_id, startDate, endDate
       where: {
         company_id,
         is_active: true,
-        ...dateFilter('date')
+        ...expenseDateFilter()
       }
     }),
     prisma.salaryPayment.findMany({
@@ -456,7 +466,7 @@ async function getUnifiedDaybookEntries(prisma, { company_id, startDate, endDate
   for (const exp of expenses) {
     unified.push({
       id: exp.id,
-      date: exp.date,
+      date: formatDateOnlyYmd(exp.date),
       type: 'EXPENSE',
       type_label: 'Direct Expense',
       category: exp.category || 'Expense',

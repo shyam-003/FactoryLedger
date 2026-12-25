@@ -7,10 +7,11 @@ import {
   FileSpreadsheet,
   Loader2,
   Pencil,
+  RefreshCw,
   Upload,
   X
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import api from '../lib/api';
 import {
@@ -39,6 +40,13 @@ const MAPPING_FIELDS = [
 ];
 
 const INITIAL_PREVIEW_LIMIT = 200;
+
+function generateImportId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `imp-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
 
 function formatSignedINR(value) {
   const num = round2(value || 0);
@@ -89,10 +97,18 @@ export default function AccountExcelImportModal({
   const [showAllRows, setShowAllRows] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [importing, setImporting] = useState(false);
+  const importingRef = useRef(false);
+
+  // Stable idempotency key for the current import attempt (kept on retry, regenerated on new file or row edits)
+  const importIdRef = useRef(generateImportId());
+  const committedPayloadSignatureRef = useRef(null);
 
   // Full list of existing entries in this account (all-time) for accurate duplicate detection
   const [existingEntries, setExistingEntries] = useState([]);
-  const [loadingExisting, setLoadingExisting] = useState(false);
+  const [duplicateCheckStatus, setDuplicateCheckStatus] = useState('idle'); // 'idle' | 'loading' | 'succeeded' | 'failed'
+  const [duplicateCheckError, setDuplicateCheckError] = useState('');
+  const dupCheckSeqRef = useRef(0);
+  const loadingExisting = duplicateCheckStatus === 'loading';
 
   const resetState = () => {
     setFileName('');
@@ -117,30 +133,48 @@ export default function AccountExcelImportModal({
     setPreviewFilter('all');
     setShowAllRows(false);
     setImporting(false);
+    importingRef.current = false;
+    importIdRef.current = generateImportId();
+    committedPayloadSignatureRef.current = null;
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
+  const runDuplicateCheck = useCallback(async () => {
+    if (!accountId) return;
+    const seq = ++dupCheckSeqRef.current;
+    setDuplicateCheckStatus('loading');
+    setDuplicateCheckError('');
+    try {
+      const resp = await api.get(`/accounts/${accountId}?start=all&all=true`);
+      if (seq !== dupCheckSeqRef.current) return;
+      setExistingEntries(resp.data?.entries || []);
+      setDuplicateCheckStatus('succeeded');
+      setDuplicateCheckError('');
+    } catch (err) {
+      if (seq !== dupCheckSeqRef.current) return;
+      console.error('Failed to check existing entries for duplicates', err);
+      setExistingEntries([]);
+      setDuplicateCheckStatus('failed');
+      setDuplicateCheckError(
+        err.response?.data?.error || 'Could not load existing entries to check for duplicates.'
+      );
+    }
+  }, [accountId]);
+
   useEffect(() => {
-    if (!isOpen || !accountId) return;
-    let cancelled = false;
-    setLoadingExisting(true);
-    api
-      .get(`/accounts/${accountId}?start=all&all=true`)
-      .then((resp) => {
-        if (!cancelled) {
-          setExistingEntries(resp.data?.entries || []);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setExistingEntries([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingExisting(false);
-      });
+    if (!isOpen || !accountId) {
+      dupCheckSeqRef.current += 1;
+      setDuplicateCheckStatus('idle');
+      setDuplicateCheckError('');
+      return;
+    }
+    importIdRef.current = generateImportId();
+    committedPayloadSignatureRef.current = null;
+    runDuplicateCheck();
     return () => {
-      cancelled = true;
+      dupCheckSeqRef.current += 1;
     };
-  }, [isOpen, accountId]);
+  }, [isOpen, accountId, runDuplicateCheck]);
 
   const handleClose = () => {
     if (importing) return;
@@ -174,6 +208,10 @@ export default function AccountExcelImportModal({
         toast.error('No worksheets found in this file.');
         return;
       }
+      if (fileName) {
+        importIdRef.current = generateImportId();
+      }
+      committedPayloadSignatureRef.current = null;
       setFileName(file.name);
       setSheets(parsed.sheets);
       setSelectedSheetName(parsed.defaultSheetName);
@@ -364,6 +402,30 @@ export default function AccountExcelImportModal({
     };
   }, [selectedRows]);
 
+  // Regenerate import ID only when the selected rows/payload actually change after initial file selection
+  const payloadSignature = useMemo(() => {
+    if (!fileName) return '';
+    const fallbackProject = defaultProject.trim();
+    return selectedRows
+      .map(
+        (r) =>
+          `${r.sourceRow}|${r.date}|${r.entry_type}|${r.mode || ''}|${r.description}|${r.project || fallbackProject}|${r.amount}|${r.remarks || ''}`
+      )
+      .join('\n');
+  }, [fileName, selectedRows, defaultProject]);
+
+  useEffect(() => {
+    if (!fileName || duplicateCheckStatus !== 'succeeded') return;
+    if (committedPayloadSignatureRef.current === null) {
+      committedPayloadSignatureRef.current = payloadSignature;
+      return;
+    }
+    if (committedPayloadSignatureRef.current !== payloadSignature) {
+      committedPayloadSignatureRef.current = payloadSignature;
+      importIdRef.current = generateImportId();
+    }
+  }, [fileName, duplicateCheckStatus, payloadSignature]);
+
   const filteredPreviewRows = useMemo(() => {
     if (previewFilter === 'new') return annotatedRows.filter((r) => r.isValid && !r.isDuplicate);
     if (previewFilter === 'duplicates') return annotatedRows.filter((r) => r.isDuplicate);
@@ -412,7 +474,10 @@ export default function AccountExcelImportModal({
   };
 
   const handleImport = async () => {
-    if (importing || selectedRows.length === 0) return;
+    if (importingRef.current || importing || duplicateCheckStatus !== 'succeeded' || selectedRows.length === 0) {
+      return;
+    }
+    importingRef.current = true;
     setImporting(true);
     try {
       const fallbackProject = defaultProject.trim();
@@ -427,9 +492,21 @@ export default function AccountExcelImportModal({
         remarks: r.remarks || null
       }));
 
-      const resp = await api.post(`/accounts/${accountId}/entries/bulk`, {
-        entries: payloadEntries
-      });
+      const importId = importIdRef.current || generateImportId();
+      importIdRef.current = importId;
+
+      const resp = await api.post(
+        `/accounts/${accountId}/entries/bulk`,
+        {
+          import_id: importId,
+          entries: payloadEntries
+        },
+        {
+          headers: {
+            'Idempotency-Key': importId
+          }
+        }
+      );
 
       toast.success(
         `Imported ${resp.data.importedCount} new ${resp.data.importedCount === 1 ? 'entry' : 'entries'} into ${accountName}`
@@ -441,6 +518,7 @@ export default function AccountExcelImportModal({
       console.error('bulk import failed', err);
       toast.error(err.response?.data?.error || 'Failed to import entries');
     } finally {
+      importingRef.current = false;
       setImporting(false);
     }
   };
@@ -458,6 +536,28 @@ export default function AccountExcelImportModal({
       maxWidthClass="max-w-5xl"
     >
       <div className="space-y-5">
+        {duplicateCheckStatus === 'failed' && (
+          <div className="rounded-lg border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-900 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertCircle size={15} className="text-red-700 shrink-0" />
+              <span>
+                <strong>Duplicate check failed:</strong> {duplicateCheckError} Import is disabled until existing entries are verified.
+              </span>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={runDuplicateCheck}
+              disabled={importing}
+              className="border-red-300 bg-white text-red-800 hover:bg-red-100 shrink-0"
+            >
+              <RefreshCw size={13} className="mr-1.5" />
+              Retry duplicate check
+            </Button>
+          </div>
+        )}
+
         {!fileName ? (
           /* File Dropzone */
           <div className="space-y-4">
@@ -520,7 +620,11 @@ export default function AccountExcelImportModal({
                   <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                     <Loader2 size={12} className="animate-spin" /> Checking existing entries…
                   </span>
-                ) : existingEntries.length > 0 ? (
+                ) : duplicateCheckStatus === 'failed' ? (
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-red-700">
+                    <AlertCircle size={12} /> Duplicate check failed
+                  </span>
+                ) : duplicateCheckStatus === 'succeeded' ? (
                   <span className="text-xs text-muted-foreground">
                     · Checked against {existingEntries.length} existing {existingEntries.length === 1 ? 'entry' : 'entries'}
                   </span>
@@ -1116,11 +1220,13 @@ export default function AccountExcelImportModal({
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border">
           <div className="text-xs text-muted-foreground">
-            {fileName && selectedTotals.count === 0 && duplicateCount > 0
-              ? 'All valid rows already exist in this account — nothing new to import.'
-              : fileName && stats.errorCount > 0
-                ? `${stats.errorCount} error row(s) — click "Fix" to edit inline, or leave them skipped.`
-                : ''}
+            {duplicateCheckStatus === 'failed'
+              ? 'Duplicate check failed — click "Retry duplicate check" before importing.'
+              : fileName && selectedTotals.count === 0 && duplicateCount > 0
+                ? 'All valid rows already exist in this account — nothing new to import.'
+                : fileName && stats.errorCount > 0
+                  ? `${stats.errorCount} error row(s) — click "Fix" to edit inline, or leave them skipped.`
+                  : ''}
           </div>
           <div className="flex items-center gap-2">
             <Button type="button" variant="outline" onClick={handleClose} disabled={importing}>
@@ -1130,7 +1236,7 @@ export default function AccountExcelImportModal({
               <Button
                 type="button"
                 onClick={handleImport}
-                disabled={importing || loadingExisting || selectedTotals.count === 0}
+                disabled={importing || duplicateCheckStatus !== 'succeeded' || selectedTotals.count === 0}
               >
                 {importing ? (
                   <>

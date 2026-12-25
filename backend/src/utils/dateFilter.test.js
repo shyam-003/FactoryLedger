@@ -2,6 +2,8 @@ const {
   InvalidDateRangeError,
   buildDateRange,
   buildUtcDateRange,
+  formatDateOnlyYmd,
+  toUtcDateRangeFromIst,
   getIndianFinancialYearRange,
   istStartOfDay,
   istEndOfDay,
@@ -133,5 +135,16 @@ describe('dateFilter (Asia/Kolkata presets through today, boundaries & strict va
     expect(res.statusCode).toBe(400);
     expect(res.body).toEqual({ error: 'Start date cannot be after end date.' });
     expect(handleDateRangeError(res, new Error('DB down'))).toBe(false);
+  });
+
+  test('formatDateOnlyYmd and toUtcDateRangeFromIst map IST day boundaries to UTC DATE boundaries without shifting', () => {
+    expect(formatDateOnlyYmd(new Date('2026-11-15T00:00:00.000Z'))).toBe('2026-11-15');
+    expect(formatDateOnlyYmd('2026-11-15')).toBe('2026-11-15');
+    expect(formatDateOnlyYmd(null)).toBeNull();
+
+    // 15 Nov IST start (2026-11-14T18:30:00.000Z) and end (2026-11-15T18:29:59.999Z)
+    const converted = toUtcDateRangeFromIst(istStartOfDay(2026, 11, 15), istEndOfDay(2026, 11, 15));
+    expect(converted.startDate.toISOString()).toBe('2026-11-15T00:00:00.000Z');
+    expect(converted.endDate.toISOString()).toBe('2026-11-15T23:59:59.999Z');
   });
 });

@@ -5,7 +5,7 @@ const { auth } = require('../middleware/auth');
 const router = express.Router();
 router.use(auth);
 
-const { buildDateRange, applyDateFilter, handleDateRangeError } = require('../utils/dateFilter');
+const { buildDateRange, applyDateFilter, toUtcDateRangeFromIst, handleDateRangeError } = require('../utils/dateFilter');
 const { round2 } = require('../utils/amount');
 
 const getGroupKey = (date, diffDays) => {
@@ -31,7 +31,15 @@ router.get('/', async (req, res) => {
     const saleCondition = (startDate || endDate) ? { date: { gte: startDate, lte: endDate } } : {};
     const purchaseCondition = (startDate || endDate) ? { date: { gte: startDate, lte: endDate } } : {};
     const salaryCondition = (startDate || endDate) ? { payment_date: { gte: startDate, lte: endDate } } : {};
-    const expenseCondition = (startDate || endDate) ? { date: { gte: startDate, lte: endDate } } : {};
+    const expenseRange = toUtcDateRangeFromIst(startDate, endDate);
+    const expenseCondition = (expenseRange.startDate || expenseRange.endDate)
+      ? {
+          date: {
+            ...(expenseRange.startDate ? { gte: expenseRange.startDate } : {}),
+            ...(expenseRange.endDate ? { lte: expenseRange.endDate } : {})
+          }
+        }
+      : {};
 
     // Aggregate overall stats
     const [allSales, allPurchases, allSalaries, allExpenses, ledgerEntries] = await Promise.all([
@@ -149,6 +157,7 @@ router.get('/', async (req, res) => {
       trendStartDate.setHours(0, 0, 0, 0);
     }
 
+    const trendExpenseRange = toUtcDateRangeFromIst(trendStartDate, trendEndDate);
     const [trendSales, trendPurchases, trendSalaries, trendExpenses] = await Promise.all([
       prisma.sale.findMany({
         where: { company_id: req.user.company_id, is_active: true, client: { is: { is_active: true } }, date: { gte: trendStartDate, lte: trendEndDate } },
@@ -163,7 +172,11 @@ router.get('/', async (req, res) => {
         select: { amount_paid: true, payment_date: true }
       }) : Promise.resolve([]),
       prisma.expense.findMany({
-        where: { company_id: req.user.company_id, is_active: true, date: { gte: trendStartDate, lte: trendEndDate } },
+        where: {
+          company_id: req.user.company_id,
+          is_active: true,
+          date: { gte: trendExpenseRange.startDate, lte: trendExpenseRange.endDate }
+        },
         select: { amount: true, date: true }
       })
     ]);

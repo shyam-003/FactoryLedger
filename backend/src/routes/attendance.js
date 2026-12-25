@@ -1,10 +1,17 @@
 const express = require('express');
 const prisma = require('../db');
 const { auth, isOwner } = require('../middleware/auth');
-const { isValidCalendarDate } = require('../utils/dateFilter');
+const { isValidCalendarDate, formatDateOnlyYmd } = require('../utils/dateFilter');
 const { getEffectiveStatusAtDate, getTodayUtcDateOnly } = require('../utils/employeeStatus');
 const { planBulkRangeAttendance } = require('../utils/attendanceBulkRange');
 const { recordAuditLog } = require('../services/auditService');
+const {
+  serializeAttendance,
+  upsertAttendanceRow,
+  upsertAttendanceBatch,
+  insertAttendanceSkipExisting,
+  deleteAttendanceTargets
+} = require('../services/attendanceWriteService');
 
 const router = express.Router();
 
@@ -49,18 +56,38 @@ function getUtcMonthBounds(monthStr) {
   };
 }
 
-function parseOvertimeHours(status, rawHours) {
-  if (status !== 'OVERTIME') {
-    return { value: 0 };
+function parseOvertimeForUpsert(status, hasExplicitOvertime, rawHours, existingOvertimeHours = 0) {
+  if (status === 'CLEAR') {
+    return { value: 0, hasExplicitOvertime: false };
+  }
+  if (status === 'OVERTIME') {
+    if (!hasExplicitOvertime) {
+      if (Number(existingOvertimeHours) > 0) {
+        return { value: Math.round(Number(existingOvertimeHours) * 100) / 100, hasExplicitOvertime: false };
+      }
+      return { error: 'Overtime hours are required when status is Overtime.' };
+    }
+    const num = Number(rawHours);
+    if (rawHours === null || String(rawHours).trim() === '' || !Number.isFinite(num)) {
+      return { error: 'Overtime hours are required when status is Overtime.' };
+    }
+    if (num <= 0 || num > 24) {
+      return { error: 'Overtime hours must be greater than 0 and at most 24.' };
+    }
+    return { value: Math.round(num * 100) / 100, hasExplicitOvertime: true };
+  }
+
+  if (!hasExplicitOvertime) {
+    return { value: 0, hasExplicitOvertime: false };
+  }
+  if (rawHours === null || String(rawHours).trim() === '') {
+    return { value: 0, hasExplicitOvertime: true };
   }
   const num = Number(rawHours);
-  if (rawHours === undefined || rawHours === null || String(rawHours).trim() === '' || !Number.isFinite(num)) {
-    return { error: 'Overtime hours are required when status is Overtime.' };
+  if (!Number.isFinite(num) || num < 0 || num > 24) {
+    return { error: 'Overtime hours must be between 0 and 24.' };
   }
-  if (num <= 0 || num > 24) {
-    return { error: 'Overtime hours must be greater than 0 and at most 24.' };
-  }
-  return { value: Math.round(num * 100) / 100 };
+  return { value: Math.round(num * 100) / 100, hasExplicitOvertime: true };
 }
 
 // Lightweight combined endpoint for the Attendance page:
@@ -113,7 +140,11 @@ router.get('/month-data', async (req, res) => {
       }),
     ]);
 
-    res.json({ month: String(month).trim(), employees, records });
+    res.json({
+      month: String(month).trim(),
+      employees,
+      records: records.map(serializeAttendance)
+    });
   } catch (error) {
     console.error('Failed to fetch attendance month-data:', error);
     res.status(500).json({ error: 'Failed to fetch attendance data' });
@@ -147,28 +178,39 @@ router.get('/', async (req, res) => {
 
     const records = await prisma.attendance.findMany({
       where: whereClause,
-      orderBy: { date: 'desc' },
+      orderBy: [{ date: 'desc' }, { created_at: 'desc' }],
       include: {
         employee: { select: { name: true, role: true } }
       }
     });
-    res.json(records);
+    res.json(records.map(serializeAttendance));
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Failed to fetch attendance' });
   }
 });
 
-// Record attendance
+// Record single attendance (atomic insert-or-update)
 router.post('/', async (req, res) => {
-  const { employee_id, date, status, overtime_hours, notes } = req.body;
+  const { employee_id, date, status, overtime_hours, notes } = req.body || {};
+  const hasExplicitOvertime =
+    Object.prototype.hasOwnProperty.call(req.body || {}, 'overtime_hours') && overtime_hours !== undefined;
+  const hasExplicitNotes =
+    Object.prototype.hasOwnProperty.call(req.body || {}, 'notes') && notes !== undefined;
+
   try {
     if (!VALID_STATUSES.has(status)) {
       return res.status(400).json({ error: 'Invalid attendance status. Must be PRESENT, ABSENT, HALF_DAY, or OVERTIME.' });
     }
-    const otResult = parseOvertimeHours(status, overtime_hours);
-    if (otResult.error) {
-      return res.status(400).json({ error: otResult.error });
+
+    const bounds = getUtcDayBounds(date);
+    if (!bounds) {
+      return res.status(400).json({ error: `Invalid attendance date "${date || ''}".` });
+    }
+    const dateYmd = formatDateOnlyYmd(bounds.start);
+    const todayIst = getTodayUtcDateOnly();
+    if (bounds.start > todayIst.date) {
+      return res.status(400).json({ error: `Attendance date cannot be after today in India (${todayIst.dayKey}).` });
     }
 
     const employee = await prisma.employee.findFirst({
@@ -177,15 +219,6 @@ router.post('/', async (req, res) => {
     });
     if (!employee) {
       return res.status(404).json({ error: 'Employee not found in your company.' });
-    }
-
-    const bounds = getUtcDayBounds(date);
-    if (!bounds) {
-      return res.status(400).json({ error: `Invalid attendance date "${date || ''}".` });
-    }
-    const todayIst = getTodayUtcDateOnly();
-    if (bounds.start > todayIst.date) {
-      return res.status(400).json({ error: `Attendance date cannot be after today in India (${todayIst.dayKey}).` });
     }
 
     if (employee.joining_date) {
@@ -203,39 +236,36 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ error: 'Cannot record attendance: employee is On Leave on this date.' });
     }
 
-    // Check if record exists on this day
-    const existing = await prisma.attendance.findFirst({
-      where: {
-        employee_id,
-        date: {
-          gte: bounds.start,
-          lte: bounds.end
-        }
-      }
-    });
-
-    let result;
-    if (existing) {
-      result = await prisma.attendance.update({
-        where: { id: existing.id },
-        data: {
-          status,
-          overtime_hours: otResult.value,
-          notes
-        }
+    let existingOvertimeHours = 0;
+    if (status === 'OVERTIME' && !hasExplicitOvertime) {
+      const existing = await prisma.attendance.findUnique({
+        where: {
+          company_id_employee_id_date: {
+            company_id: req.user.company_id,
+            employee_id,
+            date: bounds.start
+          }
+        },
+        select: { overtime_hours: true }
       });
-    } else {
-      result = await prisma.attendance.create({
-        data: {
-          company_id: req.user.company_id,
-          employee_id,
-          date: bounds.start,
-          status,
-          overtime_hours: otResult.value,
-          notes
-        }
-      });
+      existingOvertimeHours = existing?.overtime_hours || 0;
     }
+
+    const otResult = parseOvertimeForUpsert(status, hasExplicitOvertime, overtime_hours, existingOvertimeHours);
+    if (otResult.error) {
+      return res.status(400).json({ error: otResult.error });
+    }
+
+    const result = await upsertAttendanceRow(prisma, {
+      companyId: req.user.company_id,
+      employeeId: employee_id,
+      dateYmd,
+      status,
+      overtimeHours: otResult.value,
+      hasExplicitOvertime: otResult.hasExplicitOvertime,
+      notes,
+      hasExplicitNotes
+    });
 
     res.status(201).json(result);
   } catch (error) {
@@ -244,10 +274,10 @@ router.post('/', async (req, res) => {
   }
 });
 
-// Bulk record attendance
+// Bulk record attendance for a single day (atomic insert-or-update for changed employees only)
 router.post('/bulk', async (req, res) => {
-  const { date, records } = req.body;
-  // records: [{ employee_id, status, overtime_hours, notes }]
+  const { date, records } = req.body || {};
+  // records: [{ employee_id, status, overtime_hours?, notes? }]
   try {
     if (!Array.isArray(records)) {
       return res.status(400).json({ error: 'Attendance records must be an array.' });
@@ -257,22 +287,43 @@ router.post('/bulk', async (req, res) => {
     if (!bounds) {
       return res.status(400).json({ error: `Invalid attendance date "${date || ''}".` });
     }
+    const dateYmd = formatDateOnlyYmd(bounds.start);
     const todayIst = getTodayUtcDateOnly();
     if (bounds.start > todayIst.date) {
       return res.status(400).json({ error: `Attendance date cannot be after today in India (${todayIst.dayKey}).` });
     }
 
+    if (records.length === 0) {
+      return res.status(200).json({
+        message: 'No attendance changes to save',
+        updated: 0,
+        cleared: 0,
+        records: []
+      });
+    }
+
     // Fetch joining dates & status history for all employees in records and ensure they belong to this company
-    const employeeIds = records.map(r => r.employee_id);
-    const employees = await prisma.employee.findMany({
-      where: { id: { in: employeeIds }, company_id: req.user.company_id, is_active: true },
-      select: { id: true, name: true, joining_date: true, status_history: true }
-    });
+    const employeeIds = Array.from(new Set(records.map((r) => r.employee_id).filter(Boolean)));
+    const [employees, existingForDay] = await Promise.all([
+      prisma.employee.findMany({
+        where: { id: { in: employeeIds }, company_id: req.user.company_id, is_active: true },
+        select: { id: true, name: true, joining_date: true, status_history: true }
+      }),
+      prisma.attendance.findMany({
+        where: {
+          company_id: req.user.company_id,
+          employee_id: { in: employeeIds },
+          date: bounds.start
+        },
+        select: { employee_id: true, overtime_hours: true }
+      })
+    ]);
 
     const empMap = {};
-    employees.forEach(emp => {
+    employees.forEach((emp) => {
       empMap[emp.id] = emp;
     });
+    const existingOtByEmp = new Map(existingForDay.map((row) => [row.employee_id, row.overtime_hours || 0]));
 
     // Validate every record before writing
     const normalizedRecords = [];
@@ -299,51 +350,81 @@ router.post('/bulk', async (req, res) => {
           return res.status(400).json({ error: `Cannot record attendance for ${emp.name}: employee is On Leave on this date.` });
         }
       }
-      const otResult = parseOvertimeHours(record.status, record.overtime_hours);
+
+      const hasExplicitOvertime =
+        Object.prototype.hasOwnProperty.call(record, 'overtime_hours') && record.overtime_hours !== undefined;
+      const hasExplicitNotes =
+        Object.prototype.hasOwnProperty.call(record, 'notes') && record.notes !== undefined;
+
+      const otResult = parseOvertimeForUpsert(
+        record.status,
+        hasExplicitOvertime,
+        record.overtime_hours,
+        existingOtByEmp.get(record.employee_id) || 0
+      );
       if (otResult.error) {
         return res.status(400).json({ error: `${emp.name}: ${otResult.error}` });
       }
+
       normalizedRecords.push({
         employee_id: record.employee_id,
         status: record.status,
         overtime_hours: otResult.value,
-        notes: record.notes
+        hasExplicitOvertime: otResult.hasExplicitOvertime,
+        notes: record.notes,
+        hasExplicitNotes
       });
     }
 
-    // Process all records atomically in minimal batch queries
-    await prisma.$transaction(async (tx) => {
-      const targetEmployeeIds = normalizedRecords.map((r) => r.employee_id);
-      if (targetEmployeeIds.length === 0) return;
+    // Deduplicate per employee_id within the same request (last entry wins)
+    const latestByEmployee = new Map();
+    for (const rec of normalizedRecords) {
+      latestByEmployee.set(rec.employee_id, rec);
+    }
+    const finalRecords = Array.from(latestByEmployee.values());
 
-      await tx.attendance.deleteMany({
-        where: {
-          company_id: req.user.company_id,
-          employee_id: { in: targetEmployeeIds },
-          date: {
-            gte: bounds.start,
-            lte: bounds.end
+    const toClearIds = finalRecords
+      .filter((r) => r.status === 'CLEAR')
+      .map((r) => r.employee_id);
+
+    const toUpsert = finalRecords
+      .filter((r) => r.status !== 'CLEAR')
+      .map((r) => ({
+        companyId: req.user.company_id,
+        employeeId: r.employee_id,
+        dateYmd,
+        status: r.status,
+        overtimeHours: r.overtime_hours,
+        hasExplicitOvertime: r.hasExplicitOvertime,
+        notes: r.notes,
+        hasExplicitNotes: r.hasExplicitNotes
+      }));
+
+    // Process atomically: only touch the employees included in this request
+    const savedRows = await prisma.$transaction(async (tx) => {
+      if (toClearIds.length > 0) {
+        await tx.attendance.deleteMany({
+          where: {
+            company_id: req.user.company_id,
+            employee_id: { in: toClearIds },
+            date: bounds.start
           }
-        }
-      });
-
-      const toInsert = normalizedRecords
-        .filter((r) => r.status !== 'CLEAR')
-        .map((r) => ({
-          company_id: req.user.company_id,
-          employee_id: r.employee_id,
-          date: bounds.start,
-          status: r.status,
-          overtime_hours: r.overtime_hours,
-          notes: r.notes || null
-        }));
-
-      if (toInsert.length > 0) {
-        await tx.attendance.createMany({ data: toInsert });
+        });
       }
+
+      if (toUpsert.length > 0) {
+        return await upsertAttendanceBatch(tx, toUpsert);
+      }
+
+      return [];
     });
 
-    res.status(200).json({ message: 'Attendance recorded successfully' });
+    res.status(200).json({
+      message: 'Attendance recorded successfully',
+      updated: savedRows.length,
+      cleared: toClearIds.length,
+      records: savedRows
+    });
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Failed to record attendance in bulk' });
@@ -428,23 +509,31 @@ router.post('/bulk-range', async (req, res) => {
       return res.status(400).json({ error: plan.error });
     }
 
-    const CHUNK_SIZE = 2000;
+    const normalizedStatus = String(status || '').trim().toUpperCase();
     await prisma.$transaction(async (tx) => {
-      if (plan.toDeleteIds.length > 0) {
-        for (let i = 0; i < plan.toDeleteIds.length; i += CHUNK_SIZE) {
-          await tx.attendance.deleteMany({
-            where: {
-              id: { in: plan.toDeleteIds.slice(i, i + CHUNK_SIZE) },
-              company_id: req.user.company_id,
-            },
-          });
+      if (normalizedStatus === 'CLEAR') {
+        if (plan.toClearTargets.length > 0) {
+          await deleteAttendanceTargets(tx, req.user.company_id, plan.toClearTargets);
         }
+        return;
       }
+
       if (plan.toCreate.length > 0) {
-        for (let i = 0; i < plan.toCreate.length; i += CHUNK_SIZE) {
-          await tx.attendance.createMany({
-            data: plan.toCreate.slice(i, i + CHUNK_SIZE),
-          });
+        const batchRows = plan.toCreate.map((r) => ({
+          companyId: r.company_id,
+          employeeId: r.employee_id,
+          dateYmd: r.dayKey || formatDateOnlyYmd(r.date),
+          status: r.status,
+          overtimeHours: r.overtime_hours,
+          hasExplicitOvertime: false,
+          notes: null,
+          hasExplicitNotes: false
+        }));
+
+        if (overwrite_existing) {
+          await upsertAttendanceBatch(tx, batchRows);
+        } else {
+          await insertAttendanceSkipExisting(tx, batchRows);
         }
       }
     });

@@ -49,6 +49,7 @@ model Company {
   audit_logs               AuditLog[]
   employee_accounts        EmployeeAccount[]
   employee_account_entries EmployeeAccountEntry[]
+  account_import_runs      AccountImportRun[]
 
   @@index([approval_status])
 }
@@ -322,7 +323,7 @@ model Attendance {
   id             String   @id @default(uuid())
   company_id     String
   employee_id    String
-  date           DateTime
+  date           DateTime @db.Date
   status         String
   overtime_hours Float    @default(0)
   notes          String?
@@ -330,6 +331,7 @@ model Attendance {
   company        Company  @relation(fields: [company_id], references: [id], onDelete: Cascade)
   employee       Employee @relation(fields: [employee_id], references: [id], onDelete: Cascade)
 
+  @@unique([company_id, employee_id, date])
   @@index([company_id, date])
 }
 
@@ -356,7 +358,7 @@ model Expense {
   title          String
   amount         Float
   payment_method String?
-  date           DateTime @default(now())
+  date           DateTime @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date")) @db.Date
   notes          String?
   created_at     DateTime @default(now())
   updated_at     DateTime @updatedAt
@@ -439,9 +441,26 @@ model EmployeeAccount {
   company         Company                @relation(fields: [company_id], references: [id], onDelete: Cascade)
   employee        Employee?              @relation(fields: [employee_id], references: [id], onDelete: SetNull)
   entries         EmployeeAccountEntry[]
+  import_runs     AccountImportRun[]
 
   @@index([company_id, is_active])
   @@index([company_id, employee_id])
+}
+
+model AccountImportRun {
+  id             String          @id @default(uuid())
+  company_id     String
+  account_id     String
+  import_id      String
+  imported_count Int
+  total_credit   Float
+  total_debit    Float
+  created_at     DateTime        @default(now())
+  company        Company         @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  account        EmployeeAccount @relation(fields: [account_id], references: [id], onDelete: Cascade)
+
+  @@unique([company_id, account_id, import_id])
+  @@index([company_id, account_id, created_at])
 }
 
 model EmployeeAccountEntry {

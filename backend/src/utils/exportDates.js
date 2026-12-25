@@ -17,6 +17,12 @@ const DEFAULT_EXPORT_TIMEZONE = 'Asia/Kolkata';
 // Year/month/day of `value` in `timeZone`; defaults to Asia/Kolkata when omitted
 // so India-time date boundaries always render exact Indian calendar dates.
 function calendarParts(value, timeZone) {
+  if (typeof value === 'string') {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+    if (match) {
+      return { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) };
+    }
+  }
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return null;
 

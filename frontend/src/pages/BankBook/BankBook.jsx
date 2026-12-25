@@ -22,7 +22,7 @@ import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import api from '../../lib/api';
 import { formatINR, isValidDecimalInput, isValidSignedDecimalInput } from '../../utils/amount';
-import { getIndiaTodayIso } from '../../utils/date';
+import { formatDate, getIndiaTodayIso } from '../../utils/date';
 
 const BANK_MODES = ['Bank Transfer', 'UPI', 'Cheque', 'NEFT', 'RTGS', 'IMPS', 'Online Payment'];
 
@@ -171,7 +171,7 @@ export default function BankBook() {
         api.get('/clients'),
         api.get('/vendors'),
         api.get('/employees'),
-        api.get('/expenses')
+        api.get('/expenses/categories')
       ]);
       setEntries(bookRes.data.entries || []);
       setSummary(bookRes.data.summary || {
@@ -189,9 +189,9 @@ export default function BankBook() {
 
       const mergedCategories = [...EXPENSE_CATEGORIES];
       const seen = new Set(mergedCategories.map((c) => c.toLowerCase()));
-      const expenseList = Array.isArray(expRes.data) ? expRes.data : (expRes.data?.expenses || []);
-      for (const exp of expenseList) {
-        const cat = (exp.category || '').trim();
+      const fetchedCategories = Array.isArray(expRes.data?.categories) ? expRes.data.categories : [];
+      for (const rawCat of fetchedCategories) {
+        const cat = (rawCat || '').trim();
         if (cat && !seen.has(cat.toLowerCase())) {
           seen.add(cat.toLowerCase());
           mergedCategories.push(cat);
@@ -311,7 +311,11 @@ export default function BankBook() {
       BANK_MODES.find((m) => m.toLowerCase() === String(entry.payment_method || '').toLowerCase()) ||
       'Bank Transfer';
 
-    const isoDate = entry.date ? new Date(entry.date).toISOString().split('T')[0] : lastUsedDate;
+    const isoDate = entry.date
+      ? (typeof entry.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry.date.trim())
+          ? entry.date.trim()
+          : new Date(entry.date).toISOString().split('T')[0])
+      : lastUsedDate;
     const rawAmount = entry.debit != null ? entry.debit : entry.credit;
     const initialCategory =
       tx_type === 'EXPENSE'
@@ -748,7 +752,7 @@ export default function BankBook() {
                 filteredEntries.map((entry) => (
                   <tr key={`${entry.source}-${entry.id}`} className="hover:bg-muted/30 transition-colors">
                     <td className="px-4 py-3 text-xs font-medium text-muted-foreground whitespace-nowrap align-top">
-                      {entry.date ? format(new Date(entry.date), 'dd/MM/yyyy') : '—'}
+                      {formatDate(entry.date)}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap align-top">
                       <span

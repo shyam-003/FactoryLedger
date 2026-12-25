@@ -1,4 +1,6 @@
+import { saveAs } from 'file-saver';
 import {
+  AlertCircle,
   ArrowDownLeft,
   ArrowLeft,
   ArrowUpDown,
@@ -32,14 +34,23 @@ import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import api from '../../lib/api';
 import { isValidDecimalInput, round2 } from '../../utils/amount';
-import { formatDate, getIndiaTodayIso, validateDateIso } from '../../utils/date';
-import { exportAccountPassbook } from '../../utils/exportExcel';
+import { formatDate, getIndiaTodayIso, isoToDmy, validateDateIso } from '../../utils/date';
 import { resolveFilterToExactPeriodLabel } from '../../utils/reportFilename';
 import { ACCOUNT_ENTRY_COLUMNS, printAccountPassbookReport } from '../../utils/transactionPrintReport';
 
 const ACCOUNT_COLS_STORAGE_KEY = 'factoryledger_export_cols_account_passbook';
 const ALL_ACCOUNT_COL_KEYS = ACCOUNT_ENTRY_COLUMNS.map((c) => c.key);
 const DEFAULT_PAGE_SIZE = 50;
+const EXPORT_PERIOD_OPTIONS = [
+  { value: 'all', label: 'All Time' },
+  { value: 'today', label: 'Today' },
+  { value: 'week', label: 'This Week' },
+  { value: 'month', label: 'This Month' },
+  { value: 'quarter', label: 'This Quarter' },
+  { value: 'year', label: 'This Financial Year (April–March)' },
+  { value: 'custom', label: 'Custom Date Range' }
+];
+const QUICK_FILTER_PRESETS = new Set(['all', 'today', 'week', 'month', 'quarter', 'year']);
 
 function getPageNumbers(currentPage, totalPages) {
   if (totalPages <= 7) {
@@ -134,7 +145,7 @@ export default function AccountDetail() {
   const [modeFilter, setModeFilter] = useState('ALL');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [sortOrder, setSortOrder] = useState('asc'); // 'asc' (Excel passbook order) | 'desc'
+  const [sortOrder, setSortOrder] = useState('desc'); // 'desc' (Newest First) | 'asc' (Oldest First)
 
   // Fast entry state (remembers last used date & project)
   const [lastUsedDate, setLastUsedDate] = useState(today);
@@ -159,6 +170,9 @@ export default function AccountDetail() {
   // Print / Export Modal
   const [isPrintExportOpen, setIsPrintExportOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [exportPeriod, setExportPeriod] = useState('all');
+  const [exportCustomRange, setExportCustomRange] = useState({ start: '', end: '' });
+  const [exportDateErrors, setExportDateErrors] = useState({ start: '', end: '' });
   const [selectedCols, setSelectedCols] = useState(loadSavedAccountCols);
   const [includeSummary, setIncludeSummary] = useState(true);
   const [printing, setPrinting] = useState(false);
@@ -173,10 +187,11 @@ export default function AccountDetail() {
   }, [search]);
 
   const buildQueryParams = useCallback(
-    ({ includeAll = false, overrideSort = null, overridePage = null } = {}) => {
+    ({ includeAll = false, overrideSort = null, overridePage = null, overrideFilter = null } = {}) => {
+      const activeFilter = overrideFilter || filter;
       const params = new URLSearchParams();
-      if (filter.start) params.set('start', filter.start);
-      if (filter.end) params.set('end', filter.end);
+      if (activeFilter.start) params.set('start', activeFilter.start);
+      if (activeFilter.end) params.set('end', activeFilter.end);
       if (modeFilter !== 'ALL') params.set('mode', modeFilter);
       if (debouncedSearch) params.set('search', debouncedSearch);
       params.set('sort', overrideSort || sortOrder);
@@ -496,56 +511,140 @@ export default function AccountDetail() {
     }
   };
 
-  const handleExportExcel = async () => {
-    if (!hasExportableEntries) {
-      toast.error('No entries available to export.');
-      return;
+  const openPrintExportModal = () => {
+    if (filter.start && QUICK_FILTER_PRESETS.has(filter.start)) {
+      setExportPeriod(filter.start);
+      setExportCustomRange({ start: '', end: '' });
+    } else if (filter.start || filter.end) {
+      setExportPeriod('custom');
+      setExportCustomRange({ start: filter.start || '', end: filter.end || '' });
+    } else {
+      setExportPeriod('all');
+      setExportCustomRange({ start: '', end: '' });
     }
+    setExportDateErrors({ start: '', end: '' });
+    setIsPrintExportOpen(true);
+  };
+
+  const isExportCustomStartFuture =
+    exportPeriod === 'custom' && Boolean(exportCustomRange.start && exportCustomRange.start > today);
+  const isExportCustomEndFuture =
+    exportPeriod === 'custom' && Boolean(exportCustomRange.end && exportCustomRange.end > today);
+  const isExportCustomReversed =
+    exportPeriod === 'custom' &&
+    Boolean(exportCustomRange.start && exportCustomRange.end && exportCustomRange.start > exportCustomRange.end);
+  const exportCustomRangeError =
+    exportPeriod === 'custom'
+      ? exportDateErrors.start ||
+        exportDateErrors.end ||
+        (isExportCustomStartFuture ? `Start date cannot be after today (${isoToDmy(today)}).` : '') ||
+        (isExportCustomEndFuture ? `End date cannot be after today (${isoToDmy(today)}).` : '') ||
+        (isExportCustomReversed ? 'Start date cannot be after end date.' : '')
+      : '';
+  const resolvedExportFilter =
+    exportPeriod === 'custom'
+      ? { start: exportCustomRange.start, end: exportCustomRange.end }
+      : { start: exportPeriod, end: '' };
+  const isExportCustomIncomplete =
+    exportPeriod === 'custom' && (!exportCustomRange.start || !exportCustomRange.end);
+
+  const validateExportPeriod = () => {
+    if (exportPeriod !== 'custom') return true;
+    if (exportCustomRangeError) {
+      toast.error(exportCustomRangeError);
+      return false;
+    }
+    if (!exportCustomRange.start || !exportCustomRange.end) {
+      toast.error('Please select both start and end dates');
+      return false;
+    }
+    const startErr = validateDateIso(exportCustomRange.start, { label: 'Start date', allowFuture: false });
+    if (startErr) {
+      toast.error(startErr);
+      return false;
+    }
+    const endErr = validateDateIso(exportCustomRange.end, { label: 'End date', allowFuture: false });
+    if (endErr) {
+      toast.error(endErr);
+      return false;
+    }
+    if (exportCustomRange.start > exportCustomRange.end) {
+      toast.error('Start date cannot be after end date.');
+      return false;
+    }
+    return true;
+  };
+
+  const handleExportExcel = async () => {
+    if (!validateExportPeriod()) return;
     setExporting(true);
     try {
-      const params = buildQueryParams({ includeAll: true });
-      const allRes = await api.get(`/accounts/${id}?${params.toString()}`);
-      const allEntries = allRes.data?.entries || [];
-      if (allEntries.length === 0) {
-        toast.error('No entries available to export.');
-        return;
-      }
-      const modeFilteredExport = Boolean(allRes.data?.isModeFiltered || isModeFiltered);
-      exportAccountPassbook({
-        accountName: account?.name || 'Account',
-        entries: allEntries,
-        summary: modeFilteredExport ? null : (allRes.data?.summary || summary),
-        selectedColumns: visibleSelectedCols,
-        filter,
-        omitBalancesAndTotals: modeFilteredExport,
-        modeLabel: modeFilteredExport
-          ? (modeFilter === '__UNSPECIFIED__' ? 'Unspecified' : modeFilter)
-          : null
+      const params = buildQueryParams({
+        includeAll: true,
+        overrideSort: 'asc',
+        overrideFilter: resolvedExportFilter
       });
-      toast.success(`Exported ${allEntries.length} entries to Excel.`);
+      params.delete('all');
+      if (visibleSelectedCols.length > 0) {
+        params.set('columns', visibleSelectedCols.join(','));
+      }
+      try {
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (tz) params.set('tz', tz);
+      } catch {
+        // ignore timezone detection error
+      }
+
+      const resp = await api.get(`/accounts/${id}/export?${params.toString()}`, {
+        responseType: 'blob'
+      });
+
+      const disposition = resp.headers?.['content-disposition'] || '';
+      const match = /filename="?([^";]+)"?/i.exec(disposition);
+      const fallbackName = `Expense-Sheet_${(account?.name || 'Account').replace(/[^a-zA-Z0-9_-]+/g, '-')}.xlsx`;
+      const filename = match?.[1] || fallbackName;
+
+      const blob = new Blob([resp.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      });
+      saveAs(blob, filename);
+      toast.success('Expense sheet exported to Excel.');
       setIsPrintExportOpen(false);
     } catch (err) {
-      toast.error(err.response?.data?.error || 'Failed to export Excel.');
+      let message = 'Failed to export Excel.';
+      if (err.response?.data instanceof Blob) {
+        try {
+          const text = await err.response.data.text();
+          const parsed = JSON.parse(text);
+          if (parsed?.error) message = parsed.error;
+        } catch {
+          // keep fallback message
+        }
+      } else if (err.response?.data?.error) {
+        message = err.response.data.error;
+      }
+      toast.error(message);
     } finally {
       setExporting(false);
     }
   };
 
   const handlePrintPdf = async () => {
-    if (!hasExportableEntries) {
-      toast.error('No entries available to print.');
-      return;
-    }
+    if (!validateExportPeriod()) return;
     setPrinting(true);
     try {
-      const params = buildQueryParams({ includeAll: true });
+      const params = buildQueryParams({
+        includeAll: true,
+        overrideSort: 'asc',
+        overrideFilter: resolvedExportFilter
+      });
       const [allRes, companyRes] = await Promise.all([
         api.get(`/accounts/${id}?${params.toString()}`),
         api.get('/company/profile').catch(() => ({ data: null }))
       ]);
       const allEntries = allRes.data?.entries || [];
       if (allEntries.length === 0) {
-        toast.error('No entries available to print.');
+        toast.error('No entries available to print for the selected period.');
         return;
       }
       const modeFilteredPrint = Boolean(allRes.data?.isModeFiltered || isModeFiltered);
@@ -560,8 +659,8 @@ export default function AccountDetail() {
         omitBalancesAndTotals: modeFilteredPrint,
         company: companyRes.data,
         selectedColumns: visibleSelectedCols,
-        periodLabel: getPeriodLabel(filter, extraLabels),
-        filter,
+        periodLabel: getPeriodLabel(resolvedExportFilter, extraLabels),
+        filter: resolvedExportFilter,
         includeSummary: modeFilteredPrint ? false : includeSummary
       });
       setIsPrintExportOpen(false);
@@ -641,7 +740,7 @@ export default function AccountDetail() {
           <Button variant="outline" onClick={openImportModal}>
             <Upload size={15} className="mr-1.5" /> Import Excel
           </Button>
-          <Button variant="outline" onClick={() => setIsPrintExportOpen(true)}>
+          <Button variant="outline" onClick={openPrintExportModal}>
             <Printer size={15} className="mr-1.5" /> Print / Export
           </Button>
           {isOwner && (
@@ -1194,25 +1293,83 @@ export default function AccountDetail() {
       {/* Print / Export Modal */}
       <Modal
         isOpen={isPrintExportOpen}
-        onClose={() => setIsPrintExportOpen(false)}
-        title="Print / Export Passbook"
+        onClose={() => !(printing || exporting) && setIsPrintExportOpen(false)}
+        title="Print / Export Statement"
       >
         <div className="space-y-5">
           <div className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground flex flex-wrap items-center justify-between gap-2">
             <span>
               Account: <strong className="text-foreground">{account.name}</strong> ·{' '}
-              <strong className="text-foreground">{getPeriodLabel(filter)}</strong>
+              <strong className="text-foreground">{getPeriodLabel(resolvedExportFilter)}</strong>
               {isModeFiltered && (
                 <>
-                  {' '}· Mode: <strong className="text-foreground">{modeFilter}</strong>
+                  {' '}· Mode: <strong className="text-foreground">{modeFilter === '__UNSPECIFIED__' ? 'Unspecified' : modeFilter}</strong>
                 </>
               )}
             </span>
-            {!hideBalancesAndTotals && (
-              <span>
-                <strong className="text-foreground">{(summary?.count || 0).toLocaleString('en-IN')}</strong> entr{(summary?.count || 0) === 1 ? 'y' : 'ies'} · Bal:{' '}
-                <strong className="text-foreground">{formatSignedINR(closingBalance)}</strong>
-              </span>
+          </div>
+
+          <div className="space-y-2.5">
+            <Label className="text-muted-foreground text-xs uppercase tracking-wider font-semibold">
+              Statement Period
+            </Label>
+            <div className="space-y-1">
+              {EXPORT_PERIOD_OPTIONS.map((option) => (
+                <label
+                  key={option.value}
+                  className={`flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer transition-colors text-sm ${
+                    exportPeriod === option.value ? 'bg-primary/10 font-medium' : 'hover:bg-muted'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="account-statement-period"
+                    value={option.value}
+                    checked={exportPeriod === option.value}
+                    onChange={() => {
+                      setExportPeriod(option.value);
+                      if (option.value !== 'custom') setExportDateErrors({ start: '', end: '' });
+                    }}
+                    className="accent-primary"
+                  />
+                  {option.label}
+                </label>
+              ))}
+            </div>
+
+            {exportPeriod === 'custom' && (
+              <div className="space-y-2 pt-1">
+                <div className={`grid grid-cols-2 gap-3 p-3 rounded-lg border bg-muted/30 ${exportCustomRangeError ? 'border-red-300' : 'border-border'}`}>
+                  <div className="space-y-2">
+                    <Label htmlFor="account-export-start">Start Date</Label>
+                    <Input
+                      id="account-export-start"
+                      type="date"
+                      max={today}
+                      value={exportCustomRange.start}
+                      onChange={(e) => setExportCustomRange((prev) => ({ ...prev, start: e.target.value }))}
+                      onValidationError={(msg) => setExportDateErrors((prev) => ({ ...prev, start: msg }))}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="account-export-end">End Date</Label>
+                    <Input
+                      id="account-export-end"
+                      type="date"
+                      max={today}
+                      value={exportCustomRange.end}
+                      onChange={(e) => setExportCustomRange((prev) => ({ ...prev, end: e.target.value }))}
+                      onValidationError={(msg) => setExportDateErrors((prev) => ({ ...prev, end: msg }))}
+                    />
+                  </div>
+                </div>
+                {exportCustomRangeError && (
+                  <p role="alert" className="flex items-center gap-1.5 text-xs font-medium text-red-600 px-1">
+                    <AlertCircle size={13} className="shrink-0" />
+                    <span>{exportCustomRangeError}</span>
+                  </p>
+                )}
+              </div>
             )}
           </div>
 
@@ -1272,11 +1429,18 @@ export default function AccountDetail() {
             <Button variant="outline" onClick={() => setIsPrintExportOpen(false)} disabled={printing || exporting}>
               Cancel
             </Button>
-            <Button variant="outline" onClick={handleExportExcel} disabled={printing || exporting || !hasExportableEntries}>
+            <Button
+              variant="outline"
+              onClick={handleExportExcel}
+              disabled={printing || exporting || Boolean(exportCustomRangeError) || isExportCustomIncomplete}
+            >
               {exporting ? <Loader2 size={16} className="mr-1.5 animate-spin" /> : <FileSpreadsheet size={16} className="mr-1.5" />}
               {exporting ? 'Exporting...' : 'Export Excel'}
             </Button>
-            <Button onClick={handlePrintPdf} disabled={printing || exporting || !hasExportableEntries}>
+            <Button
+              onClick={handlePrintPdf}
+              disabled={printing || exporting || Boolean(exportCustomRangeError) || isExportCustomIncomplete}
+            >
               {printing ? <Loader2 size={16} className="mr-1.5 animate-spin" /> : <Printer size={16} className="mr-1.5" />}
               {printing ? 'Preparing...' : 'Print / Save PDF'}
             </Button>

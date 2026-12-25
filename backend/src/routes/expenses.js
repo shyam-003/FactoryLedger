@@ -1,9 +1,20 @@
 const express = require('express');
 const prisma = require('../db');
 const { auth } = require('../middleware/auth');
-const { buildDateRange, applyDateFilter, handleDateRangeError } = require('../utils/dateFilter');
+const {
+  buildUtcDateRange,
+  formatDateOnlyYmd,
+  handleDateRangeError
+} = require('../utils/dateFilter');
 const { createOutgoingEntry } = require('../services/ledgerService');
-const { requireNotFutureDate, requireOwner, sameOptionalText, sameText, startOfDay } = require('../utils/recordGuards');
+const { getPaginatedExpenses, serializeExpense } = require('../services/expenseService');
+const {
+  parseValidatedDate,
+  requireOwner,
+  sameOptionalText,
+  sameText,
+  startOfDay
+} = require('../utils/recordGuards');
 const { parseAmount, round2 } = require('../utils/amount');
 const { computeDiff, formatRupees, recordAuditLog } = require('../services/auditService');
 
@@ -19,44 +30,52 @@ const EXPENSE_AUDIT_FIELDS = [
 const router = express.Router();
 router.use(auth);
 
-// Get all expenses
+// Get distinct expense categories for dropdowns (e.g. Bank Book)
+router.get('/categories', async (req, res) => {
+  try {
+    const rows = await prisma.expense.findMany({
+      where: { company_id: req.user.company_id, is_active: true },
+      select: { category: true },
+      distinct: ['category']
+    });
+    const categories = rows
+      .map((r) => (r.category || '').trim())
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b));
+    res.json({ categories });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Failed to fetch expense categories' });
+  }
+});
+
+// Get expenses with PostgreSQL-side filtering, totals, and pagination (or all=true for export/print)
 router.get('/', async (req, res) => {
   try {
-    const { start, end } = req.query;
-    const { startDate, endDate } = buildDateRange('custom', start, end);
+    const {
+      start,
+      end,
+      category,
+      search,
+      page = '1',
+      pageSize = '50',
+      all = 'false'
+    } = req.query;
+    const { startDate, endDate } = buildUtcDateRange('custom', start, end);
+    const fetchAll = String(all).toLowerCase() === 'true';
 
-    const query = { where: { company_id: req.user.company_id, is_active: true } };
-    const filteredQuery = applyDateFilter(query, startDate, endDate, 'date');
-
-    const expenses = await prisma.expense.findMany({
-      ...filteredQuery,
-      orderBy: { date: 'desc' }
+    const result = await getPaginatedExpenses(prisma, {
+      companyId: req.user.company_id,
+      startDate,
+      endDate,
+      category,
+      search,
+      page,
+      pageSize,
+      all: fetchAll
     });
 
-    let totalExpenses = 0;
-    const categoryTotals = {};
-    expenses.forEach(exp => {
-      totalExpenses = round2(totalExpenses + (exp.amount || 0));
-      categoryTotals[exp.category] = round2((categoryTotals[exp.category] || 0) + (exp.amount || 0));
-    });
-
-    let topCategory = 'N/A';
-    let maxCatAmount = 0;
-    for (const [cat, amt] of Object.entries(categoryTotals)) {
-      if (amt > maxCatAmount) {
-        maxCatAmount = amt;
-        topCategory = cat;
-      }
-    }
-
-    const summary = {
-      totalExpenses,
-      topCategory,
-      averageExpense: expenses.length ? round2(totalExpenses / expenses.length) : 0,
-      count: expenses.length
-    };
-
-    res.json({ expenses, summary });
+    res.json(result);
   } catch (error) {
     if (handleDateRangeError(res, error)) return;
     console.error(error);
@@ -68,7 +87,18 @@ router.get('/', async (req, res) => {
 router.post('/', async (req, res) => {
   const { category, title, amount, payment_method, date, notes } = req.body;
   try {
-    if (!requireNotFutureDate(res, date, 'Expense date')) return;
+    const dateResult = parseValidatedDate(date, {
+      label: 'Expense date',
+      allowEmpty: true,
+      allowFuture: false,
+      asUtcMidnight: true
+    });
+    if (dateResult.error) {
+      return res.status(400).json({ error: dateResult.error });
+    }
+    const expenseDate = dateResult.date;
+    const ledgerDate = startOfDay(dateResult.ymd);
+
     const amountResult = parseAmount(amount, { fieldName: 'Expense amount' });
     if (amountResult.error) {
       return res.status(400).json({ error: amountResult.error });
@@ -77,16 +107,12 @@ router.post('/', async (req, res) => {
     const trimmedTitle = (title || '').trim();
     if (!trimmedTitle) return res.status(400).json({ error: 'Expense title is required' });
 
-    const expenseDate = date ? startOfDay(date) : startOfDay();
     const possibleMatches = await prisma.expense.findMany({
       where: {
         company_id: req.user.company_id,
         category,
         is_active: true,
-        date: {
-          gte: expenseDate,
-          lt: new Date(expenseDate.getTime() + 24 * 60 * 60 * 1000)
-        },
+        date: expenseDate,
         amount: parsedAmount
       }
     });
@@ -105,7 +131,7 @@ router.post('/', async (req, res) => {
           title: trimmedTitle,
           amount: parsedAmount,
           payment_method,
-          date: date ? new Date(date) : undefined,
+          date: expenseDate,
           notes
         }
       });
@@ -116,12 +142,13 @@ router.post('/', async (req, res) => {
         reference_type: 'Expense',
         reference_id: newExpense.id,
         description: `Expense: ${trimmedTitle} (${category})`,
-        transaction_date: date ? new Date(date) : undefined,
+        transaction_date: ledgerDate,
       });
 
       return newExpense;
     });
 
+    const serialized = serializeExpense(result);
     await recordAuditLog({
       req,
       action: 'CREATE',
@@ -130,7 +157,7 @@ router.post('/', async (req, res) => {
       summary: `Created expense "${result.title}" (${result.category}) for ${formatRupees(result.amount)}`,
     });
 
-    res.status(201).json(result);
+    res.status(201).json(serialized);
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Failed to create expense' });
@@ -159,9 +186,20 @@ router.put('/:id', async (req, res) => {
       newAmount = amountResult.value;
     }
 
-    if (date !== undefined && date !== null) {
-      if (!requireNotFutureDate(res, date, 'Expense date')) return;
+    const existingYmd = formatDateOnlyYmd(expense.date);
+    let nextDateResult = null;
+    if (date !== undefined && date !== null && String(date).trim() !== '') {
+      nextDateResult = parseValidatedDate(date, {
+        label: 'Expense date',
+        allowEmpty: false,
+        allowFuture: false,
+        asUtcMidnight: true
+      });
+      if (nextDateResult.error) {
+        return res.status(400).json({ error: nextDateResult.error });
+      }
     }
+    const dateChanged = Boolean(nextDateResult && nextDateResult.ymd !== existingYmd);
 
     const updatedExpense = await prisma.$transaction(async (tx) => {
       const updated = await tx.expense.update({
@@ -171,7 +209,7 @@ router.put('/:id', async (req, res) => {
           category: newCategory,
           amount: newAmount,
           payment_method: payment_method !== undefined ? payment_method : expense.payment_method,
-          date: date ? new Date(date) : undefined,
+          ...(dateChanged ? { date: nextDateResult.date } : {}),
           notes: notes !== undefined ? notes : expense.notes
         }
       });
@@ -179,14 +217,16 @@ router.put('/:id', async (req, res) => {
         where: { company_id: req.user.company_id, reference_type: 'Expense', reference_id: id },
         data: {
           amount: newAmount,
-          transaction_date: date ? new Date(date) : undefined,
+          ...(dateChanged ? { transaction_date: startOfDay(nextDateResult.ymd) } : {}),
           description: `Expense: ${trimmedTitle} (${newCategory})`
         }
       });
       return updated;
     });
 
-    const expDiff = computeDiff(expense, updatedExpense, EXPENSE_AUDIT_FIELDS);
+    const serializedBefore = serializeExpense(expense);
+    const serializedAfter = serializeExpense(updatedExpense);
+    const expDiff = computeDiff(serializedBefore, serializedAfter, EXPENSE_AUDIT_FIELDS);
     await recordAuditLog({
       req,
       action: 'UPDATE',
@@ -196,7 +236,7 @@ router.put('/:id', async (req, res) => {
       changes: expDiff,
     });
 
-    res.json(updatedExpense);
+    res.json(serializedAfter);
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Failed to update expense' });

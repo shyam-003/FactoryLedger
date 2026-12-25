@@ -53,7 +53,7 @@ describe('planBulkRangeAttendance', () => {
     });
   });
 
-  test('overwrites existing records when overwriteExisting is true', () => {
+  test('overwrites existing records in-place via upsert (no delete) when overwriteExisting is true', () => {
     const plan = planBulkRangeAttendance({
       employees: [baseEmployee],
       existingRecords: [
@@ -68,7 +68,7 @@ describe('planBulkRangeAttendance', () => {
       companyId: 'comp-1',
     });
 
-    expect(plan.toDeleteIds).toEqual(['att-1']);
+    expect(plan.toDeleteIds).toEqual([]);
     expect(plan.toCreate).toHaveLength(2);
     expect(plan.stats.created).toBe(1);
     expect(plan.stats.overwritten).toBe(1);

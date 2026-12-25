@@ -102,6 +102,7 @@ function planBulkRangeAttendance({
 
   const days = listDayKeysInclusive(startDate, effectiveEndDate);
   const toDeleteIds = [];
+  const toClearTargets = [];
   const toCreate = [];
 
   const stats = {
@@ -136,6 +137,7 @@ function planBulkRangeAttendance({
       const existingIds = existingMap.get(mapKey) || [];
 
       if (normalizedStatus === 'CLEAR') {
+        toClearTargets.push({ employee_id: emp.id, date: day.date, dayKey: day.dayKey });
         if (existingIds.length > 0) {
           toDeleteIds.push(...existingIds);
           stats.cleared += 1;
@@ -154,7 +156,6 @@ function planBulkRangeAttendance({
           stats.skippedExisting += 1;
           continue;
         }
-        toDeleteIds.push(...existingIds);
         stats.overwritten += 1;
       } else {
         stats.created += 1;
@@ -164,6 +165,7 @@ function planBulkRangeAttendance({
         company_id: companyId,
         employee_id: emp.id,
         date: day.date,
+        dayKey: day.dayKey,
         status: normalizedStatus,
         overtime_hours: 0,
         notes: null,
@@ -173,6 +175,7 @@ function planBulkRangeAttendance({
 
   return {
     toDeleteIds,
+    toClearTargets,
     toCreate,
     stats,
     startDate,

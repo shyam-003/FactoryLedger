@@ -254,4 +254,55 @@ describe('bankBookService', () => {
     expect(mockPrisma.salaryPayment.groupBy).toHaveBeenCalledTimes(1);
     expect(mockPrisma.bankTransaction.groupBy).toHaveBeenCalledTimes(1);
   });
+
+  test('getBankBookEntries converts IST range to UTC calendar date for DATE-column Expense queries and returns YYYY-MM-DD', async () => {
+    const mockPrisma = {
+      company: { findUnique: jest.fn().mockResolvedValue({ opening_bank_balance: 0 }) },
+      payment: { groupBy: jest.fn().mockResolvedValue([]), findMany: jest.fn().mockResolvedValue([]) },
+      vendorPayment: { groupBy: jest.fn().mockResolvedValue([]), findMany: jest.fn().mockResolvedValue([]) },
+      expense: {
+        groupBy: jest.fn().mockResolvedValue([]),
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'e-nov15',
+            amount: 125.5,
+            category: 'Bank Charges',
+            title: '2AM IST Expense',
+            payment_method: 'BANK',
+            date: new Date('2026-11-15T00:00:00.000Z'),
+            created_at: new Date('2026-11-14T20:30:00.000Z'),
+            notes: ''
+          }
+        ])
+      },
+      salaryPayment: { groupBy: jest.fn().mockResolvedValue([]), findMany: jest.fn().mockResolvedValue([]) },
+      bankTransaction: { groupBy: jest.fn().mockResolvedValue([]), findMany: jest.fn().mockResolvedValue([]) }
+    };
+
+    const result = await getBankBookEntries(mockPrisma, {
+      company_id: 'comp-1',
+      startDate: new Date('2026-11-14T18:30:00.000Z'), // 2026-11-15 00:00:00 IST
+      endDate: new Date('2026-11-15T18:29:59.999Z') // 2026-11-15 23:59:59.999 IST
+    });
+
+    expect(mockPrisma.expense.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          date: { lt: new Date('2026-11-15T00:00:00.000Z') }
+        })
+      })
+    );
+    expect(mockPrisma.expense.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          date: {
+            gte: new Date('2026-11-15T00:00:00.000Z'),
+            lte: new Date('2026-11-15T23:59:59.999Z')
+          }
+        })
+      })
+    );
+    expect(result.entries).toHaveLength(1);
+    expect(result.entries[0].date).toBe('2026-11-15');
+  });
 });

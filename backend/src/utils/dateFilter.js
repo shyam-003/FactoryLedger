@@ -212,12 +212,18 @@ const applyDateFilter = (query, startDate, endDate, field = 'date') => {
   return query;
 };
 
-/**
- * Wraps buildDateRange for date-only columns stored at UTC midnight (e.g. EmployeeAccountEntry.date),
- * preserving the exact Asia/Kolkata calendar dates chosen by buildDateRange.
- */
-const buildUtcDateRange = (filterType, start, end, referenceDate = new Date()) => {
-  const { startDate, endDate } = buildDateRange(filterType, start, end, referenceDate);
+function formatDateOnlyYmd(value) {
+  if (!value) return null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  }
+  const dt = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(dt.getTime())) return null;
+  return formatYmd(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+}
+
+function toUtcDateRangeFromIst(startDate, endDate) {
   const startParts = startDate ? getIstCalendarParts(startDate) : null;
   const endParts = endDate ? getIstCalendarParts(endDate) : null;
   return {
@@ -228,6 +234,15 @@ const buildUtcDateRange = (filterType, start, end, referenceDate = new Date()) =
       ? new Date(Date.UTC(endParts.year, endParts.month - 1, endParts.day, 23, 59, 59, 999))
       : null
   };
+}
+
+/**
+ * Wraps buildDateRange for date-only columns stored at UTC midnight (e.g. EmployeeAccountEntry.date, Expense.date),
+ * preserving the exact Asia/Kolkata calendar dates chosen by buildDateRange.
+ */
+const buildUtcDateRange = (filterType, start, end, referenceDate = new Date()) => {
+  const { startDate, endDate } = buildDateRange(filterType, start, end, referenceDate);
+  return toUtcDateRangeFromIst(startDate, endDate);
 };
 
 const handleDateRangeError = (res, error) => {
@@ -243,6 +258,7 @@ module.exports = {
   IST_OFFSET_MS,
   InvalidDateRangeError,
   formatYmd,
+  formatDateOnlyYmd,
   getIstCalendarParts,
   getIstTodayYmd,
   istStartOfDay,
@@ -250,6 +266,7 @@ module.exports = {
   lastDayOfMonth,
   isValidCalendarDate,
   parseStrictDateInput,
+  toUtcDateRangeFromIst,
   buildDateRange,
   buildUtcDateRange,
   applyDateFilter,

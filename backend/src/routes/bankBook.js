@@ -1,9 +1,9 @@
 const express = require('express');
 const prisma = require('../db');
 const { auth, isOwner } = require('../middleware/auth');
-const { buildDateRange, handleDateRangeError } = require('../utils/dateFilter');
+const { buildDateRange, formatDateOnlyYmd, handleDateRangeError } = require('../utils/dateFilter');
 const { AMOUNT_EPSILON, hasAtMostTwoDecimals, parseAmount, round2 } = require('../utils/amount');
-const { requireNotFutureDate } = require('../utils/recordGuards');
+const { parseValidatedDate, requireNotFutureDate, startOfDay } = require('../utils/recordGuards');
 const {
   AllocationError,
   getPendingPurchases,
@@ -309,6 +309,14 @@ router.post('/entries', async (req, res) => {
       const trimmedCategory = (category || '').trim();
       if (!trimmedCategory) return res.status(400).json({ error: 'Expense category is required' });
       const trimmedTitle = (title || description || trimmedCategory).trim();
+      const dateResult = parseValidatedDate(date, {
+        label: 'Expense date',
+        allowEmpty: true,
+        allowFuture: false,
+        asUtcMidnight: true
+      });
+      if (dateResult.error) return res.status(400).json({ error: dateResult.error });
+      const ledgerDate = startOfDay(dateResult.ymd);
 
       const expNotes = [reference_number ? `Ref: ${reference_number.trim()}` : null, notes?.trim() || null]
         .filter(Boolean)
@@ -322,7 +330,7 @@ router.post('/entries', async (req, res) => {
             title: trimmedTitle,
             amount: amountResult.value,
             payment_method: bankMethod,
-            date: date ? new Date(date) : new Date(),
+            date: dateResult.date,
             notes: expNotes
           }
         });
@@ -334,11 +342,11 @@ router.post('/entries', async (req, res) => {
           description: trimmedTitle === trimmedCategory
             ? `Expense: ${trimmedCategory}`
             : `Expense: ${trimmedTitle} (${trimmedCategory})`,
-          transaction_date: date ? new Date(date) : new Date()
+          transaction_date: ledgerDate
         });
         return newExpense;
       });
-      return res.status(201).json({ source: 'EXPENSE', expense: result });
+      return res.status(201).json({ source: 'EXPENSE', expense: { ...result, date: formatDateOnlyYmd(result.date) } });
     }
 
     if (entry_type === 'PERSONAL_EXPENSE') {
@@ -683,6 +691,14 @@ async function createBankBookEntryInTx(tx, company_id, body) {
     const trimmedCategory = (category || '').trim();
     if (!trimmedCategory) throw new AllocationError('Expense category is required', 400);
     const trimmedTitle = (title || description || trimmedCategory).trim();
+    const expDateResult = parseValidatedDate(date, {
+      label: 'Expense date',
+      allowEmpty: true,
+      allowFuture: false,
+      asUtcMidnight: true
+    });
+    if (expDateResult.error) throw new AllocationError(expDateResult.error, 400);
+    const expLedgerDate = startOfDay(expDateResult.ymd);
     const expNotes = [reference_number ? `Ref: ${reference_number.trim()}` : null, notes?.trim() || null]
       .filter(Boolean)
       .join(' — ') || null;
@@ -693,7 +709,7 @@ async function createBankBookEntryInTx(tx, company_id, body) {
         title: trimmedTitle,
         amount: amountResult.value,
         payment_method: bankMethod,
-        date: entryDate,
+        date: expDateResult.date,
         notes: expNotes
       }
     });
@@ -705,9 +721,9 @@ async function createBankBookEntryInTx(tx, company_id, body) {
       description: trimmedTitle === trimmedCategory
         ? `Expense: ${trimmedCategory}`
         : `Expense: ${trimmedTitle} (${trimmedCategory})`,
-      transaction_date: entryDate
+      transaction_date: expLedgerDate
     });
-    return { source: 'EXPENSE', expense: newExpense };
+    return { source: 'EXPENSE', expense: { ...newExpense, date: formatDateOnlyYmd(newExpense.date) } };
   }
 
   if (entry_type === 'PERSONAL_EXPENSE' || entry_type === 'BANK_OTHER') {
@@ -825,7 +841,18 @@ router.put('/entries/:source/:id', async (req, res) => {
         ? title.trim()
         : (existing.title && existing.title !== existing.category ? existing.title : trimmedCategory);
       const trimmedNotes = notes !== undefined ? (String(notes).trim() || null) : existing.notes;
-      const effectiveDate = nextDate || existing.date;
+      const existingYmd = formatDateOnlyYmd(existing.date);
+      let nextExpDateResult = null;
+      if (date !== undefined && date !== null && String(date).trim() !== '') {
+        nextExpDateResult = parseValidatedDate(date, {
+          label: 'Expense date',
+          allowEmpty: false,
+          allowFuture: false,
+          asUtcMidnight: true
+        });
+        if (nextExpDateResult.error) return res.status(400).json({ error: nextExpDateResult.error });
+      }
+      const dateChanged = Boolean(nextExpDateResult && nextExpDateResult.ymd !== existingYmd);
 
       const updated = await prisma.$transaction(async (tx) => {
         const exp = await tx.expense.update({
@@ -835,7 +862,7 @@ router.put('/entries/:source/:id', async (req, res) => {
             title: trimmedTitle,
             amount: amountResult.value,
             payment_method: bankMethod,
-            date: effectiveDate,
+            ...(dateChanged ? { date: nextExpDateResult.date } : {}),
             notes: trimmedNotes
           }
         });
@@ -843,7 +870,7 @@ router.put('/entries/:source/:id', async (req, res) => {
           where: { company_id: req.user.company_id, reference_type: 'Expense', reference_id: id },
           data: {
             amount: amountResult.value,
-            transaction_date: effectiveDate,
+            ...(dateChanged ? { transaction_date: startOfDay(nextExpDateResult.ymd) } : {}),
             description: trimmedTitle === trimmedCategory
               ? `Expense: ${trimmedCategory}`
               : `Expense: ${trimmedTitle} (${trimmedCategory})`
@@ -851,7 +878,7 @@ router.put('/entries/:source/:id', async (req, res) => {
         });
         return exp;
       });
-      return res.json({ source: 'EXPENSE', expense: updated });
+      return res.json({ source: 'EXPENSE', expense: { ...updated, date: formatDateOnlyYmd(updated.date) } });
     }
 
     if (source === 'SALARY') {

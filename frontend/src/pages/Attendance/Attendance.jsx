@@ -91,6 +91,7 @@ export default function Attendance() {
   const [overtimeForDate, setOvertimeForDate] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const fetchSeqRef = useRef(0);
 
   const todayStr = toLocalDayKey(new Date());
@@ -133,6 +134,7 @@ export default function Attendance() {
         byDay[dStr][record.employee_id] = {
           status: record.status,
           overtime_hours: Number(record.overtime_hours || 0),
+          notes: record.notes ?? null,
         };
       }
 
@@ -239,6 +241,11 @@ export default function Attendance() {
         delete next[empId];
         return next;
       });
+    } else if (status === 'OVERTIME') {
+      const savedOt = Number(monthRecordsByDay[selectedDayKey]?.[empId]?.overtime_hours || 0);
+      if (savedOt > 0) {
+        setOvertimeForDate(prev => (prev[empId] ? prev : { ...prev, [empId]: String(savedOt) }));
+      }
     }
   };
 
@@ -274,8 +281,9 @@ export default function Attendance() {
   };
 
   const handleSave = async () => {
-    if (!isMonthReady) return;
-    const records = [];
+    if (!isMonthReady || savingRef.current || saving) return;
+    const savedDayMap = monthRecordsByDay[selectedDayKey] || {};
+    const changedRecords = [];
 
     for (const emp of employees) {
       const joinKey = emp.joining_date ? toUtcDayKey(emp.joining_date) : null;
@@ -283,42 +291,79 @@ export default function Attendance() {
       const isActiveOnDate = getEffectiveStatusAtDate(emp.status_history, selectedDayKey) === 'ACTIVE';
 
       if (!isBeforeJoining && isActiveOnDate) {
-        const status = attendanceForDate[emp.id] || 'CLEAR';
-        let overtime_hours = 0;
-        if (status === 'OVERTIME') {
+        const origRec = savedDayMap[emp.id] || null;
+        const origStatus = origRec?.status || 'CLEAR';
+        const origOt = origRec?.status === 'OVERTIME' ? Number(origRec.overtime_hours || 0) : 0;
+        const nextStatus = attendanceForDate[emp.id] || 'CLEAR';
+
+        if (nextStatus === 'OVERTIME') {
           const parsedHours = parseFloat(overtimeForDate[emp.id]);
           if (!Number.isFinite(parsedHours) || parsedHours <= 0 || parsedHours > 24) {
             toast.error(`Please enter valid overtime hours (greater than 0 and up to 24) for ${emp.name}`);
             return;
           }
-          overtime_hours = Math.round(parsedHours * 100) / 100;
+          const nextOt = Math.round(parsedHours * 100) / 100;
+          if (origStatus !== 'OVERTIME' || nextOt !== origOt) {
+            changedRecords.push({
+              employee_id: emp.id,
+              status: 'OVERTIME',
+              overtime_hours: nextOt,
+            });
+          }
+        } else if (nextStatus === 'CLEAR') {
+          if (origStatus !== 'CLEAR') {
+            changedRecords.push({
+              employee_id: emp.id,
+              status: 'CLEAR',
+            });
+          }
+        } else if (nextStatus !== origStatus) {
+          changedRecords.push({
+            employee_id: emp.id,
+            status: nextStatus,
+          });
         }
-        records.push({
-          employee_id: emp.id,
-          status,
-          overtime_hours,
-          notes: ''
-        });
       }
     }
 
+    if (changedRecords.length === 0) {
+      toast('No attendance changes to save');
+      return;
+    }
+
+    savingRef.current = true;
     setSaving(true);
     try {
-      await api.post('/attendance/bulk', {
+      const resp = await api.post('/attendance/bulk', {
         date: selectedDayKey,
-        records
+        records: changedRecords
       });
 
-      // Immediately reflect saved changes in local month cache (instant Monthly Summary update!)
+      const savedByEmp = new Map(
+        (resp.data?.records || []).map((row) => [row.employee_id, row])
+      );
+
+      // Immediately reflect saved changes in local month cache while preserving notes/overtime
       setMonthRecordsByDay((prev) => {
         const nextDayMap = { ...(prev[selectedDayKey] || {}) };
-        for (const rec of records) {
+        for (const rec of changedRecords) {
           if (rec.status === 'CLEAR') {
             delete nextDayMap[rec.employee_id];
           } else {
+            const serverRow = savedByEmp.get(rec.employee_id);
+            const prevRow = nextDayMap[rec.employee_id];
             nextDayMap[rec.employee_id] = {
-              status: rec.status,
-              overtime_hours: rec.overtime_hours,
+              status: serverRow?.status ?? rec.status,
+              overtime_hours:
+                serverRow !== undefined
+                  ? Number(serverRow.overtime_hours || 0)
+                  : rec.overtime_hours !== undefined
+                    ? Number(rec.overtime_hours || 0)
+                    : Number(prevRow?.overtime_hours || 0),
+              notes:
+                serverRow !== undefined
+                  ? (serverRow.notes ?? null)
+                  : (prevRow?.notes ?? null),
             };
           }
         }
@@ -330,6 +375,7 @@ export default function Attendance() {
       console.error(e);
       toast.error(e.response?.data?.error || 'Failed to save attendance');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };

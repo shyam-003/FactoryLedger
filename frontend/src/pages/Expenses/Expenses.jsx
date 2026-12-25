@@ -1,5 +1,5 @@
-import { FileSpreadsheet, Hash, Loader2, Pencil, Plus, Printer, Receipt, RotateCcw, Search, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ChevronLeft, ChevronRight, FileSpreadsheet, Hash, Loader2, Pencil, Plus, Printer, Receipt, RotateCcw, Search, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useConfirm } from '../../components/ConfirmDialog';
 import DateRangeFilter, { DEFAULT_DATE_FILTER } from '../../components/DateRangeFilter';
@@ -17,6 +17,21 @@ import { EXPENSE_COLUMNS, printExpensesReport } from '../../utils/transactionPri
 
 const EXPENSE_COLS_STORAGE_KEY = 'factoryledger_export_cols_expenses';
 const ALL_EXPENSE_COL_KEYS = EXPENSE_COLUMNS.map((c) => c.key);
+const DEFAULT_PAGE_SIZE = 50;
+
+function getPageNumbers(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const pages = [1];
+  const start = Math.max(2, currentPage - 1);
+  const end = Math.min(totalPages - 1, currentPage + 1);
+  if (start > 2) pages.push('ellipsis-left');
+  for (let p = start; p <= end; p++) pages.push(p);
+  if (end < totalPages - 1) pages.push('ellipsis-right');
+  pages.push(totalPages);
+  return pages;
+}
 
 function loadSavedExpenseCols() {
   try {
@@ -36,14 +51,39 @@ function getExpensePeriodLabel(filter, categoryFilter) {
   return categoryFilter ? `${base} · ${categoryFilter}` : base;
 }
 
+function toIsoYmd(dateValue) {
+  if (!dateValue) return '';
+  if (typeof dateValue === 'string') {
+    const trimmed = dateValue.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) return trimmed.slice(0, 10);
+  }
+  const d = new Date(dateValue);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toISOString().slice(0, 10);
+}
+
 const CATEGORIES = ['Bank Charges', 'Rent', 'Groceries & Dining', 'Repairs & Maintenance', 'Cleaning Essentials', 'Utilities & Subscriptions', 'Miscellaneous'];
 
 export default function Expenses() {
   const confirm = useConfirm();
   const [expenses, setExpenses] = useState([]);
   const [summary, setSummary] = useState({ totalExpenses: 0, count: 0 });
+  const [pagination, setPagination] = useState({
+    page: 1,
+    pageSize: DEFAULT_PAGE_SIZE,
+    totalCount: 0,
+    totalPages: 1,
+    hasPrevPage: false,
+    hasNextPage: false
+  });
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [fetchingPage, setFetchingPage] = useState(false);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const prevDebouncedSearchRef = useRef('');
+  const requestIdRef = useRef(0);
   const [categoryFilter, setCategoryFilter] = useState('');
   const [filter, setFilter] = useState(DEFAULT_DATE_FILTER);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -52,8 +92,12 @@ export default function Expenses() {
   const [selectedCols, setSelectedCols] = useState(loadSavedExpenseCols);
   const [includeSummary, setIncludeSummary] = useState(true);
   const [printing, setPrinting] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [editingExp, setEditingExp] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUpdating, setIsUpdating] = useState(false);
+  const isSubmittingRef = useRef(false);
+  const isUpdatingRef = useRef(false);
   const role = localStorage.getItem('role');
   const today = getIndiaTodayIso();
   const [formData, setFormData] = useState({
@@ -73,25 +117,96 @@ export default function Expenses() {
     notes: ''
   });
 
-  const fetchExpenses = async () => {
-    setLoading(true);
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (trimmed === prevDebouncedSearchRef.current) return;
+    const t = setTimeout(() => {
+      prevDebouncedSearchRef.current = trimmed;
+      setDebouncedSearch(trimmed);
+      setPage(1);
+    }, 200);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const buildQueryParams = useCallback(
+    ({ includeAll = false, overridePage = null } = {}) => {
+      const params = new URLSearchParams();
+      if (filter.start) params.set('start', filter.start);
+      if (filter.end) params.set('end', filter.end);
+      if (categoryFilter) params.set('category', categoryFilter);
+      if (debouncedSearch) params.set('search', debouncedSearch);
+      if (includeAll) {
+        params.set('all', 'true');
+      } else {
+        params.set('page', String(overridePage ?? page));
+        params.set('pageSize', String(DEFAULT_PAGE_SIZE));
+      }
+      return params;
+    },
+    [filter, categoryFilter, debouncedSearch, page]
+  );
+
+  const fetchExpenses = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
+    setFetchingPage(true);
     try {
-      const query = new URLSearchParams(filter).toString();
-      const resp = await api.get(`/expenses?${query}`);
-      setExpenses(resp.data.expenses || []);
-      setSummary(resp.data.summary || { totalExpenses: 0, count: 0 });
+      const params = buildQueryParams();
+      const resp = await api.get(`/expenses?${params.toString()}`);
+      if (reqId !== requestIdRef.current) return;
+      const pageRows = resp.data.expenses || [];
+      const nextSummary = resp.data.summary || { totalExpenses: 0, count: 0 };
+      const nextPagination = resp.data.pagination || {
+        page: 1,
+        pageSize: DEFAULT_PAGE_SIZE,
+        totalCount: nextSummary.count ?? pageRows.length,
+        totalPages: 1,
+        hasPrevPage: false,
+        hasNextPage: false
+      };
+      setExpenses(pageRows);
+      setSummary(nextSummary);
+      setPagination(nextPagination);
+      if (nextPagination.page && nextPagination.page !== page) {
+        setPage(nextPagination.page);
+      }
     } catch (e) {
+      if (reqId !== requestIdRef.current) return;
       console.error('fetch expenses', e);
+      toast.error(e.response?.data?.error || 'Failed to load expenses');
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+        setFetchingPage(false);
+      }
     }
+  }, [buildQueryParams, page]);
+
+  useEffect(() => {
+    fetchExpenses();
+  }, [fetchExpenses]);
+
+  const handleDateFilterChange = (nextFilter) => {
+    setFilter(nextFilter);
+    setPage(1);
   };
 
-  useEffect(() => { fetchExpenses(); }, [filter]);
+  const handleCategoryChange = (nextCategory) => {
+    setCategoryFilter(nextCategory);
+    setPage(1);
+  };
+
+  const clearSubFilters = () => {
+    prevDebouncedSearchRef.current = '';
+    setSearch('');
+    setDebouncedSearch('');
+    setCategoryFilter('');
+    setPage(1);
+  };
 
   const handleAdd = async e => {
     e.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmittingRef.current || isSubmitting) return;
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
       await api.post('/expenses', formData);
@@ -103,6 +218,7 @@ export default function Expenses() {
       console.error(e);
       toast.error(e.response?.data?.error || 'Failed to add expense');
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -112,9 +228,9 @@ export default function Expenses() {
     setEditFormData({
       title: exp.title || '',
       category: exp.category || '',
-      amount: exp.amount ? exp.amount.toString() : '',
+      amount: exp.amount != null ? exp.amount.toString() : '',
       payment_method: exp.payment_method || 'CASH',
-      date: exp.date ? new Date(exp.date).toISOString().split('T')[0] : '',
+      date: toIsoYmd(exp.date),
       notes: exp.notes || ''
     });
     setIsEditOpen(true);
@@ -122,7 +238,9 @@ export default function Expenses() {
 
   const handleEdit = async (e) => {
     e.preventDefault();
-    if (!editingExp) return;
+    if (!editingExp || isUpdatingRef.current || isUpdating) return;
+    isUpdatingRef.current = true;
+    setIsUpdating(true);
     try {
       await api.put(`/expenses/${editingExp.id}`, editFormData);
       toast.success('Expense updated successfully');
@@ -131,6 +249,9 @@ export default function Expenses() {
     } catch (e) {
       console.error('Failed to edit expense', e);
       toast.error(e.response?.data?.error || 'Failed to update expense');
+    } finally {
+      isUpdatingRef.current = false;
+      setIsUpdating(false);
     }
   };
 
@@ -144,24 +265,20 @@ export default function Expenses() {
     try {
       await api.delete(`/expenses/${id}`);
       toast.success('Expense deleted successfully');
-      fetchExpenses();
+      if (expenses.length <= 1 && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        fetchExpenses();
+      }
     } catch (e) {
       console.error('Failed to delete expense', e);
       toast.error(e.response?.data?.error || 'Failed to delete expense');
     }
   };
 
-  const filtered = expenses.filter(exp => {
-    const matchesSearch =
-      exp.title?.toLowerCase().includes(search.toLowerCase()) ||
-      (exp.notes && exp.notes.toLowerCase().includes(search.toLowerCase()));
-
-    const matchesCategory = categoryFilter ? exp.category === categoryFilter : true;
-
-    return matchesSearch && matchesCategory;
-  });
-
-  const totalAmount = filtered.reduce((sum, exp) => sum + (Number(exp.amount) || 0), 0);
+  const hasSubFilter = Boolean(categoryFilter || search.trim());
+  const totalCount = summary.count || 0;
+  const totalAmount = summary.totalExpenses || 0;
 
   const toggleExpenseCol = (key) => {
     let next;
@@ -192,30 +309,49 @@ export default function Expenses() {
     }
   };
 
-  const handleExportExpensesExcel = () => {
-    if (filtered.length === 0) {
+  const handleExportExpensesExcel = async () => {
+    if (totalCount === 0) {
       toast.error('No expenses available to export.');
       return;
     }
+    setExporting(true);
     try {
-      exportExpenses(filtered, null, selectedCols, filter);
-      toast.success('Expenses exported successfully.');
+      const params = buildQueryParams({ includeAll: true });
+      const allRes = await api.get(`/expenses?${params.toString()}`);
+      const allExpenses = allRes.data?.expenses || [];
+      if (allExpenses.length === 0) {
+        toast.error('No expenses available to export.');
+        return;
+      }
+      exportExpenses(allExpenses, null, selectedCols, filter);
+      toast.success(`Exported ${allExpenses.length} expenses to Excel.`);
       setIsPrintExportOpen(false);
     } catch (err) {
-      toast.error('Failed to export expenses.');
+      toast.error(err.response?.data?.error || 'Failed to export expenses.');
+    } finally {
+      setExporting(false);
     }
   };
 
   const handlePrintExpenses = async () => {
-    if (filtered.length === 0) {
+    if (totalCount === 0) {
       toast.error('No expenses available to print.');
       return;
     }
     setPrinting(true);
     try {
-      const companyRes = await api.get('/company/profile').catch(() => ({ data: null }));
+      const params = buildQueryParams({ includeAll: true });
+      const [allRes, companyRes] = await Promise.all([
+        api.get(`/expenses?${params.toString()}`),
+        api.get('/company/profile').catch(() => ({ data: null }))
+      ]);
+      const allExpenses = allRes.data?.expenses || [];
+      if (allExpenses.length === 0) {
+        toast.error('No expenses available to print.');
+        return;
+      }
       printExpensesReport({
-        expenses: filtered,
+        expenses: allExpenses,
         company: companyRes.data,
         selectedColumns: selectedCols,
         periodLabel: getExpensePeriodLabel(filter, categoryFilter),
@@ -224,7 +360,7 @@ export default function Expenses() {
       });
       setIsPrintExportOpen(false);
     } catch (err) {
-      toast.error('Failed to prepare print report.');
+      toast.error(err.response?.data?.error || 'Failed to prepare print report.');
     } finally {
       setPrinting(false);
     }
@@ -245,31 +381,31 @@ export default function Expenses() {
         </div>
       </div>
 
-      <DateRangeFilter onFilterChange={setFilter} />
+      <DateRangeFilter onFilterChange={handleDateFilterChange} />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
         <SummaryCard
           title="Total Expenses"
-          value={`₹${(summary.totalExpenses || 0).toLocaleString('en-IN')}`}
+          value={`₹${totalAmount.toLocaleString('en-IN')}`}
           icon={Receipt}
         />
         <SummaryCard
           title="Number of Expenses"
-          value={summary.count}
+          value={totalCount.toLocaleString('en-IN')}
           icon={Hash}
         />
       </div>
 
       <Card>
         <CardHeader className="pb-3">
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full max-w-xl">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full max-w-2xl">
             <div className="relative flex-1">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input type="search" placeholder="Search by title or notes..." className="pl-9" value={search} onChange={e => setSearch(e.target.value)} />
             </div>
             <select
               value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
+              onChange={(e) => handleCategoryChange(e.target.value)}
               className="border border-input rounded-md px-3 py-1.5 text-sm bg-background h-9 focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
             >
               <option value="">All Categories</option>
@@ -277,6 +413,15 @@ export default function Expenses() {
                 <option key={c} value={c}>{c}</option>
               ))}
             </select>
+            {hasSubFilter && (
+              <button
+                type="button"
+                onClick={clearSubFilters}
+                className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline px-2 py-1 self-start sm:self-center"
+              >
+                <X size={13} /> Reset
+              </button>
+            )}
           </div>
         </CardHeader>
         <CardContent>
@@ -292,13 +437,13 @@ export default function Expenses() {
                   <th className="px-6 py-3 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y">
+              <tbody className={`divide-y ${fetchingPage && !loading ? 'opacity-60 transition-opacity' : ''}`}>
                 {loading ? (
                   <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">Loading…</td></tr>
-                ) : filtered.length === 0 ? (
+                ) : expenses.length === 0 ? (
                   <tr><td colSpan="6" className="px-6 py-8 text-center text-muted-foreground">No expenses found</td></tr>
                 ) : (
-                  filtered.map(exp => (
+                  expenses.map(exp => (
                     <tr key={exp.id} className="hover:bg-muted/50 transition-colors">
                       <td className="px-6 py-4">{formatDate(exp.date)}</td>
                       <td className="px-6 py-4 font-medium">{exp.title}</td>
@@ -325,6 +470,72 @@ export default function Expenses() {
               </tbody>
             </table>
           </div>
+
+          {(pagination.totalCount || 0) > 0 && (
+            <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm">
+              <div className="text-xs text-muted-foreground">
+                Showing{' '}
+                <strong className="text-foreground">
+                  {((pagination.page - 1) * pagination.pageSize + 1).toLocaleString('en-IN')}
+                </strong>
+                –
+                <strong className="text-foreground">
+                  {Math.min(pagination.page * pagination.pageSize, pagination.totalCount).toLocaleString('en-IN')}
+                </strong>{' '}
+                of{' '}
+                <strong className="text-foreground">
+                  {pagination.totalCount.toLocaleString('en-IN')}
+                </strong>{' '}
+                expenses
+              </div>
+
+              {pagination.totalPages > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!pagination.hasPrevPage || fetchingPage}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  >
+                    <ChevronLeft size={14} className="mr-1" /> Previous
+                  </Button>
+
+                  {getPageNumbers(pagination.page, pagination.totalPages).map((item) =>
+                    typeof item === 'string' ? (
+                      <span key={item} className="px-1.5 text-xs text-muted-foreground select-none">
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={item}
+                        type="button"
+                        disabled={fetchingPage}
+                        onClick={() => setPage(item)}
+                        className={`h-8 min-w-8 px-2.5 rounded-md text-xs font-medium border transition-colors ${
+                          item === pagination.page
+                            ? 'bg-primary text-primary-foreground border-primary shadow-sm'
+                            : 'bg-card text-foreground border-border hover:bg-muted'
+                        }`}
+                      >
+                        {item}
+                      </button>
+                    )
+                  )}
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!pagination.hasNextPage || fetchingPage}
+                    onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
+                  >
+                    Next <ChevronRight size={14} className="ml-1" />
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -384,7 +595,7 @@ export default function Expenses() {
         </form>
       </Modal>
 
-      <Modal isOpen={isEditOpen} onClose={() => setIsEditOpen(false)} title="Edit Expense">
+      <Modal isOpen={isEditOpen} onClose={() => !isUpdating && setIsEditOpen(false)} title="Edit Expense">
         <form onSubmit={handleEdit} className="space-y-4 pt-2">
           <div className="space-y-2">
             <Label htmlFor="edit_exp_date">Date</Label>
@@ -434,20 +645,20 @@ export default function Expenses() {
             <Input id="edit_exp_notes" value={editFormData.notes} onChange={e => setEditFormData({ ...editFormData, notes: e.target.value })} />
           </div>
           <div className="flex justify-end space-x-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setIsEditOpen(false)}>Cancel</Button>
-            <Button type="submit">Save Changes</Button>
+            <Button type="button" variant="outline" disabled={isUpdating} onClick={() => setIsEditOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={isUpdating}>{isUpdating ? 'Saving...' : 'Save Changes'}</Button>
           </div>
         </form>
       </Modal>
 
-      <Modal isOpen={isPrintExportOpen} onClose={() => setIsPrintExportOpen(false)} title="Print / Export Expenses">
+      <Modal isOpen={isPrintExportOpen} onClose={() => !(printing || exporting) && setIsPrintExportOpen(false)} title="Print / Export Expenses">
         <div className="space-y-5">
           <div className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground flex items-center justify-between gap-2">
             <span>
               Period: <strong className="text-foreground">{getExpensePeriodLabel(filter, categoryFilter)}</strong>
             </span>
             <span>
-              <strong className="text-foreground">{filtered.length}</strong> entr{filtered.length === 1 ? 'y' : 'ies'} ·{' '}
+              <strong className="text-foreground">{totalCount.toLocaleString('en-IN')}</strong> entr{totalCount === 1 ? 'y' : 'ies'} ·{' '}
               <strong className="text-foreground">₹{totalAmount.toLocaleString('en-IN')}</strong>
             </span>
           </div>
@@ -503,13 +714,14 @@ export default function Expenses() {
           </label>
 
           <div className="flex flex-wrap justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setIsPrintExportOpen(false)} disabled={printing}>
+            <Button variant="outline" onClick={() => setIsPrintExportOpen(false)} disabled={printing || exporting}>
               Cancel
             </Button>
-            <Button variant="outline" onClick={handleExportExpensesExcel} disabled={printing || filtered.length === 0}>
-              <FileSpreadsheet size={16} className="mr-1.5" /> Export Excel
+            <Button variant="outline" onClick={handleExportExpensesExcel} disabled={printing || exporting || totalCount === 0}>
+              {exporting ? <Loader2 size={16} className="mr-1.5 animate-spin" /> : <FileSpreadsheet size={16} className="mr-1.5" />}
+              {exporting ? 'Exporting...' : 'Export Excel'}
             </Button>
-            <Button onClick={handlePrintExpenses} disabled={printing || filtered.length === 0}>
+            <Button onClick={handlePrintExpenses} disabled={printing || exporting || totalCount === 0}>
               {printing ? <Loader2 size={16} className="mr-1.5 animate-spin" /> : <Printer size={16} className="mr-1.5" />}
               {printing ? 'Preparing...' : 'Print / Save PDF'}
             </Button>

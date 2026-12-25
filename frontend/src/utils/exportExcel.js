@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
-import { format } from 'date-fns';
+import { formatDate } from './date';
 import { buildReportFilename, resolveFilterToExactPeriodLabel } from './reportFilename';
 
 const EXCEL_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;charset=UTF-8';
@@ -52,7 +52,7 @@ const defaultExpensesFilename = (expenses = [], filter = null) => {
 };
 
 const EXPENSE_EXCEL_BUILDERS = {
-  date: (e) => ['Date', format(new Date(e.date), 'dd/MM/yyyy')],
+  date: (e) => ['Date', formatDate(e.date, '')],
   category: (e) => ['Category', e.category || ''],
   title: (e) => ['Title', e.title || ''],
   payment_method: (e) => ['Payment Method', e.payment_method || ''],
@@ -96,7 +96,7 @@ export const exportExpenses = (expenses, filename = null, selectedColumns = null
 
 const ACCOUNT_PASSBOOK_EXCEL_BUILDERS = {
   sr_no: (e, idx) => ['Sr. No', e.sr_no ?? idx + 1],
-  date: (e) => ['Date', e.date ? format(new Date(e.date), 'dd/MM/yyyy') : ''],
+  date: (e) => ['Date', formatDate(e.date, '')],
   mode: (e) => ['Mode', e.mode || ''],
   description: (e) => ['Description', e.description || ''],
   project: (e) => ['Project', e.project || ''],

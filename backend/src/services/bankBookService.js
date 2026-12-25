@@ -1,4 +1,5 @@
 const { round2 } = require('../utils/amount');
+const { formatDateOnlyYmd, toUtcDateRangeFromIst } = require('../utils/dateFilter');
 const { toDayKey } = require('../utils/invoiceSort');
 
 function isBankPaymentMethod(method, { defaultToBank = false } = {}) {
@@ -26,6 +27,15 @@ async function getBankBookEntries(prisma, { company_id, startDate, endDate }) {
     if (startDate && endDate) return { [field]: { gte: startDate, lte: endDate } };
     if (startDate) return { [field]: { gte: startDate } };
     if (endDate) return { [field]: { lte: endDate } };
+    return {};
+  };
+  const expenseRange = toUtcDateRangeFromIst(startDate, endDate);
+  const expenseDateFilter = () => {
+    if (expenseRange.startDate && expenseRange.endDate) {
+      return { date: { gte: expenseRange.startDate, lte: expenseRange.endDate } };
+    }
+    if (expenseRange.startDate) return { date: { gte: expenseRange.startDate } };
+    if (expenseRange.endDate) return { date: { lte: expenseRange.endDate } };
     return {};
   };
 
@@ -58,7 +68,7 @@ async function getBankBookEntries(prisma, { company_id, startDate, endDate }) {
       }),
       prisma.expense.groupBy({
         by: ['payment_method'],
-        where: { company_id, is_active: true, date: { lt: startDate } },
+        where: { company_id, is_active: true, date: { lt: expenseRange.startDate } },
         _sum: { amount: true }
       }),
       prisma.salaryPayment.groupBy({
@@ -144,7 +154,7 @@ async function getBankBookEntries(prisma, { company_id, startDate, endDate }) {
       }
     }),
     prisma.expense.findMany({
-      where: { company_id, is_active: true, ...dateFilter('date') }
+      where: { company_id, is_active: true, ...expenseDateFilter() }
     }),
     prisma.salaryPayment.findMany({
       where: {
@@ -254,7 +264,7 @@ async function getBankBookEntries(prisma, { company_id, startDate, endDate }) {
     rows.push({
       id: exp.id,
       source: 'EXPENSE',
-      date: exp.date,
+      date: formatDateOnlyYmd(exp.date),
       created_at: exp.created_at,
       type_label: exp.category === 'Bank Charges' ? 'Bank Charges' : 'Expense',
       category: exp.category || 'Expense',

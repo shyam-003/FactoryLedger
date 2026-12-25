@@ -1,10 +1,14 @@
 const express = require('express');
 const prisma = require('../db');
 const { auth } = require('../middleware/auth');
-const { buildUtcDateRange, handleDateRangeError } = require('../utils/dateFilter');
+const { buildUtcDateRange, formatDateOnlyYmd, handleDateRangeError } = require('../utils/dateFilter');
 const { parseValidatedDate, requireOwner, sameText } = require('../utils/recordGuards');
 const { parseAmount, round2 } = require('../utils/amount');
 const { computeDiff, formatRupees, recordAuditLog } = require('../services/auditService');
+const { extractImportId, executeIdempotentBulkImport } = require('../services/accountImportService');
+const { buildAccountExpenseSheetWorkbook } = require('../services/accountExportService');
+const { buildPeriodLabel } = require('../utils/exportDates');
+const { buildReportFilename } = require('../utils/exportFilename');
 const { getEffectiveStatusAtDate } = require('../utils/employeeStatus');
 const {
   DEFAULT_ACCOUNT_MODES,
@@ -384,6 +388,189 @@ router.get('/:id/modes', async (req, res) => {
   }
 });
 
+// GET /api/accounts/:id/export — styled Expense Sheet Excel export (Accounts profile only)
+router.get('/:id/export', async (req, res) => {
+  const { id } = req.params;
+  const {
+    start = 'all',
+    end,
+    mode,
+    search,
+    sort = 'asc',
+    columns = '',
+    tz
+  } = req.query;
+
+  try {
+    const sortDir = String(sort).toLowerCase() === 'desc' ? 'desc' : 'asc';
+    const isModeFiltered = Boolean(
+      mode && String(mode).trim() !== '' && String(mode).trim().toUpperCase() !== 'ALL'
+    );
+
+    const { startDate, endDate } = buildUtcDateRange('custom', start, end);
+    const {
+      baseWhere,
+      periodWhere,
+      hasSubFilter,
+      filteredWhere
+    } = buildPassbookWhereClauses({
+      companyId: req.user.company_id,
+      accountId: id,
+      startDate,
+      endDate,
+      filters: { mode, search }
+    });
+
+    const selectedColumns = String(columns || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const companyPromise = prisma.company.findUnique({
+      where: { id: req.user.company_id },
+      select: { name: true }
+    });
+
+    let account;
+    let entries = [];
+    let summary = null;
+
+    if (isModeFiltered) {
+      const [foundAccount, rows] = await Promise.all([
+        prisma.employeeAccount.findFirst({
+          where: { id, company_id: req.user.company_id, is_active: true },
+          select: { id: true, name: true, opening_balance: true }
+        }),
+        prisma.employeeAccountEntry.findMany({
+          where: filteredWhere,
+          orderBy: [{ date: sortDir }, { created_at: sortDir }, { id: sortDir }]
+        })
+      ]);
+      account = foundAccount;
+      if (!account) {
+        return res.status(404).json({ error: 'Account not found' });
+      }
+      entries = buildModeFilteredRows({ rows, skip: 0 });
+    } else {
+      const [foundAccount, beforePeriodGroups, periodGroups, filteredGroups, allRows] = await Promise.all([
+        prisma.employeeAccount.findFirst({
+          where: { id, company_id: req.user.company_id, is_active: true },
+          select: { id: true, name: true, opening_balance: true }
+        }),
+        startDate
+          ? prisma.employeeAccountEntry.groupBy({
+              by: ['entry_type'],
+              where: { ...baseWhere, date: { lt: startDate } },
+              _sum: { amount: true }
+            })
+          : Promise.resolve([]),
+        prisma.employeeAccountEntry.groupBy({
+          by: ['entry_type'],
+          where: periodWhere,
+          _sum: { amount: true },
+          _count: { _all: true }
+        }),
+        hasSubFilter
+          ? prisma.employeeAccountEntry.groupBy({
+              by: ['entry_type'],
+              where: filteredWhere,
+              _sum: { amount: true },
+              _count: { _all: true }
+            })
+          : Promise.resolve(null),
+        prisma.employeeAccountEntry.findMany({
+          where: filteredWhere,
+          orderBy: [{ date: sortDir }, { created_at: sortDir }, { id: sortDir }]
+        })
+      ]);
+
+      account = foundAccount;
+      if (!account) {
+        return res.status(404).json({ error: 'Account not found' });
+      }
+
+      const accountOpeningBalance = round2(account.opening_balance || 0);
+      const beforeTotals = extractCreditDebitTotals(beforePeriodGroups);
+      const periodOpeningBalance = round2(accountOpeningBalance + beforeTotals.credit - beforeTotals.debit);
+      const periodTotals = extractCreditDebitTotals(periodGroups);
+      const periodClosingBalance = round2(periodOpeningBalance + periodTotals.credit - periodTotals.debit);
+      const filteredTotals = hasSubFilter
+        ? extractCreditDebitTotals(filteredGroups || [])
+        : periodTotals;
+
+      const pageOpeningBalance = hasSubFilter ? accountOpeningBalance : periodOpeningBalance;
+      entries = buildPassbookPageRows({
+        rows: allRows,
+        pageOpeningBalance,
+        sort: sortDir,
+        skip: 0,
+        totalCount: filteredTotals.count
+      });
+
+      summary = {
+        accountOpeningBalance,
+        openingBalance: periodOpeningBalance,
+        totalCredit: hasSubFilter ? filteredTotals.credit : periodTotals.credit,
+        totalDebit: hasSubFilter ? filteredTotals.debit : periodTotals.debit,
+        netChange: hasSubFilter
+          ? round2(filteredTotals.credit - filteredTotals.debit)
+          : round2(periodTotals.credit - periodTotals.debit),
+        closingBalance: periodClosingBalance,
+        count: filteredTotals.count
+      };
+    }
+
+    if (entries.length === 0) {
+      return res.status(400).json({ error: 'No entries available to export.' });
+    }
+
+    const company = await companyPromise;
+    const basePeriodLabel = buildPeriodLabel(
+      String(start || 'all'),
+      startDate ? formatDateOnlyYmd(startDate) : null,
+      endDate ? formatDateOnlyYmd(endDate) : null,
+      tz
+    );
+    const modeDisplay = isModeFiltered
+      ? (String(mode).trim() === '__UNSPECIFIED__' ? 'Unspecified' : String(mode).trim())
+      : null;
+    const periodLabel = modeDisplay ? `${basePeriodLabel} · Mode: ${modeDisplay}` : basePeriodLabel;
+
+    const workbook = await buildAccountExpenseSheetWorkbook({
+      companyName: company?.name || 'FactoryLedger',
+      accountName: account.name,
+      periodLabel,
+      entries,
+      summary,
+      selectedColumns: selectedColumns.length > 0 ? selectedColumns : null,
+      omitBalancesAndTotals: isModeFiltered,
+      hasSubFilter,
+      isFilteredPeriod: Boolean(startDate || endDate)
+    });
+
+    const filename = buildReportFilename({
+      reportName: 'Expense-Sheet',
+      partyName: account.name,
+      startDate: startDate ? formatDateOnlyYmd(startDate) : null,
+      endDate: endDate ? formatDateOnlyYmd(endDate) : null,
+      fallbackDates: entries.map((e) => formatDateOnlyYmd(e.date)),
+      extension: 'xlsx'
+    });
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(Buffer.from(buffer));
+  } catch (error) {
+    if (handleDateRangeError(res, error)) return;
+    console.error('Failed to export account expense sheet', error);
+    res.status(500).json({ error: 'Failed to export Excel' });
+  }
+});
+
 // GET /api/accounts/:id — paginated account passbook with DB-computed balances & aggregates
 router.get('/:id', async (req, res) => {
   const { id } = req.params;
@@ -675,6 +862,12 @@ router.post('/:id/entries/bulk', async (req, res) => {
   const { id } = req.params;
   const { entries } = req.body;
   try {
+    const importIdResult = extractImportId(req);
+    if (importIdResult.error) {
+      return res.status(400).json({ error: importIdResult.error });
+    }
+    const importId = importIdResult.importId;
+
     const account = await prisma.employeeAccount.findFirst({
       where: { id, company_id: req.user.company_id, is_active: true }
     });
@@ -752,24 +945,29 @@ router.post('/:id/entries/bulk', async (req, res) => {
       });
     }
 
-    const result = await prisma.$transaction(async (tx) => {
-      return tx.employeeAccountEntry.createMany({
-        data: prepared
-      });
-    });
-
-    await recordAuditLog({
-      req,
-      action: 'CREATE',
-      entityType: 'ACCOUNT',
-      entityId: id,
-      summary: `Imported ${result.count} entries into account "${account.name}" (Credit ${formatRupees(totalCredit)}, Debit ${formatRupees(totalDebit)})`
-    });
-
-    res.status(201).json({
-      importedCount: result.count,
+    const outcome = await executeIdempotentBulkImport(prisma, {
+      companyId: req.user.company_id,
+      accountId: id,
+      importId,
+      prepared,
       totalCredit,
       totalDebit
+    });
+
+    if (!outcome.duplicate) {
+      await recordAuditLog({
+        req,
+        action: 'CREATE',
+        entityType: 'ACCOUNT',
+        entityId: id,
+        summary: `Imported ${outcome.importedCount} entries into account "${account.name}" (Credit ${formatRupees(outcome.totalCredit)}, Debit ${formatRupees(outcome.totalDebit)})`
+      });
+    }
+
+    res.status(201).json({
+      importedCount: outcome.importedCount,
+      totalCredit: outcome.totalCredit,
+      totalDebit: outcome.totalDebit
     });
   } catch (error) {
     console.error('Failed to bulk import account entries', error);
