@@ -58,10 +58,6 @@ function assembleClientSummaries(clients = [], saleGroups = [], paymentRows = []
     );
     const total_pending = Math.max(0, net_balance);
     const advance_balance = Math.max(0, round2(-net_balance));
-    const allocatable_unallocated = Math.max(
-      0,
-      round2(unallocated_payments - Math.max(0, round2(total_refunded - saleAgg.credit_notes_total)))
-    );
 
     return {
       ...client,
@@ -69,8 +65,7 @@ function assembleClientSummaries(clients = [], saleGroups = [], paymentRows = []
       total_received,
       total_refunded,
       total_pending,
-      advance_balance,
-      _hasUnallocatedWithPending: saleAgg.invoice_pending > 0.001 && allocatable_unallocated > 0.001
+      advance_balance
     };
   });
 }
@@ -133,10 +128,6 @@ function assembleVendorSummaries(vendors = [], purchaseGroups = [], paymentRows 
     );
     const total_pending = Math.max(0, net_balance);
     const advance_balance = Math.max(0, round2(-net_balance));
-    const allocatable_unallocated = Math.max(
-      0,
-      round2(unallocated_payments - Math.max(0, round2(total_refunded - purchaseAgg.debit_notes_total)))
-    );
 
     return {
       ...vendor,
@@ -144,8 +135,7 @@ function assembleVendorSummaries(vendors = [], purchaseGroups = [], paymentRows 
       total_paid_amount,
       total_refunded,
       total_pending,
-      advance_balance,
-      _hasUnallocatedWithPending: purchaseAgg.invoice_pending > 0.001 && allocatable_unallocated > 0.001
+      advance_balance
     };
   });
 }

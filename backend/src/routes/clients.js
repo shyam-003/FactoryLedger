@@ -5,7 +5,6 @@ const { auth } = require('../middleware/auth');
 const { buildDateRange, handleDateRangeError } = require('../utils/dateFilter');
 const { requireOwner, sameOptionalText, sameText } = require('../utils/recordGuards');
 const { generateCustomerStatement } = require('../services/statementService');
-const { reallocateClientUnallocatedPayments } = require('../services/allocationService');
 const { buildReportFilename } = require('../utils/exportFilename');
 const { buildPeriodLabel } = require('../utils/exportDates');
 const logger = require('../utils/logger');
@@ -37,21 +36,7 @@ router.get('/', async (req, res) => {
   if (error) return res.status(400).json({ error });
 
   try {
-    let enhancedClients = await getClientListWithSummaries(prisma, req.user.company_id);
-
-    // Heal any client that has both unallocated payment credit and pending invoices
-    const clientsNeedingRealloc = enhancedClients.filter(c => c._hasUnallocatedWithPending);
-    if (clientsNeedingRealloc.length > 0) {
-      for (const c of clientsNeedingRealloc) {
-        await reallocateClientUnallocatedPayments(prisma, {
-          company_id: req.user.company_id,
-          client_id: c.id
-        });
-      }
-      enhancedClients = await getClientListWithSummaries(prisma, req.user.company_id);
-    }
-
-    const cleanClients = enhancedClients.map(({ _hasUnallocatedWithPending, ...c }) => c);
+    const cleanClients = await getClientListWithSummaries(prisma, req.user.company_id);
 
     if (!pagination && !fetchAll) {
       return res.json(cleanClients);
@@ -82,12 +67,6 @@ router.get('/:id', async (req, res) => {
   try {
     const { start, end } = req.query;
     const { startDate, endDate } = buildDateRange('custom', start, end);
-
-    // Ensure any unallocated/freed payments are applied FIFO to pending invoices
-    await reallocateClientUnallocatedPayments(prisma, {
-      company_id: req.user.company_id,
-      client_id: id
-    });
 
     const dateFilter = {};
     if (startDate) dateFilter.gte = startDate;

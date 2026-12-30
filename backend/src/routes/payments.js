@@ -255,11 +255,31 @@ router.delete('/:id', async (req, res) => {
     if (!payment) return res.status(404).json({ error: 'Payment record not found' });
 
     await prisma.$transaction(async (tx) => {
-      // Revert allocated sales amounts
-      for (const alloc of payment.allocations) {
-        const sale = await tx.sale.findUnique({ where: { id: alloc.sale_id } });
+      // Revert allocated sales amounts (including legacy direct-linked sale_id payments)
+      if (payment.allocations.length > 0) {
+        for (const alloc of payment.allocations) {
+          const sale = await tx.sale.findUnique({ where: { id: alloc.sale_id } });
+          if (sale) {
+            const newReceived = Math.max(0, round2(sale.received_amount - alloc.allocated_amount));
+            const newPending = Math.max(0, round2(sale.total_amount - newReceived));
+            let newStatus = 'PENDING';
+            if (newPending <= AMOUNT_EPSILON) newStatus = 'PAID';
+            else if (newReceived > AMOUNT_EPSILON) newStatus = 'PARTIAL';
+
+            await tx.sale.update({
+              where: { id: sale.id },
+              data: {
+                received_amount: newReceived,
+                pending_amount: newPending,
+                status: newStatus
+              }
+            });
+          }
+        }
+      } else if (payment.sale_id) {
+        const sale = await tx.sale.findUnique({ where: { id: payment.sale_id } });
         if (sale) {
-          const newReceived = Math.max(0, round2(sale.received_amount - alloc.allocated_amount));
+          const newReceived = Math.max(0, round2(sale.received_amount - payment.amount));
           const newPending = Math.max(0, round2(sale.total_amount - newReceived));
           let newStatus = 'PENDING';
           if (newPending <= AMOUNT_EPSILON) newStatus = 'PAID';

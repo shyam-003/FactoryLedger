@@ -6,10 +6,6 @@ const { AMOUNT_EPSILON, hasAtMostTwoDecimals, parseAmount, round2 } = require('.
 const { parseValidatedDate, requireNotFutureDate, startOfDay } = require('../utils/recordGuards');
 const {
   AllocationError,
-  getPendingPurchases,
-  getPendingSales,
-  planFifoAllocation,
-  planVendorFifoAllocation,
   recalculatePurchaseTotals,
   recalculateSaleTotals,
   receivePayment,
@@ -485,6 +481,12 @@ async function deleteBankBookEntryInTx(tx, company_id, source, id) {
     await tx.ledgerEntry.deleteMany({
       where: { company_id, reference_type: { in: ['CustomerPayment', 'Payment'] }, reference_id: id }
     });
+    if (payment.client_id) {
+      await reallocateClientUnallocatedPayments(tx, {
+        company_id,
+        client_id: payment.client_id
+      });
+    }
     return 'Client payment deleted and balances reverted';
   }
 
@@ -521,6 +523,12 @@ async function deleteBankBookEntryInTx(tx, company_id, source, id) {
     await tx.ledgerEntry.deleteMany({
       where: { company_id, reference_type: 'VendorPayment', reference_id: id }
     });
+    if (payment.vendor_id) {
+      await reallocateVendorUnallocatedPayments(tx, {
+        company_id,
+        vendor_id: payment.vendor_id
+      });
+    }
     return 'Vendor payment deleted and balances reverted';
   }
 
@@ -986,22 +994,17 @@ router.put('/entries/:source/:id', async (req, res) => {
             }
           });
 
-          const pendingSales = await getPendingSales(tx, {
-            company_id: req.user.company_id,
-            client_id: nextClientId
-          });
-          const { allocations } = planFifoAllocation(pendingSales, amountResult.value);
-          if (allocations.length > 0) {
-            await tx.paymentAllocation.createMany({
-              data: allocations.map(a => ({
-                payment_id: id,
-                sale_id: a.sale_id,
-                allocated_amount: a.allocated_amount
-              }))
+          if (existing.client_id && existing.client_id !== nextClientId) {
+            await reallocateClientUnallocatedPayments(tx, {
+              company_id: req.user.company_id,
+              client_id: existing.client_id
             });
-            for (const a of allocations) {
-              await recalculateSaleTotals(tx, a.sale_id);
-            }
+          }
+          if (nextClientId) {
+            await reallocateClientUnallocatedPayments(tx, {
+              company_id: req.user.company_id,
+              client_id: nextClientId
+            });
           }
 
           await tx.ledgerEntry.updateMany({
@@ -1089,12 +1092,6 @@ router.put('/entries/:source/:id', async (req, res) => {
             }
           }
 
-          const pendingPurchases = await getPendingPurchases(tx, {
-            company_id: req.user.company_id,
-            vendor_id: nextVendorId
-          });
-          const { allocations } = planVendorFifoAllocation(pendingPurchases, amountResult.value);
-
           const pay = await tx.vendorPayment.update({
             where: { id },
             data: {
@@ -1107,17 +1104,17 @@ router.put('/entries/:source/:id', async (req, res) => {
             }
           });
 
-          if (allocations.length > 0) {
-            await tx.vendorPaymentAllocation.createMany({
-              data: allocations.map(a => ({
-                payment_id: id,
-                purchase_id: a.purchase_id,
-                allocated_amount: a.allocated_amount
-              }))
+          if (existing.vendor_id && existing.vendor_id !== nextVendorId) {
+            await reallocateVendorUnallocatedPayments(tx, {
+              company_id: req.user.company_id,
+              vendor_id: existing.vendor_id
             });
-            for (const a of allocations) {
-              await recalculatePurchaseTotals(tx, a.purchase_id);
-            }
+          }
+          if (nextVendorId) {
+            await reallocateVendorUnallocatedPayments(tx, {
+              company_id: req.user.company_id,
+              vendor_id: nextVendorId
+            });
           }
 
           await tx.ledgerEntry.updateMany({

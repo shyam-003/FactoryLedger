@@ -269,13 +269,12 @@ router.post('/', async (req, res) => {
         }, tx);
       }
 
-      if (!isCreditNote) {
-        // Automatically apply any existing unallocated advance credit to pending sales (including this new one)
-        await reallocateClientUnallocatedPayments(tx, {
-          company_id: req.user.company_id,
-          client_id
-        });
-      }
+      // Automatically apply any existing unallocated advance credit to pending sales
+      // (also runs for credit notes, since raising a credit note reduces any prior refund offset)
+      await reallocateClientUnallocatedPayments(tx, {
+        company_id: req.user.company_id,
+        client_id
+      });
 
       return tx.sale.findUnique({ where: { id: newSale.id } });
     });
@@ -519,7 +518,7 @@ router.put('/:id', async (req, res) => {
           sale_id: id,
           newTotal
         });
-      } else if (!isCreditNote && newPending > AMOUNT_EPSILON) {
+      } else if (isCreditNote || newPending > AMOUNT_EPSILON) {
         await reallocateClientUnallocatedPayments(tx, {
           company_id: req.user.company_id,
           client_id: sale.client_id

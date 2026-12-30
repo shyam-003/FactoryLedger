@@ -5,7 +5,6 @@ const { auth } = require('../middleware/auth');
 const { buildDateRange, handleDateRangeError } = require('../utils/dateFilter');
 const { requireOwner, sameOptionalText, sameText } = require('../utils/recordGuards');
 const { generateVendorStatement } = require('../services/statementService');
-const { reallocateVendorUnallocatedPayments } = require('../services/allocationService');
 const { buildReportFilename } = require('../utils/exportFilename');
 const { buildPeriodLabel } = require('../utils/exportDates');
 const logger = require('../utils/logger');
@@ -37,21 +36,7 @@ router.get('/', async (req, res) => {
   if (error) return res.status(400).json({ error });
 
   try {
-    let enhancedVendors = await getVendorListWithSummaries(prisma, req.user.company_id);
-
-    // Auto-heal any vendor that has both unallocated payment balance and pending purchases
-    const vendorsNeedingRealloc = enhancedVendors.filter(v => v._hasUnallocatedWithPending);
-    if (vendorsNeedingRealloc.length > 0) {
-      for (const v of vendorsNeedingRealloc) {
-        await reallocateVendorUnallocatedPayments(prisma, {
-          company_id: req.user.company_id,
-          vendor_id: v.id
-        });
-      }
-      enhancedVendors = await getVendorListWithSummaries(prisma, req.user.company_id);
-    }
-
-    const cleanVendors = enhancedVendors.map(({ _hasUnallocatedWithPending, ...v }) => v);
+    const cleanVendors = await getVendorListWithSummaries(prisma, req.user.company_id);
 
     if (!pagination && !fetchAll) {
       return res.json(cleanVendors);
@@ -82,12 +67,6 @@ router.get('/:id', async (req, res) => {
   try {
     const { start, end } = req.query;
     const { startDate, endDate } = buildDateRange('custom', start, end);
-
-    // Ensure any unallocated/freed vendor payments are applied FIFO to pending purchases
-    await reallocateVendorUnallocatedPayments(prisma, {
-      company_id: req.user.company_id,
-      vendor_id: id
-    });
 
     const dateFilter = {};
     if (startDate) dateFilter.gte = startDate;

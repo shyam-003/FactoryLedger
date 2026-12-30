@@ -53,72 +53,78 @@ describe('partySummaryService', () => {
       const res = assembleClientSummaries(clients, saleGroups, paymentRows);
       const byId = Object.fromEntries(res.map((c) => [c.id, c]));
 
-      expect(byId['c-advance']).toMatchObject({
+      expect(byId['c-advance']).toEqual({
+        id: 'c-advance',
+        name: 'Advance Only',
         total_work_value: 0,
         total_received: 7500,
         total_refunded: 0,
         total_pending: 0,
-        advance_balance: 7500,
-        _hasUnallocatedWithPending: false
+        advance_balance: 7500
       });
 
       // work = 10000 - 1500 = 8500; received = 6000 + 1000 = 7000; net = 4000 - 1500 - 1000 = 1500
-      expect(byId['c-partial']).toMatchObject({
+      expect(byId['c-partial']).toEqual({
+        id: 'c-partial',
+        name: 'Partly Allocated + Credit Note',
         total_work_value: 8500,
         total_received: 7000,
         total_refunded: 0,
         total_pending: 1500,
-        advance_balance: 0,
-        _hasUnallocatedWithPending: true
+        advance_balance: 0
       });
 
       // work = 5000; received = 5000 + 3000 - 2000 = 6000; net = 0 - 3000 + 2000 = -1000 -> advance 1000
-      expect(byId['c-refund']).toMatchObject({
+      expect(byId['c-refund']).toEqual({
+        id: 'c-refund',
+        name: 'Refunded Advance',
         total_work_value: 5000,
         total_received: 6000,
         total_refunded: 2000,
         total_pending: 0,
-        advance_balance: 1000,
-        _hasUnallocatedWithPending: false
+        advance_balance: 1000
       });
 
-      expect(byId['c-legacy']).toMatchObject({
+      expect(byId['c-legacy']).toEqual({
+        id: 'c-legacy',
+        name: 'Legacy Paid Direct',
         total_work_value: 8000,
         total_received: 8000,
         total_refunded: 0,
         total_pending: 0,
-        advance_balance: 0,
-        _hasUnallocatedWithPending: false
+        advance_balance: 0
       });
 
-      expect(byId['c-empty']).toMatchObject({
+      expect(byId['c-empty']).toEqual({
+        id: 'c-empty',
+        name: 'No Records',
         total_work_value: 0,
         total_received: 0,
         total_refunded: 0,
         total_pending: 0,
-        advance_balance: 0,
-        _hasUnallocatedWithPending: false
+        advance_balance: 0
       });
     });
 
-    test('handles deleted-invoice freed payment (unallocated) and refunded excess without flagging false reallocation', () => {
+    test('handles deleted-invoice freed payment (unallocated) and refunded excess', () => {
       const clients = [{ id: 'c1', name: 'Deleted Invoice + Refund' }];
       const saleGroups = [
         { client_id: 'c1', document_type: 'INVOICE', _sum: { total_amount: 4000, received_amount: 0, pending_amount: 4000 } }
       ];
-      // Payment of 3000 whose allocated sale was deleted -> 3000 unallocated; refunded 3000 -> 0 allocatable
+      // Payment of 3000 whose allocated sale was deleted -> 3000 unallocated; refunded 3000
       const paymentRows = [
         { client_id: 'c1', total_refunded: 3000, unallocated_payments: 3000 }
       ];
 
       const [c1] = assembleClientSummaries(clients, saleGroups, paymentRows);
-      expect(c1).toMatchObject({
+      expect(c1).toEqual({
+        id: 'c1',
+        name: 'Deleted Invoice + Refund',
         total_work_value: 4000,
         total_received: 0,
         total_refunded: 3000,
         total_pending: 4000,
-        advance_balance: 0,
-        _hasUnallocatedWithPending: false
+        advance_balance: 0
       });
     });
   });
@@ -160,31 +166,34 @@ describe('partySummaryService', () => {
       // purchased = 20000 - 2000 - 1000 = 17000
       // paid = 12000 + 1500 - 500 = 13000
       // net = 8000 - 3000 - 1500 + 500 = 4000
-      expect(byId['v-notes']).toMatchObject({
+      expect(byId['v-notes']).toEqual({
+        id: 'v-notes',
+        name: 'Notes Vendor',
         total_purchased_amount: 17000,
         total_paid_amount: 13000,
         total_refunded: 500,
         total_pending: 4000,
-        advance_balance: 0,
-        _hasUnallocatedWithPending: true
+        advance_balance: 0
       });
 
-      expect(byId['v-advance']).toMatchObject({
+      expect(byId['v-advance']).toEqual({
+        id: 'v-advance',
+        name: 'Advance Vendor',
         total_purchased_amount: 0,
         total_paid_amount: 4200,
         total_refunded: 0,
         total_pending: 0,
-        advance_balance: 4200,
-        _hasUnallocatedWithPending: false
+        advance_balance: 4200
       });
 
-      expect(byId['v-empty']).toMatchObject({
+      expect(byId['v-empty']).toEqual({
+        id: 'v-empty',
+        name: 'Empty Vendor',
         total_purchased_amount: 0,
         total_paid_amount: 0,
         total_refunded: 0,
         total_pending: 0,
-        advance_balance: 0,
-        _hasUnallocatedWithPending: false
+        advance_balance: 0
       });
     });
   });

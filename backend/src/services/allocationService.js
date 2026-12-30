@@ -256,9 +256,14 @@ async function receivePayment(params, existingTx = null) {
       });
     }
 
-    const updatedSales = [];
+    const updatedSalesById = new Map();
     for (const a of plan) {
-      updatedSales.push(await recalculateSaleTotals(tx, a.sale_id));
+      const updated = await recalculateSaleTotals(tx, a.sale_id);
+      updatedSalesById.set(updated.id, updated);
+    }
+
+    if (mode === 'manual' && unallocated > EPSILON) {
+      await reallocateClientUnallocatedPayments(tx, { company_id, client_id });
     }
 
     await createIncomeEntry(tx, {
@@ -271,14 +276,24 @@ async function receivePayment(params, existingTx = null) {
       transaction_date: paymentDate
     });
 
-    const allocations = plan.length > 0
-      ? await tx.paymentAllocation.findMany({
-          where: { payment_id: payment.id },
-          include: { sale: { select: { work_description: true, status: true, pending_amount: true } } }
-        })
-      : [];
+    const allocations = await tx.paymentAllocation.findMany({
+      where: { payment_id: payment.id },
+      include: { sale: { select: { work_description: true, status: true, pending_amount: true } } }
+    });
 
-    return { payment, allocations, unallocated, updatedSales };
+    const finalAllocated = round2(allocations.reduce((sum, a) => sum + (a.allocated_amount || 0), 0));
+    unallocated = Math.max(0, round2(amount - finalAllocated));
+
+    if (mode === 'manual' && allocations.length > 0) {
+      for (const a of allocations) {
+        if (!updatedSalesById.has(a.sale_id)) {
+          const saleRow = await tx.sale.findUnique({ where: { id: a.sale_id } });
+          if (saleRow) updatedSalesById.set(saleRow.id, saleRow);
+        }
+      }
+    }
+
+    return { payment, allocations, unallocated, updatedSales: Array.from(updatedSalesById.values()) };
   };
 
   return existingTx ? run(existingTx) : prisma.$transaction(run);
@@ -491,9 +506,14 @@ async function recordVendorPayment(params, existingTx = null) {
       });
     }
 
-    const updatedPurchases = [];
+    const updatedPurchasesById = new Map();
     for (const a of plan) {
-      updatedPurchases.push(await recalculatePurchaseTotals(tx, a.purchase_id));
+      const updated = await recalculatePurchaseTotals(tx, a.purchase_id);
+      updatedPurchasesById.set(updated.id, updated);
+    }
+
+    if (mode === 'manual' && unallocated > EPSILON) {
+      await reallocateVendorUnallocatedPayments(tx, { company_id, vendor_id });
     }
 
     await createOutgoingEntry(tx, {
@@ -511,7 +531,19 @@ async function recordVendorPayment(params, existingTx = null) {
       include: { purchase: { select: { description: true, status: true, pending_amount: true } } }
     });
 
-    return { payment, allocations, updatedPurchases, unallocated };
+    const finalAllocated = round2(allocations.reduce((sum, a) => sum + (a.allocated_amount || 0), 0));
+    unallocated = Math.max(0, round2(amount - finalAllocated));
+
+    if (mode === 'manual' && allocations.length > 0) {
+      for (const a of allocations) {
+        if (!updatedPurchasesById.has(a.purchase_id)) {
+          const purRow = await tx.purchase.findUnique({ where: { id: a.purchase_id } });
+          if (purRow) updatedPurchasesById.set(purRow.id, purRow);
+        }
+      }
+    }
+
+    return { payment, allocations, updatedPurchases: Array.from(updatedPurchasesById.values()), unallocated };
   };
 
   return existingTx ? run(existingTx) : prisma.$transaction(run);
@@ -1055,6 +1087,250 @@ async function getVendorAccountBalances(db, { company_id, vendor_id }) {
   };
 }
 
+/**
+ * Read-only dry-run planner matching reallocateClientUnallocatedPayments() exactly.
+ * Performs zero database writes and returns every change that would be made.
+ */
+async function previewClientReallocation(db, { company_id, client_id }) {
+  const [payments, pendingSalesRaw] = await Promise.all([
+    db.payment.findMany({
+      where: {
+        client_id,
+        OR: [{ company_id }, { client: { company_id } }]
+      },
+      orderBy: [{ payment_date: 'asc' }, { created_at: 'asc' }],
+      include: {
+        allocations: {
+          include: { sale: { select: { is_active: true } } }
+        }
+      }
+    }),
+    db.sale.findMany({
+      where: {
+        company_id,
+        client_id,
+        is_active: true,
+        document_type: 'INVOICE',
+        pending_amount: { gt: EPSILON }
+      },
+      orderBy: [{ date: 'asc' }, { created_at: 'asc' }],
+      select: {
+        id: true,
+        invoice_number: true,
+        work_description: true,
+        date: true,
+        total_amount: true,
+        received_amount: true,
+        pending_amount: true,
+        status: true
+      }
+    })
+  ]);
+
+  const totalRefunded = round2(
+    payments
+      .filter((p) => p.transaction_type === 'REFUND')
+      .reduce((sum, p) => sum + (p.amount || 0), 0)
+  );
+  let remainingRefundOffset = 0;
+  if (totalRefunded > EPSILON) {
+    const creditNotesTotal =
+      db.sale && typeof db.sale.aggregate === 'function'
+        ? await getClientCreditNotesTotal(db, { company_id, client_id })
+        : 0;
+    remainingRefundOffset = Math.max(0, round2(totalRefunded - creditNotesTotal));
+  }
+
+  const pendingQueue = pendingSalesRaw.map((s) => ({ ...s }));
+  const inactiveAllocationsToDelete = [];
+  const plannedAllocations = [];
+  let totalReallocated = 0;
+
+  for (const p of payments) {
+    if (p.transaction_type === 'REFUND') continue;
+
+    for (const a of p.allocations || []) {
+      if (a.sale && a.sale.is_active === false) {
+        inactiveAllocationsToDelete.push({ allocation_id: a.id, payment_id: p.id, sale_id: a.sale_id });
+      }
+    }
+
+    const activeAllocations = (p.allocations || []).filter((a) => !a.sale || a.sale.is_active !== false);
+    if (activeAllocations.length === 0 && p.sale_id) continue;
+
+    const allocatedSum = round2(activeAllocations.reduce((s, a) => s + (a.allocated_amount || 0), 0));
+    const freeAmount = round2(p.amount - allocatedSum);
+    if (freeAmount <= EPSILON) continue;
+
+    const consumedByRefund = Math.min(freeAmount, remainingRefundOffset);
+    remainingRefundOffset = round2(remainingRefundOffset - consumedByRefund);
+    const allocatableAmount = round2(freeAmount - consumedByRefund);
+    if (allocatableAmount <= EPSILON) continue;
+
+    const openSales = pendingQueue.filter((s) => s.pending_amount > EPSILON);
+    if (openSales.length === 0) break;
+
+    const { allocations } = planFifoAllocation(openSales, allocatableAmount);
+    if (allocations.length === 0) continue;
+
+    const existingBySaleId = new Map(activeAllocations.map((a) => [a.sale_id, a]));
+    const saleById = new Map(pendingQueue.map((s) => [s.id, s]));
+
+    for (const a of allocations) {
+      const targetSale = saleById.get(a.sale_id);
+      const beforePending = round2(targetSale.pending_amount);
+      const afterReceived = round2(targetSale.received_amount + a.allocated_amount);
+      const afterPending = Math.max(0, round2(targetSale.total_amount - afterReceived));
+      const afterStatus = afterPending <= EPSILON ? 'PAID' : (afterReceived > EPSILON ? 'PARTIAL' : 'PENDING');
+
+      targetSale.received_amount = afterReceived;
+      targetSale.pending_amount = afterPending;
+      targetSale.status = afterStatus;
+
+      plannedAllocations.push({
+        payment_id: p.id,
+        sale_id: a.sale_id,
+        invoice_number: targetSale.invoice_number || null,
+        allocated_amount: a.allocated_amount,
+        action: existingBySaleId.has(a.sale_id) ? 'UPDATE' : 'CREATE',
+        before_pending: beforePending,
+        after_pending: afterPending,
+        after_status: afterStatus
+      });
+      totalReallocated = round2(totalReallocated + a.allocated_amount);
+    }
+  }
+
+  return {
+    totalReallocated,
+    inactiveAllocationsToDelete,
+    allocations: plannedAllocations,
+    hasChanges: totalReallocated > EPSILON || inactiveAllocationsToDelete.length > 0
+  };
+}
+
+/**
+ * Read-only dry-run planner matching reallocateVendorUnallocatedPayments() exactly.
+ * Performs zero database writes and returns every change that would be made.
+ */
+async function previewVendorReallocation(db, { company_id, vendor_id }) {
+  const [payments, pendingPurchasesRaw] = await Promise.all([
+    db.vendorPayment.findMany({
+      where: {
+        vendor_id,
+        OR: [{ company_id }, { vendor: { company_id } }]
+      },
+      orderBy: [{ payment_date: 'asc' }, { created_at: 'asc' }],
+      include: {
+        allocations: {
+          include: { purchase: { select: { is_active: true } } }
+        }
+      }
+    }),
+    db.purchase.findMany({
+      where: {
+        company_id,
+        vendor_id,
+        is_active: true,
+        document_type: 'INVOICE',
+        pending_amount: { gt: EPSILON }
+      },
+      orderBy: [{ date: 'asc' }, { created_at: 'asc' }],
+      select: {
+        id: true,
+        invoice_number: true,
+        description: true,
+        date: true,
+        total_amount: true,
+        paid_amount: true,
+        pending_amount: true,
+        status: true
+      }
+    })
+  ]);
+
+  const totalRefunded = round2(
+    payments
+      .filter((p) => p.transaction_type === 'REFUND')
+      .reduce((sum, p) => sum + (p.amount || 0), 0)
+  );
+  let remainingRefundOffset = 0;
+  if (totalRefunded > EPSILON) {
+    const debitNotesTotal =
+      db.purchase && typeof db.purchase.aggregate === 'function'
+        ? await getVendorCreditNotesTotal(db, { company_id, vendor_id })
+        : 0;
+    remainingRefundOffset = Math.max(0, round2(totalRefunded - debitNotesTotal));
+  }
+
+  const pendingQueue = pendingPurchasesRaw.map((p) => ({ ...p }));
+  const inactiveAllocationsToDelete = [];
+  const plannedAllocations = [];
+  let totalReallocated = 0;
+
+  for (const p of payments) {
+    if (p.transaction_type === 'REFUND') continue;
+
+    for (const a of p.allocations || []) {
+      if (a.purchase && a.purchase.is_active === false) {
+        inactiveAllocationsToDelete.push({ allocation_id: a.id, payment_id: p.id, purchase_id: a.purchase_id });
+      }
+    }
+
+    const activeAllocations = (p.allocations || []).filter((a) => !a.purchase || a.purchase.is_active !== false);
+    if (activeAllocations.length === 0 && p.purchase_id) continue;
+
+    const allocatedSum = round2(activeAllocations.reduce((s, a) => s + (a.allocated_amount || 0), 0));
+    const freeAmount = round2(p.amount - allocatedSum);
+    if (freeAmount <= EPSILON) continue;
+
+    const consumedByRefund = Math.min(freeAmount, remainingRefundOffset);
+    remainingRefundOffset = round2(remainingRefundOffset - consumedByRefund);
+    const allocatableAmount = round2(freeAmount - consumedByRefund);
+    if (allocatableAmount <= EPSILON) continue;
+
+    const openPurchases = pendingQueue.filter((pur) => pur.pending_amount > EPSILON);
+    if (openPurchases.length === 0) break;
+
+    const { allocations } = planVendorFifoAllocation(openPurchases, allocatableAmount);
+    if (allocations.length === 0) continue;
+
+    const existingByPurchaseId = new Map(activeAllocations.map((a) => [a.purchase_id, a]));
+    const purchaseById = new Map(pendingQueue.map((pur) => [pur.id, pur]));
+
+    for (const a of allocations) {
+      const targetPurchase = purchaseById.get(a.purchase_id);
+      const beforePending = round2(targetPurchase.pending_amount);
+      const afterPaid = round2(targetPurchase.paid_amount + a.allocated_amount);
+      const afterPending = Math.max(0, round2(targetPurchase.total_amount - afterPaid));
+      const afterStatus = afterPending <= EPSILON ? 'PAID' : (afterPaid > EPSILON ? 'PARTIAL' : 'PENDING');
+
+      targetPurchase.paid_amount = afterPaid;
+      targetPurchase.pending_amount = afterPending;
+      targetPurchase.status = afterStatus;
+
+      plannedAllocations.push({
+        payment_id: p.id,
+        purchase_id: a.purchase_id,
+        invoice_number: targetPurchase.invoice_number || null,
+        allocated_amount: a.allocated_amount,
+        action: existingByPurchaseId.has(a.purchase_id) ? 'UPDATE' : 'CREATE',
+        before_pending: beforePending,
+        after_pending: afterPending,
+        after_status: afterStatus
+      });
+      totalReallocated = round2(totalReallocated + a.allocated_amount);
+    }
+  }
+
+  return {
+    totalReallocated,
+    inactiveAllocationsToDelete,
+    allocations: plannedAllocations,
+    hasChanges: totalReallocated > EPSILON || inactiveAllocationsToDelete.length > 0
+  };
+}
+
 module.exports = {
   AllocationError,
   planFifoAllocation,
@@ -1066,6 +1342,7 @@ module.exports = {
   receivePayment,
   recordClientRefund,
   reallocateClientUnallocatedPayments,
+  previewClientReallocation,
   trimSaleAllocationsToCap,
 
   planVendorFifoAllocation,
@@ -1077,5 +1354,6 @@ module.exports = {
   recordVendorPayment,
   recordVendorRefund,
   reallocateVendorUnallocatedPayments,
+  previewVendorReallocation,
   trimPurchaseAllocationsToCap
 };

@@ -269,12 +269,12 @@ router.post('/', async (req, res) => {
         }, tx);
       }
 
-      if (!isCreditNote) {
-        await reallocateVendorUnallocatedPayments(tx, {
-          company_id: req.user.company_id,
-          vendor_id
-        });
-      }
+      // Automatically apply any existing unallocated vendor advance credit to pending purchases
+      // (also runs for credit/debit notes, since raising a note reduces any prior refund offset)
+      await reallocateVendorUnallocatedPayments(tx, {
+        company_id: req.user.company_id,
+        vendor_id
+      });
 
       return tx.purchase.findUnique({ where: { id: newPurchase.id } });
     });
@@ -507,7 +507,7 @@ router.put('/:id', async (req, res) => {
           purchase_id: id,
           newTotal
         });
-      } else if (!isCreditNote && newPending > AMOUNT_EPSILON) {
+      } else if (isCreditNote || newPending > AMOUNT_EPSILON) {
         await reallocateVendorUnallocatedPayments(tx, {
           company_id: req.user.company_id,
           vendor_id: purchase.vendor_id
