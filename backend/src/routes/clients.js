@@ -13,6 +13,7 @@ const { round2 } = require('../utils/amount');
 const { sortInvoices } = require('../utils/invoiceSort');
 const { parseOptionalPagination } = require('../utils/pagination');
 const { DEFAULT_PARTY_PAGE_SIZE, buildPaginatedPartyResponse } = require('../services/partyListService');
+const { getClientListWithSummaries } = require('../services/partySummaryService');
 const { computeDiff, recordAuditLog } = require('../services/auditService');
 
 const CLIENT_AUDIT_FIELDS = [
@@ -36,91 +37,7 @@ router.get('/', async (req, res) => {
   if (error) return res.status(400).json({ error });
 
   try {
-    const loadClients = () =>
-      prisma.client.findMany({
-        where: { company_id: req.user.company_id, is_active: true },
-        orderBy: { created_at: 'desc' },
-        include: {
-          sales: {
-            where: { is_active: true },
-            select: {
-              document_type: true,
-              total_amount: true,
-              received_amount: true,
-              pending_amount: true
-            }
-          },
-          payments: {
-            select: {
-              transaction_type: true,
-              amount: true,
-              sale_id: true,
-              allocations: {
-                where: { sale: { is_active: true } },
-                select: { allocated_amount: true }
-              }
-            }
-          }
-        }
-      });
-
-    const summarizeClients = (list) =>
-      list.map(client => {
-        let total_work_value = 0;
-        let sales_received = 0;
-        let invoice_pending = 0;
-        let credit_notes_total = 0;
-        let unallocated_payments = 0;
-        let total_refunded = 0;
-
-        client.sales.forEach(sale => {
-          const isCN = sale.document_type === 'CREDIT_NOTE';
-          if (isCN) {
-            total_work_value = round2(total_work_value - sale.total_amount);
-            credit_notes_total = round2(credit_notes_total + sale.total_amount);
-          } else {
-            total_work_value = round2(total_work_value + sale.total_amount);
-            sales_received = round2(sales_received + sale.received_amount);
-            invoice_pending = round2(invoice_pending + sale.pending_amount);
-          }
-        });
-
-        (client.payments || []).forEach(p => {
-          if (p.transaction_type === 'REFUND') {
-            total_refunded = round2(total_refunded + (p.amount || 0));
-          } else if (p.allocations && p.allocations.length > 0) {
-            const allocated = round2(p.allocations.reduce((s, a) => s + (a.allocated_amount || 0), 0));
-            const excess = round2(p.amount - allocated);
-            if (excess > 0.001) unallocated_payments = round2(unallocated_payments + excess);
-          } else if (!p.sale_id) {
-            unallocated_payments = round2(unallocated_payments + (p.amount || 0));
-          }
-        });
-
-        const total_received = round2(sales_received + unallocated_payments - total_refunded);
-        const net_balance = round2(invoice_pending - credit_notes_total - unallocated_payments + total_refunded);
-        const total_pending = Math.max(0, net_balance);
-        const advance_balance = Math.max(0, round2(-net_balance));
-        const allocatable_unallocated = Math.max(
-          0,
-          round2(unallocated_payments - Math.max(0, round2(total_refunded - credit_notes_total)))
-        );
-
-        // Remove raw sales/payments from list payload to keep it small
-        const { sales, payments, ...clientData } = client;
-
-        return {
-          ...clientData,
-          total_work_value,
-          total_received,
-          total_refunded,
-          total_pending,
-          advance_balance,
-          _hasUnallocatedWithPending: invoice_pending > 0.001 && allocatable_unallocated > 0.001
-        };
-      });
-
-    let enhancedClients = summarizeClients(await loadClients());
+    let enhancedClients = await getClientListWithSummaries(prisma, req.user.company_id);
 
     // Heal any client that has both unallocated payment credit and pending invoices
     const clientsNeedingRealloc = enhancedClients.filter(c => c._hasUnallocatedWithPending);
@@ -131,7 +48,7 @@ router.get('/', async (req, res) => {
           client_id: c.id
         });
       }
-      enhancedClients = summarizeClients(await loadClients());
+      enhancedClients = await getClientListWithSummaries(prisma, req.user.company_id);
     }
 
     const cleanClients = enhancedClients.map(({ _hasUnallocatedWithPending, ...c }) => c);

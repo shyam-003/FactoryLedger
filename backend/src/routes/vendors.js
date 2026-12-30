@@ -13,6 +13,7 @@ const { round2 } = require('../utils/amount');
 const { sortInvoices } = require('../utils/invoiceSort');
 const { parseOptionalPagination } = require('../utils/pagination');
 const { DEFAULT_PARTY_PAGE_SIZE, buildPaginatedPartyResponse } = require('../services/partyListService');
+const { getVendorListWithSummaries } = require('../services/partySummaryService');
 const { computeDiff, recordAuditLog } = require('../services/auditService');
 
 const VENDOR_AUDIT_FIELDS = [
@@ -36,89 +37,7 @@ router.get('/', async (req, res) => {
   if (error) return res.status(400).json({ error });
 
   try {
-    const loadVendors = () =>
-      prisma.vendor.findMany({
-        where: { company_id: req.user.company_id, is_active: true },
-        orderBy: { created_at: 'desc' },
-        include: {
-          purchases: {
-            where: { is_active: true },
-            select: {
-              document_type: true,
-              total_amount: true,
-              paid_amount: true,
-              pending_amount: true
-            }
-          },
-          payments: {
-            select: {
-              transaction_type: true,
-              amount: true,
-              purchase_id: true,
-              allocations: {
-                where: { purchase: { is_active: true } },
-                select: { allocated_amount: true }
-              }
-            }
-          }
-        }
-      });
-
-    const summarizeVendors = (list) =>
-      list.map(vendor => {
-        let total_purchased_amount = 0;
-        let purchases_paid = 0;
-        let invoice_pending = 0;
-        let debit_notes_total = 0;
-        let unallocated_payments = 0;
-        let total_refunded = 0;
-
-        vendor.purchases.forEach(purchase => {
-          const isNote = purchase.document_type === 'DEBIT_NOTE' || purchase.document_type === 'CREDIT_NOTE';
-          if (isNote) {
-            total_purchased_amount = round2(total_purchased_amount - purchase.total_amount);
-            debit_notes_total = round2(debit_notes_total + purchase.total_amount);
-          } else {
-            total_purchased_amount = round2(total_purchased_amount + purchase.total_amount);
-            purchases_paid = round2(purchases_paid + purchase.paid_amount);
-            invoice_pending = round2(invoice_pending + purchase.pending_amount);
-          }
-        });
-
-        (vendor.payments || []).forEach(p => {
-          if (p.transaction_type === 'REFUND') {
-            total_refunded = round2(total_refunded + (p.amount || 0));
-          } else if (p.allocations && p.allocations.length > 0) {
-            const allocated = round2(p.allocations.reduce((s, a) => s + (a.allocated_amount || 0), 0));
-            const excess = round2(p.amount - allocated);
-            if (excess > 0.001) unallocated_payments = round2(unallocated_payments + excess);
-          } else if (!p.purchase_id) {
-            unallocated_payments = round2(unallocated_payments + (p.amount || 0));
-          }
-        });
-
-        const total_paid_amount = round2(purchases_paid + unallocated_payments - total_refunded);
-        const net_balance = round2(invoice_pending - debit_notes_total - unallocated_payments + total_refunded);
-        const total_pending = Math.max(0, net_balance);
-        const advance_balance = Math.max(0, round2(-net_balance));
-        const allocatable_unallocated = Math.max(
-          0,
-          round2(unallocated_payments - Math.max(0, round2(total_refunded - debit_notes_total)))
-        );
-        const { purchases, payments, ...vendorData } = vendor;
-
-        return {
-          ...vendorData,
-          total_purchased_amount,
-          total_paid_amount,
-          total_refunded,
-          total_pending,
-          advance_balance,
-          _hasUnallocatedWithPending: invoice_pending > 0.001 && allocatable_unallocated > 0.001
-        };
-      });
-
-    let enhancedVendors = summarizeVendors(await loadVendors());
+    let enhancedVendors = await getVendorListWithSummaries(prisma, req.user.company_id);
 
     // Auto-heal any vendor that has both unallocated payment balance and pending purchases
     const vendorsNeedingRealloc = enhancedVendors.filter(v => v._hasUnallocatedWithPending);
@@ -129,7 +48,7 @@ router.get('/', async (req, res) => {
           vendor_id: v.id
         });
       }
-      enhancedVendors = summarizeVendors(await loadVendors());
+      enhancedVendors = await getVendorListWithSummaries(prisma, req.user.company_id);
     }
 
     const cleanVendors = enhancedVendors.map(({ _hasUnallocatedWithPending, ...v }) => v);

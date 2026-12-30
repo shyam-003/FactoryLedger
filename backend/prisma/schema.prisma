@@ -148,6 +148,7 @@ model Sale {
   company          Company             @relation(fields: [company_id], references: [id], onDelete: Cascade)
 
   @@index([company_id, is_active, date])
+  @@index([client_id, is_active])
 }
 
 model Payment {
@@ -234,6 +235,7 @@ model Purchase {
   allocations      VendorPaymentAllocation[]
 
   @@index([company_id, is_active, date])
+  @@index([vendor_id, is_active])
 }
 
 model VendorPayment {
