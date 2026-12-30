@@ -28,6 +28,19 @@ import { Button } from '../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
 import api from '../lib/api';
 
+function getDuplicatePartyNames(items = []) {
+  const counts = new Map();
+  for (const item of items) {
+    const key = String(item?.name || '').trim().toLowerCase();
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const duplicates = new Set();
+  for (const [key, count] of counts.entries()) {
+    if (count > 1) duplicates.add(key);
+  }
+  return duplicates;
+}
+
 const CustomTooltip = ({ active, payload, label }) => {
   if (active && payload && payload.length) {
     const formattedLabel = (() => {
@@ -83,6 +96,11 @@ export default function Dashboard() {
   }
 
   if (!data) return null;
+
+  const topPendingCollections = (data.pending_collections || []).slice(0, 5);
+  const duplicateClientNames = getDuplicatePartyNames(topPendingCollections);
+  const topVendorDues = (data.vendor_dues || []).slice(0, 5);
+  const duplicateVendorNames = getDuplicatePartyNames(topVendorDues);
 
   return (
     <div className="space-y-6">
@@ -229,13 +247,22 @@ export default function Dashboard() {
 
               {/* Client List */}
               <div className="space-y-1 max-h-[160px] overflow-y-auto pr-1">
-                {data.pending_collections && data.pending_collections.length > 0 ? (
-                  data.pending_collections.slice(0, 5).map((client, idx) => (
-                    <div key={idx} className="flex items-center justify-between gap-2 py-2 px-2 -mx-2 rounded-lg hover:bg-muted/60 transition-colors border-b border-border last:border-0">
-                      <span className="text-sm font-medium text-foreground truncate max-w-[200px]">{client.name}</span>
-                      <span className="text-sm font-semibold text-orange-600 shrink-0">₹{client.amount.toLocaleString('en-IN')}</span>
-                    </div>
-                  ))
+                {topPendingCollections.length > 0 ? (
+                  topPendingCollections.map((client) => {
+                    const isDuplicate = duplicateClientNames.has(String(client.name || '').trim().toLowerCase());
+                    const shortId = client.id ? String(client.id).slice(0, 6) : '';
+                    return (
+                      <div key={client.id} className="flex items-center justify-between gap-2 py-2 px-2 -mx-2 rounded-lg hover:bg-muted/60 transition-colors border-b border-border last:border-0">
+                        <div className="flex items-center gap-1.5 min-w-0 max-w-[200px]">
+                          <span className="text-sm font-medium text-foreground truncate">{client.name}</span>
+                          {isDuplicate && shortId && (
+                            <span className="text-[11px] font-mono text-muted-foreground shrink-0">#{shortId}</span>
+                          )}
+                        </div>
+                        <span className="text-sm font-semibold text-orange-600 shrink-0">₹{client.amount.toLocaleString('en-IN')}</span>
+                      </div>
+                    );
+                  })
                 ) : (
                   <div className="text-center text-xs text-muted-foreground py-6">All client payments collected!</div>
                 )}
@@ -277,13 +304,22 @@ export default function Dashboard() {
 
               {/* Vendor List */}
               <div className="space-y-1 max-h-[160px] overflow-y-auto pr-1">
-                {data.vendor_dues && data.vendor_dues.length > 0 ? (
-                  data.vendor_dues.slice(0, 5).map((vendor, idx) => (
-                    <div key={idx} className="flex items-center justify-between gap-2 py-2 px-2 -mx-2 rounded-lg hover:bg-muted/60 transition-colors border-b border-border last:border-0">
-                      <span className="text-sm font-medium text-foreground truncate max-w-[200px]">{vendor.name}</span>
-                      <span className="text-sm font-semibold text-red-600 shrink-0">₹{vendor.amount.toLocaleString('en-IN')}</span>
-                    </div>
-                  ))
+                {topVendorDues.length > 0 ? (
+                  topVendorDues.map((vendor) => {
+                    const isDuplicate = duplicateVendorNames.has(String(vendor.name || '').trim().toLowerCase());
+                    const shortId = vendor.id ? String(vendor.id).slice(0, 6) : '';
+                    return (
+                      <div key={vendor.id} className="flex items-center justify-between gap-2 py-2 px-2 -mx-2 rounded-lg hover:bg-muted/60 transition-colors border-b border-border last:border-0">
+                        <div className="flex items-center gap-1.5 min-w-0 max-w-[200px]">
+                          <span className="text-sm font-medium text-foreground truncate">{vendor.name}</span>
+                          {isDuplicate && shortId && (
+                            <span className="text-[11px] font-mono text-muted-foreground shrink-0">#{shortId}</span>
+                          )}
+                        </div>
+                        <span className="text-sm font-semibold text-red-600 shrink-0">₹{vendor.amount.toLocaleString('en-IN')}</span>
+                      </div>
+                    );
+                  })
                 ) : (
                   <div className="text-center text-xs text-muted-foreground py-6">All supplier bills cleared!</div>
                 )}
