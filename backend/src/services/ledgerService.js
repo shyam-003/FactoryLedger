@@ -1,6 +1,7 @@
 const { PrismaClient } = require('@prisma/client');
 const { toDayKey } = require('../utils/invoiceSort');
 const { formatDateOnlyYmd, toUtcDateRangeFromIst } = require('../utils/dateFilter');
+const { paginateArray } = require('../utils/pagination');
 
 /**
  * Creates an INCOME ledger entry within a Prisma transaction.
@@ -602,9 +603,85 @@ async function getUnifiedDaybookEntries(prisma, { company_id, startDate, endDate
   return { entries: unified, summary };
 }
 
+function matchesDaybookTypeFilter(entry, typeFilter = 'ALL') {
+  const normalized = String(typeFilter || 'ALL').trim().toUpperCase();
+  if (!normalized || normalized === 'ALL') return true;
+  if (normalized === 'SALES') return entry.type === 'SALE';
+  if (normalized === 'PURCHASES') return entry.type === 'PURCHASE';
+  if (normalized === 'REFUNDS') {
+    return entry.type === 'CLIENT_REFUND' || entry.type === 'VENDOR_REFUND';
+  }
+  if (normalized === 'RECEIPTS') {
+    return (
+      entry.type === 'PAYMENT_IN' ||
+      entry.type === 'VENDOR_REFUND' ||
+      entry.type === 'MANUAL_IN'
+    );
+  }
+  if (normalized === 'PAYMENTS') {
+    return (
+      entry.type === 'PAYMENT_OUT' ||
+      entry.type === 'CLIENT_REFUND' ||
+      entry.type === 'EXPENSE' ||
+      entry.type === 'SALARY' ||
+      entry.type === 'MANUAL_OUT'
+    );
+  }
+  return true;
+}
+
+function filterDaybookEntries(entries = [], { type = 'ALL', search = '' } = {}) {
+  const normalizedType = String(type || 'ALL').trim().toUpperCase();
+  const trimmedSearch = typeof search === 'string' ? search.trim().toLowerCase() : '';
+  if ((!normalizedType || normalizedType === 'ALL') && !trimmedSearch) {
+    return entries;
+  }
+
+  return entries.filter((entry) => {
+    if (!matchesDaybookTypeFilter(entry, normalizedType)) return false;
+    if (trimmedSearch) {
+      return (
+        (entry.party || '').toLowerCase().includes(trimmedSearch) ||
+        (entry.reference || '').toLowerCase().includes(trimmedSearch) ||
+        (entry.description || '').toLowerCase().includes(trimmedSearch) ||
+        (entry.type_label || entry.type || '').toLowerCase().includes(trimmedSearch)
+      );
+    }
+    return true;
+  });
+}
+
+function paginateDaybookResult({ entries, summary }, { type = 'ALL', search = '', pagination = null } = {}) {
+  const filtered = filterDaybookEntries(entries, { type, search });
+  if (!pagination) {
+    return { entries: filtered, summary };
+  }
+
+  const normalizedType = String(type || 'ALL').trim().toUpperCase();
+  const trimmedSearch = typeof search === 'string' ? search.trim() : '';
+  const isUnfiltered = (!normalizedType || normalizedType === 'ALL') && !trimmedSearch;
+
+  const { items, skip, pagination: pageMeta } = paginateArray(filtered, pagination);
+  const pageOpeningBalance = isUnfiltered
+    ? (skip === 0 ? round2(summary?.openingBalance || 0) : round2(filtered[skip - 1]?.balance ?? summary?.openingBalance ?? 0))
+    : null;
+
+  return {
+    entries: items,
+    summary,
+    pagination: {
+      ...pageMeta,
+      pageOpeningBalance
+    }
+  };
+}
+
 module.exports = {
   createIncomeEntry,
   createOutgoingEntry,
-  getUnifiedDaybookEntries
+  getUnifiedDaybookEntries,
+  matchesDaybookTypeFilter,
+  filterDaybookEntries,
+  paginateDaybookResult
 };
 

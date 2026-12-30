@@ -1,4 +1,3 @@
-import { format } from 'date-fns';
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -10,11 +9,12 @@ import {
   Trash2,
   Wallet
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useConfirm } from '../../components/ConfirmDialog';
 import DateRangeFilter, { DEFAULT_DATE_FILTER } from '../../components/DateRangeFilter';
 import ExportStatementDialog from '../../components/ExportStatementDialog';
+import Pagination from '../../components/Pagination';
 import PartyCombobox from '../../components/PartyCombobox';
 import SummaryCard from '../../components/SummaryCard';
 import { Button } from '../../components/ui/Button';
@@ -100,6 +100,8 @@ const createInitialEntryForm = (defaultDate) => ({
   notes: ''
 });
 
+const DEFAULT_PAGE_SIZE = 50;
+
 export default function BankBook() {
   const confirm = useConfirm();
   const [entries, setEntries] = useState([]);
@@ -112,14 +114,28 @@ export default function BankBook() {
     closingBalance: 0,
     count: 0
   });
+  const [pagination, setPagination] = useState({
+    page: 1,
+    pageSize: DEFAULT_PAGE_SIZE,
+    totalCount: 0,
+    totalPages: 1,
+    hasPrevPage: false,
+    hasNextPage: false
+  });
+  const [page, setPage] = useState(1);
+  const [personalOutCategories, setPersonalOutCategories] = useState([]);
   const [clients, setClients] = useState([]);
   const [vendors, setVendors] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [expenseCategories, setExpenseCategories] = useState(EXPENSE_CATEGORIES);
   const [loading, setLoading] = useState(true);
+  const [fetchingPage, setFetchingPage] = useState(false);
   const [filter, setFilter] = useState(DEFAULT_DATE_FILTER);
   const [sourceFilter, setSourceFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const prevDebouncedSearchRef = useRef('');
+  const requestIdRef = useRef(0);
 
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -145,48 +161,35 @@ export default function BankBook() {
   const personalOutCategoryItems = useMemo(() => {
     const merged = [...OTHER_OUT_CATEGORIES];
     const seen = new Set(merged.map((c) => c.toLowerCase()));
-    for (const entry of entries) {
-      if (entry.source === 'BANK_TX' && entry.debit != null) {
-        const cat = (entry.category || '').trim();
-        if (cat && !seen.has(cat.toLowerCase())) {
-          seen.add(cat.toLowerCase());
-          merged.push(cat);
-        }
+    for (const rawCat of personalOutCategories) {
+      const cat = (rawCat || '').trim();
+      if (cat && !seen.has(cat.toLowerCase())) {
+        seen.add(cat.toLowerCase());
+        merged.push(cat);
       }
     }
     return merged.map((cat) => ({ id: cat, name: cat }));
-  }, [entries]);
+  }, [personalOutCategories]);
 
   const employeeItems = useMemo(
     () => employees.map((emp) => ({ id: emp.id, name: emp.name, company_name: emp.role || '' })),
     [employees]
   );
 
-  const fetchBankBook = async () => {
-    try {
-      setLoading(true);
-      const query = new URLSearchParams(filter).toString();
-      const [bookRes, clientsRes, vendorsRes, empRes, expRes] = await Promise.all([
-        api.get(`/bank-book?${query}`),
-        api.get('/clients'),
-        api.get('/vendors'),
-        api.get('/employees'),
-        api.get('/expenses/categories')
-      ]);
-      setEntries(bookRes.data.entries || []);
-      setSummary(bookRes.data.summary || {
-        companyOpeningBalance: 0,
-        openingBalance: 0,
-        totalIn: 0,
-        totalOut: 0,
-        netChange: 0,
-        closingBalance: 0,
-        count: 0
-      });
-      setClients(clientsRes.data || []);
-      setVendors(vendorsRes.data || []);
-      setEmployees(empRes.data || []);
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed === prevDebouncedSearchRef.current) return;
+    const t = setTimeout(() => {
+      prevDebouncedSearchRef.current = trimmed;
+      setDebouncedSearch(trimmed);
+      setPage(1);
+    }, 200);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
 
+  const fetchExpenseCategories = useCallback(async () => {
+    try {
+      const expRes = await api.get('/expenses/categories');
       const mergedCategories = [...EXPENSE_CATEGORIES];
       const seen = new Set(mergedCategories.map((c) => c.toLowerCase()));
       const fetchedCategories = Array.isArray(expRes.data?.categories) ? expRes.data.categories : [];
@@ -199,16 +202,98 @@ export default function BankBook() {
       }
       setExpenseCategories(mergedCategories);
     } catch (error) {
+      console.error('Failed to fetch expense categories', error);
+    }
+  }, []);
+
+  const fetchReferenceData = useCallback(async () => {
+    try {
+      const [clientsRes, vendorsRes, empRes] = await Promise.all([
+        api.get('/clients'),
+        api.get('/vendors'),
+        api.get('/employees')
+      ]);
+      setClients(clientsRes.data || []);
+      setVendors(vendorsRes.data || []);
+      setEmployees(empRes.data || []);
+    } catch (error) {
+      console.error('Failed to fetch bank book reference lists', error);
+    }
+  }, []);
+
+  const fetchBankBook = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
+    setFetchingPage(true);
+    try {
+      const params = new URLSearchParams();
+      if (filter.start) params.set('start', filter.start);
+      if (filter.end) params.set('end', filter.end);
+      if (sourceFilter && sourceFilter !== 'ALL') params.set('source', sourceFilter);
+      if (debouncedSearch) params.set('search', debouncedSearch);
+      params.set('page', String(page));
+      params.set('pageSize', String(DEFAULT_PAGE_SIZE));
+
+      const bookRes = await api.get(`/bank-book?${params.toString()}`);
+      if (reqId !== requestIdRef.current) return;
+
+      const pageRows = bookRes.data.entries || [];
+      const nextSummary = bookRes.data.summary || {
+        companyOpeningBalance: 0,
+        openingBalance: 0,
+        totalIn: 0,
+        totalOut: 0,
+        netChange: 0,
+        closingBalance: 0,
+        count: 0
+      };
+      const nextPagination = bookRes.data.pagination || {
+        page: 1,
+        pageSize: DEFAULT_PAGE_SIZE,
+        totalCount: nextSummary.count ?? pageRows.length,
+        totalPages: 1,
+        hasPrevPage: false,
+        hasNextPage: false
+      };
+
+      setEntries(pageRows);
+      setSummary(nextSummary);
+      setPagination(nextPagination);
+      if (Array.isArray(bookRes.data.personalOutCategories)) {
+        setPersonalOutCategories(bookRes.data.personalOutCategories);
+      }
+      if (nextPagination.page && nextPagination.page !== page) {
+        setPage(nextPagination.page);
+      }
+    } catch (error) {
+      if (reqId !== requestIdRef.current) return;
       console.error('Failed to fetch bank book', error);
       toast.error(error.response?.data?.error || 'Failed to load Bank Book');
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+        setFetchingPage(false);
+      }
     }
-  };
+  }, [filter, sourceFilter, debouncedSearch, page]);
+
+  useEffect(() => {
+    fetchReferenceData();
+    fetchExpenseCategories();
+  }, [fetchReferenceData, fetchExpenseCategories]);
 
   useEffect(() => {
     fetchBankBook();
-  }, [filter]);
+  }, [fetchBankBook]);
+
+  const handleDateFilterChange = (next) => {
+    setFilter((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
+    setPage(1);
+  };
+
+  const handleSourceFilterChange = (nextSource) => {
+    setSourceFilter(nextSource);
+    setPage(1);
+  };
 
   // Fetch live outstanding & advance balance when a vendor or client is picked
   useEffect(() => {
@@ -451,12 +536,16 @@ export default function BankBook() {
 
       const savedDate = entryForm.date || lastUsedDate;
       if (!editingEntry) setLastUsedDate(savedDate);
+      const savedType = entryForm.tx_type;
       setIsAddOpen(false);
       setEditingEntry(null);
       setEntryForm(createInitialEntryForm(editingEntry ? lastUsedDate : savedDate));
       setPartyInput('');
       setPartyOutstanding(null);
       fetchBankBook();
+      if (savedType === 'EXPENSE') {
+        fetchExpenseCategories();
+      }
     } catch (error) {
       console.error('Failed to save bank entry', error);
       toast.error(error.response?.data?.error || 'Failed to save bank entry');
@@ -544,7 +633,11 @@ export default function BankBook() {
     try {
       await api.delete(`/bank-book/entries/${entry.source}/${entry.id}`);
       toast.success('Bank entry deleted');
-      fetchBankBook();
+      if (entries.length <= 1 && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        fetchBankBook();
+      }
     } catch (error) {
       console.error('Failed to delete bank entry', error);
       toast.error(error.response?.data?.error || 'Failed to delete bank entry');
@@ -568,28 +661,7 @@ export default function BankBook() {
     }
   };
 
-  const filteredEntries = useMemo(() => {
-    return entries.filter((entry) => {
-      if (sourceFilter !== 'ALL') {
-        if (sourceFilter === 'REFUNDS') {
-          if (entry.source !== 'CLIENT_REFUND' && entry.source !== 'VENDOR_REFUND') return false;
-        } else if (entry.source !== sourceFilter) {
-          return false;
-        }
-      }
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        return (
-          (entry.party || '').toLowerCase().includes(q) ||
-          (entry.description || '').toLowerCase().includes(q) ||
-          (entry.reference || '').toLowerCase().includes(q) ||
-          (entry.type_label || '').toLowerCase().includes(q) ||
-          (entry.payment_method || '').toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [entries, sourceFilter, searchQuery]);
+  const hasSubFilter = sourceFilter !== 'ALL' || Boolean(debouncedSearch);
 
   const selectClass =
     'flex h-10 w-full rounded-lg border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary';
@@ -638,11 +710,7 @@ export default function BankBook() {
         </div>
       </div>
 
-      <DateRangeFilter
-        onFilterChange={(next) =>
-          setFilter((prev) => (prev.start === next.start && prev.end === next.end ? prev : next))
-        }
-      />
+      <DateRangeFilter onFilterChange={handleDateFilterChange} />
 
       {/* 4 Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -696,7 +764,7 @@ export default function BankBook() {
           ].map((tab) => (
             <button
               key={tab.key}
-              onClick={() => setSourceFilter(tab.key)}
+              onClick={() => handleSourceFilterChange(tab.key)}
               className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${sourceFilter === tab.key
                 ? 'bg-primary text-primary-foreground shadow-sm'
                 : 'text-muted-foreground hover:bg-muted hover:text-foreground'
@@ -735,21 +803,21 @@ export default function BankBook() {
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-right whitespace-nowrap">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border">
+            <tbody className={`divide-y divide-border ${fetchingPage && !loading ? 'opacity-60 transition-opacity' : ''}`}>
               {loading ? (
                 <tr>
                   <td colSpan="8" className="p-8 text-center text-muted-foreground text-sm font-medium">
                     Loading bank book...
                   </td>
                 </tr>
-              ) : filteredEntries.length === 0 ? (
+              ) : entries.length === 0 ? (
                 <tr>
                   <td colSpan="8" className="p-8 text-center text-muted-foreground text-sm font-medium">
                     No bank transactions found for this selection.
                   </td>
                 </tr>
               ) : (
-                filteredEntries.map((entry) => (
+                entries.map((entry) => (
                   <tr key={`${entry.source}-${entry.id}`} className="hover:bg-muted/30 transition-colors">
                     <td className="px-4 py-3 text-xs font-medium text-muted-foreground whitespace-nowrap align-top">
                       {formatDate(entry.date)}
@@ -818,7 +886,7 @@ export default function BankBook() {
                 ))
               )}
 
-              {!loading && sourceFilter === 'ALL' && !searchQuery.trim() && (
+              {!loading && !hasSubFilter && pagination.page === pagination.totalPages && (
                 <tr className="bg-muted/25">
                   <td colSpan="6" className="px-4 py-2.5 text-xs italic font-semibold text-muted-foreground">
                     Opening Bank Balance
@@ -833,11 +901,11 @@ export default function BankBook() {
                 </tr>
               )}
             </tbody>
-            {!loading && filteredEntries.length > 0 && sourceFilter === 'ALL' && !searchQuery.trim() && (
+            {!loading && (summary.count || 0) > 0 && !hasSubFilter && (
               <tfoot>
                 <tr className="bg-muted/40 border-t border-border font-bold text-xs">
                   <td colSpan="4" className="px-4 py-3 text-foreground uppercase tracking-wider">
-                    Period Totals ({filteredEntries.length} entries)
+                    Period Totals ({(summary.count || 0).toLocaleString('en-IN')} {summary.count === 1 ? 'entry' : 'entries'})
                   </td>
                   <td className="px-4 py-3 text-right whitespace-nowrap text-rose-600 dark:text-rose-400">
                     -{formatINR(summary.totalOut)}
@@ -857,6 +925,20 @@ export default function BankBook() {
             )}
           </table>
         </div>
+
+        <Pagination
+          page={pagination.page}
+          pageSize={pagination.pageSize}
+          totalCount={pagination.totalCount}
+          totalPages={pagination.totalPages}
+          hasPrevPage={pagination.hasPrevPage}
+          hasNextPage={pagination.hasNextPage}
+          onPageChange={setPage}
+          disabled={fetchingPage}
+          singularLabel="entry"
+          pluralLabel="entries"
+          className="px-4 py-3 border-t border-border"
+        />
       </div>
 
       {/* Add / Edit Bank Entry Modal */}

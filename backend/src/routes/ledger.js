@@ -2,7 +2,8 @@ const express = require('express');
 const prisma = require('../db');
 const { auth } = require('../middleware/auth');
 const { buildDateRange, handleDateRangeError } = require('../utils/dateFilter');
-const { getUnifiedDaybookEntries } = require('../services/ledgerService');
+const { parseOptionalPagination } = require('../utils/pagination');
+const { getUnifiedDaybookEntries, paginateDaybookResult } = require('../services/ledgerService');
 const { generateLedgerStatement } = require('../services/statementService');
 const { buildReportFilename } = require('../utils/exportFilename');
 const { buildPeriodLabel } = require('../utils/exportDates');
@@ -11,19 +12,22 @@ const logger = require('../utils/logger');
 const router = express.Router();
 router.use(auth);
 
-// Get unified master daybook / ledger entries
+// Get unified master daybook / ledger entries. Supply page or pageSize to opt into pagination.
 router.get('/', async (req, res) => {
+  const { pagination, error } = parseOptionalPagination(req.query, { defaultPageSize: 50, maxPageSize: 200 });
+  if (error) return res.status(400).json({ error });
+
   try {
-    const { start, end } = req.query;
+    const { start, end, type, search } = req.query;
     const { startDate, endDate } = buildDateRange('custom', start, end);
 
-    const { entries, summary } = await getUnifiedDaybookEntries(prisma, {
+    const data = await getUnifiedDaybookEntries(prisma, {
       company_id: req.user.company_id,
       startDate,
       endDate
     });
 
-    res.json({ entries, summary });
+    res.json(paginateDaybookResult(data, { type, search, pagination }));
   } catch (error) {
     if (handleDateRangeError(res, error)) return;
     console.error('[BACKEND] Error in GET /ledger:', error);

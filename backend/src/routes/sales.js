@@ -42,8 +42,8 @@ router.get('/', async (req, res) => {
   if (error) return res.status(400).json({ error });
 
   try {
-    const { start, end } = req.query;
-    const data = await listSales(prisma, { companyId: req.user.company_id, start, end, pagination });
+    const { start, end, search } = req.query;
+    const data = await listSales(prisma, { companyId: req.user.company_id, start, end, search, pagination });
     res.json(data);
   } catch (error) {
     if (handleDateRangeError(res, error)) return;

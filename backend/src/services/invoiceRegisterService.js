@@ -1,6 +1,7 @@
 const { round2 } = require('../utils/amount');
 const { buildDateRange, applyDateFilter } = require('../utils/dateFilter');
 const { sortInvoices } = require('../utils/invoiceSort');
+const { parseOptionalPagination } = require('../utils/pagination');
 
 const SALES = {
   model: 'sale',
@@ -9,7 +10,9 @@ const SALES = {
   totalKey: 'totalSales',
   paymentField: 'received_amount',
   paymentTotalKey: 'totalReceived',
-  noteTypes: ['CREDIT_NOTE']
+  noteTypes: ['CREDIT_NOTE'],
+  descriptionField: 'work_description',
+  supportsCategory: false
 };
 
 const PURCHASES = {
@@ -19,25 +22,13 @@ const PURCHASES = {
   totalKey: 'totalPurchased',
   paymentField: 'paid_amount',
   paymentTotalKey: 'totalPaid',
-  noteTypes: ['DEBIT_NOTE', 'CREDIT_NOTE']
+  noteTypes: ['DEBIT_NOTE', 'CREDIT_NOTE'],
+  descriptionField: 'description',
+  supportsCategory: true
 };
 
-function parsePositiveInteger(value) {
-  if (typeof value !== 'string' || !/^\d+$/.test(value)) return null;
-  const number = Number(value);
-  return Number.isSafeInteger(number) && number > 0 ? number : null;
-}
-
-function parseRegisterPagination({ page, pageSize }) {
-  if (page === undefined && pageSize === undefined) return { pagination: null };
-
-  const requestedPage = parsePositiveInteger(page ?? '1');
-  const requestedPageSize = parsePositiveInteger(pageSize ?? '50');
-  if (requestedPage === null || requestedPageSize === null) {
-    return { error: 'page and pageSize must be positive integers' };
-  }
-
-  return { pagination: { page: requestedPage, pageSize: Math.min(requestedPageSize, 200) } };
+function parseRegisterPagination(query) {
+  return parseOptionalPagination(query, { defaultPageSize: 50, maxPageSize: 200 });
 }
 
 function createSummary(register, count) {
@@ -123,10 +114,30 @@ async function getRegisterSummary(model, where, register) {
   return summary;
 }
 
-async function listRegister(prisma, { companyId, start, end, pagination }, register) {
+async function listRegister(prisma, { companyId, start, end, search, category, pagination }, register) {
   const { startDate, endDate } = buildDateRange('custom', start, end);
+  const where = {
+    company_id: companyId,
+    is_active: true,
+    [register.relation]: { is: { is_active: true } }
+  };
+
+  const trimmedCategory = typeof category === 'string' ? category.trim() : '';
+  if (register.supportsCategory && trimmedCategory && trimmedCategory.toUpperCase() !== 'ALL') {
+    where.category = trimmedCategory;
+  }
+
+  const trimmedSearch = typeof search === 'string' ? search.trim() : '';
+  if (trimmedSearch) {
+    where.OR = [
+      { [register.relation]: { is: { name: { contains: trimmedSearch, mode: 'insensitive' } } } },
+      { [register.descriptionField]: { contains: trimmedSearch, mode: 'insensitive' } },
+      { invoice_number: { contains: trimmedSearch, mode: 'insensitive' } }
+    ];
+  }
+
   const query = applyDateFilter({
-    where: { company_id: companyId, is_active: true, [register.relation]: { is: { is_active: true } } },
+    where,
     orderBy: [{ date: 'desc' }, { created_at: 'desc' }],
     include: {
       [register.relation]: { select: { name: true, company_name: true, gst_number: true } }

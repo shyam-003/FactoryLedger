@@ -96,4 +96,36 @@ describe.each([
     });
     expect(delegate.findMany).not.toHaveBeenCalled();
   });
+
+  test('applies case-insensitive search and optional category filters to paginated queries', async () => {
+    delegate.groupBy
+      .mockResolvedValueOnce([
+        { document_type: 'INVOICE', _count: { _all: 1 }, _sum: { taxable_amount: 100, cgst_amount: 9, sgst_amount: 9, total_amount: 118, [payment]: 30, pending_amount: 88 } }
+      ])
+      .mockResolvedValueOnce([]);
+    delegate.findMany.mockResolvedValue([invoice]);
+
+    const result = await list(db, {
+      companyId: 'company-a',
+      search: '  INV-29  ',
+      category: 'Raw Material',
+      pagination: { page: 1, pageSize: 50 }
+    });
+
+    expect(result[key]).toEqual([invoice]);
+    const descriptionField = model === 'sale' ? 'work_description' : 'description';
+    const expectedWhere = {
+      company_id: 'company-a',
+      is_active: true,
+      [relation]: { is: { is_active: true } },
+      ...(model === 'purchase' ? { category: 'Raw Material' } : {}),
+      OR: [
+        { [relation]: { is: { name: { contains: 'INV-29', mode: 'insensitive' } } } },
+        { [descriptionField]: { contains: 'INV-29', mode: 'insensitive' } },
+        { invoice_number: { contains: 'INV-29', mode: 'insensitive' } }
+      ]
+    };
+    expect(delegate.findMany.mock.calls[0][0].where).toEqual(expectedWhere);
+    expect(delegate.groupBy.mock.calls[0][0].where).toEqual(expectedWhere);
+  });
 });

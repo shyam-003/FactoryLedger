@@ -11,6 +11,8 @@ const { buildPeriodLabel } = require('../utils/exportDates');
 const logger = require('../utils/logger');
 const { round2 } = require('../utils/amount');
 const { sortInvoices } = require('../utils/invoiceSort');
+const { parseOptionalPagination } = require('../utils/pagination');
+const { DEFAULT_PARTY_PAGE_SIZE, buildPaginatedPartyResponse } = require('../services/partyListService');
 const { computeDiff, recordAuditLog } = require('../services/auditService');
 
 const VENDOR_AUDIT_FIELDS = [
@@ -25,8 +27,14 @@ const VENDOR_AUDIT_FIELDS = [
 const router = express.Router();
 router.use(auth);
 
-// Get all vendors
+// Get all vendors. Supply page, pageSize, or all=true to opt into structured paginated/filtered response (default 30/page).
 router.get('/', async (req, res) => {
+  const fetchAll = String(req.query.all || '').toLowerCase() === 'true';
+  const { pagination, error } = fetchAll
+    ? { pagination: null, error: null }
+    : parseOptionalPagination(req.query, { defaultPageSize: DEFAULT_PARTY_PAGE_SIZE, maxPageSize: 200 });
+  if (error) return res.status(400).json({ error });
+
   try {
     const loadVendors = () =>
       prisma.vendor.findMany({
@@ -124,7 +132,25 @@ router.get('/', async (req, res) => {
       enhancedVendors = summarizeVendors(await loadVendors());
     }
 
-    res.json(enhancedVendors.map(({ _hasUnallocatedWithPending, ...v }) => v));
+    const cleanVendors = enhancedVendors.map(({ _hasUnallocatedWithPending, ...v }) => v);
+
+    if (!pagination && !fetchAll) {
+      return res.json(cleanVendors);
+    }
+
+    res.json(
+      buildPaginatedPartyResponse(cleanVendors, {
+        listKey: 'vendors',
+        workField: 'total_purchased_amount',
+        workTotalKey: 'purchased',
+        paidField: 'total_paid_amount',
+        search: req.query.search,
+        balanceFilter: req.query.balanceFilter,
+        sortBy: req.query.sortBy,
+        pagination,
+        all: fetchAll
+      })
+    );
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Failed to fetch vendors' });

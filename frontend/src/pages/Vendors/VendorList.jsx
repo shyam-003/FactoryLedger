@@ -1,28 +1,46 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Card, CardContent, CardHeader } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input, Label } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
-import { Plus, Search, ChevronRight, Printer } from 'lucide-react';
+import Pagination from '../../components/Pagination';
+import { Plus, Search, ChevronRight, Printer, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../lib/api';
 import {
   BALANCE_FILTERS,
   SORT_OPTIONS,
-  filterAndSortParties,
-  getPartyCounts,
 } from '../../utils/partyReport';
 import PrintPartyReportDialog from '../../components/PrintPartyReportDialog';
 
+const DEFAULT_PAGE_SIZE = 30;
+
 export default function VendorList() {
   const [vendors, setVendors] = useState([]);
+  const [counts, setCounts] = useState({ all: 0, pending: 0, advance: 0, settled: 0 });
+  const [totals, setTotals] = useState({ purchased: 0, pending: 0 });
+  const [pagination, setPagination] = useState({
+    page: 1,
+    pageSize: DEFAULT_PAGE_SIZE,
+    totalCount: 0,
+    totalPages: 1,
+    hasPrevPage: false,
+    hasNextPage: false
+  });
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [fetchingPage, setFetchingPage] = useState(false);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const prevDebouncedSearchRef = useRef('');
+  const requestIdRef = useRef(0);
   const [balanceFilter, setBalanceFilter] = useState('all');
   const [sortBy, setSortBy] = useState('default');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+  const [printParties, setPrintParties] = useState([]);
+  const [preparingPrint, setPreparingPrint] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   
   const [formData, setFormData] = useState({
@@ -34,20 +52,76 @@ export default function VendorList() {
     notes: ''
   });
 
-  const fetchVendors = async () => {
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (trimmed === prevDebouncedSearchRef.current) return;
+    const t = setTimeout(() => {
+      prevDebouncedSearchRef.current = trimmed;
+      setDebouncedSearch(trimmed);
+      setPage(1);
+    }, 200);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const buildQueryParams = useCallback(
+    ({ includeAll = false } = {}) => {
+      const params = new URLSearchParams();
+      if (debouncedSearch) params.set('search', debouncedSearch);
+      if (balanceFilter && balanceFilter !== 'all') params.set('balanceFilter', balanceFilter);
+      if (sortBy && sortBy !== 'default') params.set('sortBy', sortBy);
+      if (includeAll) {
+        params.set('all', 'true');
+      } else {
+        params.set('page', String(page));
+        params.set('pageSize', String(DEFAULT_PAGE_SIZE));
+      }
+      return params;
+    },
+    [debouncedSearch, balanceFilter, sortBy, page]
+  );
+
+  const fetchVendors = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
+    setFetchingPage(true);
     try {
-      const response = await api.get('/vendors');
-      setVendors(response.data);
+      const params = buildQueryParams();
+      const response = await api.get(`/vendors?${params.toString()}`);
+      if (reqId !== requestIdRef.current) return;
+
+      const pageRows = response.data.vendors || [];
+      const nextCounts = response.data.counts || { all: pageRows.length, pending: 0, advance: 0, settled: 0 };
+      const nextTotals = response.data.totals || { purchased: 0, pending: 0 };
+      const nextPagination = response.data.pagination || {
+        page: 1,
+        pageSize: DEFAULT_PAGE_SIZE,
+        totalCount: pageRows.length,
+        totalPages: 1,
+        hasPrevPage: false,
+        hasNextPage: false
+      };
+
+      setVendors(pageRows);
+      setCounts(nextCounts);
+      setTotals(nextTotals);
+      setPagination(nextPagination);
+      if (nextPagination.page && nextPagination.page !== page) {
+        setPage(nextPagination.page);
+      }
     } catch (error) {
+      if (reqId !== requestIdRef.current) return;
       console.error('Failed to fetch vendors', error);
+      toast.error(error.response?.data?.error || 'Failed to load vendors');
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+        setFetchingPage(false);
+      }
     }
-  };
+  }, [buildQueryParams, page]);
 
   useEffect(() => {
     fetchVendors();
-  }, []);
+  }, [fetchVendors]);
 
   const handleAddVendor = async (e) => {
     e.preventDefault();
@@ -66,7 +140,11 @@ export default function VendorList() {
       toast.success('Vendor saved successfully.');
       setIsModalOpen(false);
       setFormData({ name: '', company_name: '', gst_number: '', phone: '', address: '', notes: '' });
-      fetchVendors();
+      if (page !== 1) {
+        setPage(1);
+      } else {
+        fetchVendors();
+      }
     } catch (error) {
       console.error('Failed to add vendor', error);
       toast.error(error.response?.data?.error || 'Failed to add vendor');
@@ -75,33 +153,49 @@ export default function VendorList() {
     }
   };
 
+  const handleSortChange = (nextSort) => {
+    setSortBy(nextSort);
+    setPage(1);
+  };
 
+  const handleBalanceFilterChange = (nextFilter) => {
+    setBalanceFilter(nextFilter);
+    if (nextFilter === 'pending' && sortBy === 'default') {
+      setSortBy('pending_desc');
+    }
+    setPage(1);
+  };
 
-  const counts = useMemo(() => getPartyCounts(vendors), [vendors]);
-  const filteredVendors = useMemo(
-    () => filterAndSortParties(vendors, { search, balanceFilter, sortBy }),
-    [vendors, search, balanceFilter, sortBy]
-  );
-
-  const filteredTotals = useMemo(
-    () =>
-      filteredVendors.reduce(
-        (acc, v) => ({
-          purchased: acc.purchased + Number(v.total_purchased_amount || 0),
-          pending: acc.pending + Number(v.total_pending || 0),
-        }),
-        { purchased: 0, pending: 0 }
-      ),
-    [filteredVendors]
-  );
-
-  const handlePrint = () => {
-    if (filteredVendors.length === 0) {
+  const handlePrint = async () => {
+    const totalMatches = pagination.totalCount || 0;
+    if (totalMatches === 0) {
       toast.error('No vendors to print or export for the current filter');
       return;
     }
-    setIsPrintModalOpen(true);
+    if (pagination.totalPages <= 1 && vendors.length === totalMatches) {
+      setPrintParties(vendors);
+      setIsPrintModalOpen(true);
+      return;
+    }
+    setPreparingPrint(true);
+    try {
+      const params = buildQueryParams({ includeAll: true });
+      const resp = await api.get(`/vendors?${params.toString()}`);
+      const allVendors = resp.data?.vendors || [];
+      if (allVendors.length === 0) {
+        toast.error('No vendors to print or export for the current filter');
+        return;
+      }
+      setPrintParties(allVendors);
+      setIsPrintModalOpen(true);
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Failed to prepare vendors report');
+    } finally {
+      setPreparingPrint(false);
+    }
   };
+
+  const totalMatchingCount = pagination.totalCount || 0;
 
   return (
     <div className="space-y-6">
@@ -110,7 +204,7 @@ export default function VendorList() {
           <h1 className="text-3xl font-bold tracking-tight">Vendors</h1>
           {!loading && counts.pending > 0 && (
             <p className="text-xs text-muted-foreground mt-1">
-              <span className="font-semibold text-orange-600">{counts.pending}</span> vendor{counts.pending === 1 ? '' : 's'} with pending dues
+              <span className="font-semibold text-orange-600">{counts.pending.toLocaleString('en-IN')}</span> vendor{counts.pending === 1 ? '' : 's'} with pending dues
             </p>
           )}
         </div>
@@ -118,10 +212,11 @@ export default function VendorList() {
           <Button
             variant="outline"
             onClick={handlePrint}
-            disabled={loading || filteredVendors.length === 0}
+            disabled={loading || preparingPrint || totalMatchingCount === 0}
             title="Print, Save as PDF, or Export Excel (uses current filter)"
           >
-            <Printer size={16} className="mr-2" /> Print / Export
+            {preparingPrint ? <Loader2 size={16} className="mr-2 animate-spin" /> : <Printer size={16} className="mr-2" />}
+            {preparingPrint ? 'Preparing...' : 'Print / Export'}
           </Button>
           <Button onClick={() => setIsModalOpen(true)}>
             <Plus size={16} className="mr-2" /> Add Vendor
@@ -147,7 +242,7 @@ export default function VendorList() {
               <span className="text-xs font-medium text-muted-foreground whitespace-nowrap">Sort:</span>
               <select
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
+                onChange={(e) => handleSortChange(e.target.value)}
                 className="h-9 px-3 rounded-lg border border-border bg-background text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
               >
                 {SORT_OPTIONS.map((opt) => (
@@ -167,12 +262,7 @@ export default function VendorList() {
                 <button
                   key={f.key}
                   type="button"
-                  onClick={() => {
-                    setBalanceFilter(f.key);
-                    if (f.key === 'pending' && sortBy === 'default') {
-                      setSortBy('pending_desc');
-                    }
-                  }}
+                  onClick={() => handleBalanceFilterChange(f.key)}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                     isActive
                       ? 'bg-card text-foreground shadow-sm border border-border/60'
@@ -206,13 +296,13 @@ export default function VendorList() {
                   <th className="px-6 py-3 font-medium"></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border">
+              <tbody className={`divide-y divide-border ${fetchingPage && !loading ? 'opacity-60 transition-opacity' : ''}`}>
                 {loading ? (
                   <tr><td colSpan="5" className="px-6 py-8 text-center text-muted-foreground">Loading...</td></tr>
-                ) : filteredVendors.length === 0 ? (
+                ) : vendors.length === 0 ? (
                   <tr><td colSpan="5" className="px-6 py-8 text-center text-muted-foreground">No vendors found</td></tr>
                 ) : (
-                  filteredVendors.map(vendor => (
+                  vendors.map(vendor => (
                     <tr key={vendor.id} className="bg-card hover:bg-muted/50 transition-colors">
                       <td className="px-6 py-4">
                         <div className="font-medium text-foreground">{vendor.name}</div>
@@ -251,17 +341,17 @@ export default function VendorList() {
                   ))
                 )}
               </tbody>
-              {!loading && filteredVendors.length > 0 && (
+              {!loading && totalMatchingCount > 0 && (
                 <tfoot>
                   <tr className="bg-muted/50 border-t-2 border-border font-bold text-sm">
                     <td colSpan="2" className="px-6 py-3 text-foreground">
-                      Total ({filteredVendors.length} vendor{filteredVendors.length === 1 ? '' : 's'})
+                      Total ({totalMatchingCount.toLocaleString('en-IN')} vendor{totalMatchingCount === 1 ? '' : 's'})
                     </td>
                     <td className="px-6 py-3 text-right whitespace-nowrap">
-                      ₹{filteredTotals.purchased.toLocaleString('en-IN')}
+                      ₹{(totals.purchased || 0).toLocaleString('en-IN')}
                     </td>
                     <td className="px-6 py-3 text-right whitespace-nowrap text-orange-600">
-                      ₹{filteredTotals.pending.toLocaleString('en-IN')}
+                      ₹{(totals.pending || 0).toLocaleString('en-IN')}
                     </td>
                     <td className="px-6 py-3" />
                   </tr>
@@ -269,6 +359,19 @@ export default function VendorList() {
               )}
             </table>
           </div>
+
+          <Pagination
+            page={pagination.page}
+            pageSize={pagination.pageSize}
+            totalCount={pagination.totalCount}
+            totalPages={pagination.totalPages}
+            hasPrevPage={pagination.hasPrevPage}
+            hasNextPage={pagination.hasNextPage}
+            onPageChange={setPage}
+            disabled={fetchingPage}
+            singularLabel="vendor"
+            pluralLabel="vendors"
+          />
         </CardContent>
       </Card>
 
@@ -314,11 +417,11 @@ export default function VendorList() {
       <PrintPartyReportDialog
         isOpen={isPrintModalOpen}
         onClose={() => setIsPrintModalOpen(false)}
-        parties={filteredVendors}
+        parties={printParties}
         type="vendors"
         balanceFilter={balanceFilter}
         sortBy={sortBy}
-        searchQuery={search}
+        searchQuery={debouncedSearch}
       />
     </div>
   );

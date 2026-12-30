@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import api from '../../lib/api';
 import { format } from 'date-fns';
 import {
@@ -8,15 +8,17 @@ import {
   Printer,
   FileText,
   ShoppingBag,
-  Search,
-  Filter
+  Search
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import DateRangeFilter, { DEFAULT_DATE_FILTER } from '../../components/DateRangeFilter';
+import Pagination from '../../components/Pagination';
 import SummaryCard from '../../components/SummaryCard';
 import { Button } from '../../components/ui/Button';
 import ExportStatementDialog from '../../components/ExportStatementDialog';
 import { formatINR } from '../../utils/amount';
+
+const DEFAULT_PAGE_SIZE = 50;
 
 const TYPE_CONFIG = {
   SALE: {
@@ -81,83 +83,109 @@ function Ledger() {
     closingBalance: 0,
     count: 0
   });
+  const [pagination, setPagination] = useState({
+    page: 1,
+    pageSize: DEFAULT_PAGE_SIZE,
+    totalCount: 0,
+    totalPages: 1,
+    hasPrevPage: false,
+    hasNextPage: false,
+    pageOpeningBalance: 0
+  });
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [fetchingPage, setFetchingPage] = useState(false);
   const [filter, setFilter] = useState(DEFAULT_DATE_FILTER);
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const prevDebouncedSearchRef = useRef('');
+  const requestIdRef = useRef(0);
   const [isExportOpen, setIsExportOpen] = useState(false);
 
-  const fetchLedger = async () => {
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed === prevDebouncedSearchRef.current) return;
+    const t = setTimeout(() => {
+      prevDebouncedSearchRef.current = trimmed;
+      setDebouncedSearch(trimmed);
+      setPage(1);
+    }, 200);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  const fetchLedger = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
+    setFetchingPage(true);
     try {
-      setLoading(true);
-      const query = new URLSearchParams(filter).toString();
-      const res = await api.get(`/ledger?${query}`);
-      setEntries(res.data.entries || []);
-      setSummary(
-        res.data.summary || {
-          totalSales: 0,
-          totalPurchases: 0,
-          moneyIn: 0,
-          moneyOut: 0,
-          netCashFlow: 0,
-          openingBalance: 0,
-          closingBalance: 0,
-          count: 0
-        }
-      );
+      const params = new URLSearchParams();
+      if (filter.start) params.set('start', filter.start);
+      if (filter.end) params.set('end', filter.end);
+      if (typeFilter && typeFilter !== 'ALL') params.set('type', typeFilter);
+      if (debouncedSearch) params.set('search', debouncedSearch);
+      params.set('page', String(page));
+      params.set('pageSize', String(DEFAULT_PAGE_SIZE));
+
+      const res = await api.get(`/ledger?${params.toString()}`);
+      if (reqId !== requestIdRef.current) return;
+
+      const pageRows = res.data.entries || [];
+      const nextSummary = res.data.summary || {
+        totalSales: 0,
+        totalPurchases: 0,
+        moneyIn: 0,
+        moneyOut: 0,
+        netCashFlow: 0,
+        openingBalance: 0,
+        closingBalance: 0,
+        count: 0
+      };
+      const nextPagination = res.data.pagination || {
+        page: 1,
+        pageSize: DEFAULT_PAGE_SIZE,
+        totalCount: nextSummary.count ?? pageRows.length,
+        totalPages: 1,
+        hasPrevPage: false,
+        hasNextPage: false,
+        pageOpeningBalance: nextSummary.openingBalance ?? 0
+      };
+
+      setEntries(pageRows);
+      setSummary(nextSummary);
+      setPagination(nextPagination);
+      if (nextPagination.page && nextPagination.page !== page) {
+        setPage(nextPagination.page);
+      }
     } catch (error) {
+      if (reqId !== requestIdRef.current) return;
       console.error('[FRONTEND] Failed to fetch ledger entries:', error);
-      toast.error('Failed to fetch ledger entries');
+      toast.error(error.response?.data?.error || 'Failed to fetch ledger entries');
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+        setFetchingPage(false);
+      }
     }
-  };
+  }, [filter, typeFilter, debouncedSearch, page]);
 
   useEffect(() => {
     fetchLedger();
-  }, [filter]);
+  }, [fetchLedger]);
 
-  const filteredEntries = useMemo(() => {
-    return entries.filter((entry) => {
-      if (typeFilter !== 'ALL') {
-        if (typeFilter === 'SALES' && entry.type !== 'SALE') return false;
-        if (typeFilter === 'PURCHASES' && entry.type !== 'PURCHASE') return false;
-        if (typeFilter === 'REFUNDS' && entry.type !== 'CLIENT_REFUND' && entry.type !== 'VENDOR_REFUND') return false;
-        if (
-          typeFilter === 'RECEIPTS' &&
-          entry.type !== 'PAYMENT_IN' &&
-          entry.type !== 'VENDOR_REFUND' &&
-          entry.type !== 'MANUAL_IN'
-        ) {
-          return false;
-        }
-        if (
-          typeFilter === 'PAYMENTS' &&
-          entry.type !== 'PAYMENT_OUT' &&
-          entry.type !== 'CLIENT_REFUND' &&
-          entry.type !== 'EXPENSE' &&
-          entry.type !== 'SALARY' &&
-          entry.type !== 'MANUAL_OUT'
-        ) {
-          return false;
-        }
-      }
+  const handleDateFilterChange = (nextFilter) => {
+    setFilter((prev) => (prev.start === nextFilter.start && prev.end === nextFilter.end ? prev : nextFilter));
+    setPage(1);
+  };
 
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const partyMatch = (entry.party || '').toLowerCase().includes(q);
-        const refMatch = (entry.reference || '').toLowerCase().includes(q);
-        const descMatch = (entry.description || '').toLowerCase().includes(q);
-        const typeMatch = (entry.type_label || entry.type || '').toLowerCase().includes(q);
-        return partyMatch || refMatch || descMatch || typeMatch;
-      }
+  const handleTypeFilterChange = (nextType) => {
+    setTypeFilter(nextType);
+    setPage(1);
+  };
 
-      return true;
-    });
-  }, [entries, typeFilter, searchQuery]);
+  const hasSubFilter = typeFilter !== 'ALL' || Boolean(debouncedSearch);
 
   const handleExport = () => {
-    if (entries.length === 0) {
+    if ((summary.count || 0) === 0 && entries.length === 0) {
       toast.error('No data available to export.');
       return;
     }
@@ -183,7 +211,7 @@ function Ledger() {
         </Button>
       </div>
 
-      <DateRangeFilter onFilterChange={setFilter} />
+      <DateRangeFilter onFilterChange={handleDateFilterChange} />
 
       {/* 5 Key Metrics Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
@@ -231,7 +259,7 @@ function Ledger() {
           ].map((tab) => (
             <button
               key={tab.key}
-              onClick={() => setTypeFilter(tab.key)}
+              onClick={() => handleTypeFilterChange(tab.key)}
               className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
                 typeFilter === tab.key
                   ? 'bg-primary text-primary-foreground shadow-sm'
@@ -271,8 +299,8 @@ function Ledger() {
                 <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-right whitespace-nowrap">Cash Balance</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border">
-              {!loading && (filter.start || summary.openingBalance !== 0) && typeFilter === 'ALL' && !searchQuery.trim() && (
+            <tbody className={`divide-y divide-border ${fetchingPage && !loading ? 'opacity-60 transition-opacity' : ''}`}>
+              {!loading && !hasSubFilter && pagination.page === 1 && (filter.start || summary.openingBalance !== 0) && (
                 <tr className="bg-muted/25">
                   <td colSpan="7" className="px-4 py-2.5 text-xs italic font-semibold text-muted-foreground">
                     Balance Brought Forward (Opening Cash Balance)
@@ -286,6 +314,20 @@ function Ledger() {
                   </td>
                 </tr>
               )}
+              {!loading && !hasSubFilter && pagination.page > 1 && entries.length > 0 && (
+                <tr className="bg-muted/25">
+                  <td colSpan="7" className="px-4 py-2.5 text-xs italic font-semibold text-muted-foreground">
+                    Balance Brought Forward (before Page {pagination.page})
+                  </td>
+                  <td
+                    className={`px-4 py-2.5 text-xs font-bold text-right whitespace-nowrap ${
+                      (pagination.pageOpeningBalance || 0) < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'
+                    }`}
+                  >
+                    {formatINR(pagination.pageOpeningBalance)}
+                  </td>
+                </tr>
+              )}
 
               {loading ? (
                 <tr>
@@ -293,14 +335,14 @@ function Ledger() {
                     Loading master ledger...
                   </td>
                 </tr>
-              ) : filteredEntries.length === 0 ? (
+              ) : entries.length === 0 ? (
                 <tr>
                   <td colSpan="8" className="p-8 text-center text-muted-foreground text-sm font-medium">
                     No transactions found for this selection.
                   </td>
                 </tr>
               ) : (
-                filteredEntries.map((entry) => {
+                entries.map((entry) => {
                   const typeCfg = TYPE_CONFIG[entry.type] || {
                     label: entry.type_label || entry.type,
                     badge: 'bg-slate-100 text-slate-700 border-slate-200'
@@ -409,11 +451,11 @@ function Ledger() {
                 })
               )}
             </tbody>
-            {!loading && filteredEntries.length > 0 && typeFilter === 'ALL' && !searchQuery.trim() && (
+            {!loading && (summary.count || 0) > 0 && !hasSubFilter && (
               <tfoot>
                 <tr className="bg-muted/40 border-t border-border font-bold text-xs">
                   <td colSpan="3" className="px-4 py-3 text-foreground uppercase tracking-wider">
-                    Period Totals ({filteredEntries.length} entries)
+                    Period Totals ({(summary.count || 0).toLocaleString('en-IN')} {summary.count === 1 ? 'entry' : 'entries'})
                   </td>
                   <td className="px-4 py-3 text-right whitespace-nowrap text-foreground">
                     {formatINR((summary.totalSales || 0) + (summary.totalPurchases || 0))}
@@ -437,6 +479,20 @@ function Ledger() {
             )}
           </table>
         </div>
+
+        <Pagination
+          page={pagination.page}
+          pageSize={pagination.pageSize}
+          totalCount={pagination.totalCount}
+          totalPages={pagination.totalPages}
+          hasPrevPage={pagination.hasPrevPage}
+          hasNextPage={pagination.hasNextPage}
+          onPageChange={setPage}
+          disabled={fetchingPage}
+          singularLabel="entry"
+          pluralLabel="entries"
+          className="px-4 py-3 border-t border-border"
+        />
       </div>
 
       <ExportStatementDialog

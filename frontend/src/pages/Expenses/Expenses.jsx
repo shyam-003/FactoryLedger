@@ -1,8 +1,9 @@
-import { ChevronLeft, ChevronRight, FileSpreadsheet, Hash, Loader2, Pencil, Plus, Printer, Receipt, RotateCcw, Search, Trash2, X } from 'lucide-react';
+import { FileSpreadsheet, Hash, Loader2, Pencil, Plus, Printer, Receipt, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useConfirm } from '../../components/ConfirmDialog';
 import DateRangeFilter, { DEFAULT_DATE_FILTER } from '../../components/DateRangeFilter';
+import Pagination from '../../components/Pagination';
 import SummaryCard from '../../components/SummaryCard';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader } from '../../components/ui/Card';
@@ -18,20 +19,6 @@ import { EXPENSE_COLUMNS, printExpensesReport } from '../../utils/transactionPri
 const EXPENSE_COLS_STORAGE_KEY = 'factoryledger_export_cols_expenses';
 const ALL_EXPENSE_COL_KEYS = EXPENSE_COLUMNS.map((c) => c.key);
 const DEFAULT_PAGE_SIZE = 50;
-
-function getPageNumbers(currentPage, totalPages) {
-  if (totalPages <= 7) {
-    return Array.from({ length: totalPages }, (_, i) => i + 1);
-  }
-  const pages = [1];
-  const start = Math.max(2, currentPage - 1);
-  const end = Math.min(totalPages - 1, currentPage + 1);
-  if (start > 2) pages.push('ellipsis-left');
-  for (let p = start; p <= end; p++) pages.push(p);
-  if (end < totalPages - 1) pages.push('ellipsis-right');
-  pages.push(totalPages);
-  return pages;
-}
 
 function loadSavedExpenseCols() {
   try {
@@ -471,71 +458,18 @@ export default function Expenses() {
             </table>
           </div>
 
-          {(pagination.totalCount || 0) > 0 && (
-            <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm">
-              <div className="text-xs text-muted-foreground">
-                Showing{' '}
-                <strong className="text-foreground">
-                  {((pagination.page - 1) * pagination.pageSize + 1).toLocaleString('en-IN')}
-                </strong>
-                –
-                <strong className="text-foreground">
-                  {Math.min(pagination.page * pagination.pageSize, pagination.totalCount).toLocaleString('en-IN')}
-                </strong>{' '}
-                of{' '}
-                <strong className="text-foreground">
-                  {pagination.totalCount.toLocaleString('en-IN')}
-                </strong>{' '}
-                expenses
-              </div>
-
-              {pagination.totalPages > 1 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={!pagination.hasPrevPage || fetchingPage}
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  >
-                    <ChevronLeft size={14} className="mr-1" /> Previous
-                  </Button>
-
-                  {getPageNumbers(pagination.page, pagination.totalPages).map((item) =>
-                    typeof item === 'string' ? (
-                      <span key={item} className="px-1.5 text-xs text-muted-foreground select-none">
-                        …
-                      </span>
-                    ) : (
-                      <button
-                        key={item}
-                        type="button"
-                        disabled={fetchingPage}
-                        onClick={() => setPage(item)}
-                        className={`h-8 min-w-8 px-2.5 rounded-md text-xs font-medium border transition-colors ${
-                          item === pagination.page
-                            ? 'bg-primary text-primary-foreground border-primary shadow-sm'
-                            : 'bg-card text-foreground border-border hover:bg-muted'
-                        }`}
-                      >
-                        {item}
-                      </button>
-                    )
-                  )}
-
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={!pagination.hasNextPage || fetchingPage}
-                    onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
-                  >
-                    Next <ChevronRight size={14} className="ml-1" />
-                  </Button>
-                </div>
-              )}
-            </div>
-          )}
+          <Pagination
+            page={pagination.page}
+            pageSize={pagination.pageSize}
+            totalCount={pagination.totalCount}
+            totalPages={pagination.totalPages}
+            hasPrevPage={pagination.hasPrevPage}
+            hasNextPage={pagination.hasNextPage}
+            onPageChange={setPage}
+            disabled={fetchingPage}
+            singularLabel="expense"
+            pluralLabel="expenses"
+          />
         </CardContent>
       </Card>
 

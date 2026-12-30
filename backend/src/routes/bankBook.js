@@ -20,7 +20,8 @@ const {
   reallocateVendorUnallocatedPayments
 } = require('../services/allocationService');
 const { createOutgoingEntry } = require('../services/ledgerService');
-const { getBankBookEntries, isBankPaymentMethod } = require('../services/bankBookService');
+const { getBankBookEntries, isBankPaymentMethod, paginateBankBookResult } = require('../services/bankBookService');
+const { parseOptionalPagination } = require('../utils/pagination');
 const { generateBankBookStatement } = require('../services/statementService');
 const { buildReportFilename } = require('../utils/exportFilename');
 const { formatRupees, recordAuditLog } = require('../services/auditService');
@@ -31,21 +32,21 @@ const router = express.Router();
 router.use(auth);
 router.use(isOwner);
 
-// Get Bank Book entries and summary
+// Get Bank Book entries and summary. Supply page or pageSize to opt into pagination.
 router.get('/', async (req, res) => {
+  const { pagination, error } = parseOptionalPagination(req.query, { defaultPageSize: 50, maxPageSize: 200 });
+  if (error) return res.status(400).json({ error });
+
   try {
-    const { start, end } = req.query;
+    const { start, end, source, search } = req.query;
     const { startDate, endDate } = buildDateRange('custom', start, end);
     const data = await getBankBookEntries(prisma, {
       company_id: req.user.company_id,
       startDate,
       endDate
     });
-    // Running balances are computed chronologically (ASC); return newest-first (DESC) for the software UI
-    res.json({
-      ...data,
-      entries: [...data.entries].reverse()
-    });
+
+    res.json(paginateBankBookResult(data, { source, search, pagination }));
   } catch (error) {
     if (handleDateRangeError(res, error)) return;
     logger.error('Failed to fetch bank book entries', error);

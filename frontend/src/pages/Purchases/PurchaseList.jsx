@@ -1,10 +1,11 @@
 import { format } from 'date-fns';
-import { Banknote, Clock, Hash, Pencil, Plus, Printer, Search, ShoppingCart, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Banknote, Clock, Hash, Pencil, Plus, Printer, Search, ShoppingCart, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useConfirm } from '../../components/ConfirmDialog';
 import DateRangeFilter, { DEFAULT_DATE_FILTER } from '../../components/DateRangeFilter';
 import ExportStatementDialog from '../../components/ExportStatementDialog';
+import Pagination from '../../components/Pagination';
 import SummaryCard from '../../components/SummaryCard';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader } from '../../components/ui/Card';
@@ -27,13 +28,26 @@ const PURCHASE_CATEGORIES = [
   "Miscellaneous"
 ];
 
+const DEFAULT_PAGE_SIZE = 50;
+
 export default function PurchaseList() {
   const confirm = useConfirm();
   const [purchases, setPurchases] = useState([]);
   const [summary, setSummary] = useState({ totalPurchased: 0, totalPaid: 0, totalPending: 0, count: 0 });
+  const [pagination, setPagination] = useState({
+    page: 1,
+    pageSize: DEFAULT_PAGE_SIZE,
+    totalCount: 0,
+    totalPages: 1
+  });
+  const [page, setPage] = useState(1);
   const [vendors, setVendors] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [fetchingPage, setFetchingPage] = useState(false);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const prevDebouncedSearchRef = useRef('');
+  const requestIdRef = useRef(0);
   const [categoryFilter, setCategoryFilter] = useState('');
   const [filter, setFilter] = useState(DEFAULT_DATE_FILTER);
   const [isExportOpen, setIsExportOpen] = useState(false);
@@ -79,27 +93,92 @@ export default function PurchaseList() {
     notes: ''
   });
 
-  const fetchData = async () => {
-    setLoading(true);
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (trimmed === prevDebouncedSearchRef.current) return;
+    const t = setTimeout(() => {
+      prevDebouncedSearchRef.current = trimmed;
+      setDebouncedSearch(trimmed);
+      setPage(1);
+    }, 200);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const fetchVendors = useCallback(async () => {
     try {
-      const query = new URLSearchParams(filter).toString();
-      const [purchasesRes, vendorsRes] = await Promise.all([
-        api.get(`/purchases?${query}`),
-        api.get('/vendors')
-      ]);
-      setPurchases(purchasesRes.data.purchases || []);
-      setSummary(purchasesRes.data.summary || { totalPurchased: 0, totalPaid: 0, totalPending: 0, count: 0 });
-      setVendors(vendorsRes.data);
+      const vendorsRes = await api.get('/vendors');
+      setVendors(vendorsRes.data || []);
     } catch (error) {
-      console.error('Failed to fetch data', error);
-    } finally {
-      setLoading(false);
+      console.error('Failed to fetch vendors', error);
     }
-  };
+  }, []);
+
+  const fetchPurchases = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
+    setFetchingPage(true);
+    try {
+      const params = new URLSearchParams();
+      if (filter.start) params.set('start', filter.start);
+      if (filter.end) params.set('end', filter.end);
+      if (categoryFilter) params.set('category', categoryFilter);
+      if (debouncedSearch) params.set('search', debouncedSearch);
+      params.set('page', String(page));
+      params.set('pageSize', String(DEFAULT_PAGE_SIZE));
+
+      const purchasesRes = await api.get(`/purchases?${params.toString()}`);
+      if (reqId !== requestIdRef.current) return;
+
+      const pageRows = purchasesRes.data.purchases || [];
+      const nextSummary = purchasesRes.data.summary || { totalPurchased: 0, totalPaid: 0, totalPending: 0, count: 0 };
+      const nextPagination = purchasesRes.data.pagination || {
+        page: 1,
+        pageSize: DEFAULT_PAGE_SIZE,
+        totalCount: nextSummary.count ?? pageRows.length,
+        totalPages: 1
+      };
+      setPurchases(pageRows);
+      setSummary(nextSummary);
+      setPagination(nextPagination);
+      if (nextPagination.page && nextPagination.page !== page) {
+        setPage(nextPagination.page);
+      }
+    } catch (error) {
+      if (reqId !== requestIdRef.current) return;
+      console.error('Failed to fetch purchases', error);
+      toast.error(error.response?.data?.error || 'Failed to load purchases');
+    } finally {
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+        setFetchingPage(false);
+      }
+    }
+  }, [filter, categoryFilter, debouncedSearch, page]);
 
   useEffect(() => {
-    fetchData();
-  }, [filter]);
+    fetchVendors();
+  }, [fetchVendors]);
+
+  useEffect(() => {
+    fetchPurchases();
+  }, [fetchPurchases]);
+
+  const handleDateFilterChange = (nextFilter) => {
+    setFilter((prev) => (prev.start === nextFilter.start && prev.end === nextFilter.end ? prev : nextFilter));
+    setPage(1);
+  };
+
+  const handleCategoryChange = (nextCategory) => {
+    setCategoryFilter(nextCategory);
+    setPage(1);
+  };
+
+  const clearSubFilters = () => {
+    prevDebouncedSearchRef.current = '';
+    setSearch('');
+    setDebouncedSearch('');
+    setCategoryFilter('');
+    setPage(1);
+  };
 
   const submitPurchaseForVendor = async (vendorId, createdVendorName = '') => {
     setIsPurchaseSubmitting(true);
@@ -137,7 +216,10 @@ export default function PurchaseList() {
         paid_amount: '0',
         notes: ''
       });
-      fetchData();
+      fetchPurchases();
+      if (createdVendorName) {
+        fetchVendors();
+      }
     } catch (error) {
       console.error('[FRONTEND] Failed to add purchase:', error);
       const errMsg = error.response?.data?.error || error.message || 'Unknown error';
@@ -183,6 +265,7 @@ export default function PurchaseList() {
       } catch (vendorErr) {
         if (vendorErr.response?.status === 409) {
           const refreshed = await api.get('/vendors');
+          setVendors(refreshed.data || []);
           const existing = (refreshed.data || []).find(
             v => v.name.trim().toLowerCase() === pendingNewVendorName.toLowerCase()
           );
@@ -210,7 +293,7 @@ export default function PurchaseList() {
       await api.post(`/purchases/${selectedPurchase.id}/payments`, paymentForm);
       setIsPaymentModalOpen(false);
       setPaymentForm({ ...paymentForm, amount: '', notes: '' });
-      fetchData();
+      fetchPurchases();
     } catch (error) {
       console.error('Failed to add payment', error);
       toast.error(error.response?.data?.error || 'Failed to record payment');
@@ -253,7 +336,7 @@ export default function PurchaseList() {
       await api.put(`/purchases/${editingPurchase.id}`, payload);
       toast.success('Purchase entry updated successfully');
       setIsEditModalOpen(false);
-      fetchData();
+      fetchPurchases();
     } catch (error) {
       console.error('Failed to edit purchase:', error);
       toast.error(error.response?.data?.error || 'Failed to update purchase entry');
@@ -270,24 +353,18 @@ export default function PurchaseList() {
     try {
       await api.delete(`/purchases/${id}`);
       toast.success('Purchase entry deleted successfully');
-      fetchData();
+      if (purchases.length <= 1 && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        fetchPurchases();
+      }
     } catch (error) {
       console.error('Failed to delete purchase:', error);
       toast.error(error.response?.data?.error || 'Failed to delete purchase entry');
     }
   };
 
-  const filteredPurchases = purchases.filter(p => {
-    const vendorName = p.vendor?.name || '';
-    const desc = p.description || '';
-    const inv = p.invoice_number || '';
-    const q = search.toLowerCase();
-    const matchesSearch = vendorName.toLowerCase().includes(q) ||
-      desc.toLowerCase().includes(q) ||
-      inv.toLowerCase().includes(q);
-    const matchesCategory = categoryFilter === '' || p.category === categoryFilter;
-    return matchesSearch && matchesCategory;
-  });
+  const hasSubFilter = Boolean(categoryFilter || search.trim());
 
   return (
     <div className="space-y-6">
@@ -303,7 +380,7 @@ export default function PurchaseList() {
         </div>
       </div>
 
-      <DateRangeFilter onFilterChange={setFilter} />
+      <DateRangeFilter onFilterChange={handleDateFilterChange} />
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <SummaryCard
@@ -323,18 +400,18 @@ export default function PurchaseList() {
         />
         <SummaryCard
           title="Number of Purchases"
-          value={summary.count}
+          value={(summary.count || 0).toLocaleString('en-IN')}
           icon={Hash}
         />
       </div>
 
       <Card>
-        <CardHeader className="pb-3 flex flex-col sm:flex-row gap-4">
+        <CardHeader className="pb-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
           <div className="relative w-full max-w-sm">
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
               type="search"
-              placeholder="Search by vendor or description..."
+              placeholder="Search by vendor, bill #, or description..."
               className="pl-9"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -343,11 +420,20 @@ export default function PurchaseList() {
           <select
             className="flex h-9 w-full sm:max-w-[200px] rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
             value={categoryFilter}
-            onChange={e => setCategoryFilter(e.target.value)}
+            onChange={e => handleCategoryChange(e.target.value)}
           >
             <option value="">All Categories</option>
             {PURCHASE_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
+          {hasSubFilter && (
+            <button
+              type="button"
+              onClick={clearSubFilters}
+              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline px-2 py-1 self-start sm:self-center"
+            >
+              <X size={13} /> Reset
+            </button>
+          )}
         </CardHeader>
         <CardContent>
           <div className="overflow-x-auto rounded-md border border-border w-full">
@@ -364,13 +450,13 @@ export default function PurchaseList() {
                   <th className="px-4 py-3 font-medium text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border">
+              <tbody className={`divide-y divide-border ${fetchingPage && !loading ? 'opacity-60 transition-opacity' : ''}`}>
                 {loading ? (
                   <tr><td colSpan="8" className="px-6 py-8 text-center text-muted-foreground">Loading...</td></tr>
-                ) : filteredPurchases.length === 0 ? (
+                ) : purchases.length === 0 ? (
                   <tr><td colSpan="8" className="px-6 py-8 text-center text-muted-foreground">No purchases found</td></tr>
                 ) : (
-                  filteredPurchases.map(purchase => {
+                  purchases.map(purchase => {
                     const isCN = purchase.document_type === 'CREDIT_NOTE' || purchase.document_type === 'DEBIT_NOTE';
                     const gstTotal = (purchase.cgst_amount || 0) + (purchase.sgst_amount || 0) + (purchase.igst_amount || 0);
                     const hasBreakdown = gstTotal > 0 || (purchase.transport_amount || 0) > 0 || (purchase.round_off || 0) !== 0;
@@ -435,6 +521,17 @@ export default function PurchaseList() {
               </tbody>
             </table>
           </div>
+
+          <Pagination
+            page={pagination.page}
+            pageSize={pagination.pageSize}
+            totalCount={pagination.totalCount}
+            totalPages={pagination.totalPages}
+            onPageChange={setPage}
+            disabled={fetchingPage}
+            singularLabel="purchase"
+            pluralLabel="purchases"
+          />
         </CardContent>
       </Card>
 

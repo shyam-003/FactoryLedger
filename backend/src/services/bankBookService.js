@@ -1,6 +1,7 @@
 const { round2 } = require('../utils/amount');
 const { formatDateOnlyYmd, toUtcDateRangeFromIst } = require('../utils/dateFilter');
 const { toDayKey } = require('../utils/invoiceSort');
+const { paginateArray } = require('../utils/pagination');
 
 function isBankPaymentMethod(method, { defaultToBank = false } = {}) {
   if (!method || String(method).trim() === '') return defaultToBank;
@@ -358,7 +359,73 @@ async function getBankBookEntries(prisma, { company_id, startDate, endDate }) {
   };
 }
 
+function filterBankBookEntries(entries = [], { source = 'ALL', search = '' } = {}) {
+  const normalizedSource = String(source || 'ALL').trim().toUpperCase();
+  const trimmedSearch = typeof search === 'string' ? search.trim().toLowerCase() : '';
+  if ((!normalizedSource || normalizedSource === 'ALL') && !trimmedSearch) {
+    return entries;
+  }
+
+  return entries.filter((entry) => {
+    if (normalizedSource && normalizedSource !== 'ALL') {
+      if (normalizedSource === 'REFUNDS') {
+        if (entry.source !== 'CLIENT_REFUND' && entry.source !== 'VENDOR_REFUND') return false;
+      } else if (entry.source !== normalizedSource) {
+        return false;
+      }
+    }
+    if (trimmedSearch) {
+      return (
+        (entry.party || '').toLowerCase().includes(trimmedSearch) ||
+        (entry.description || '').toLowerCase().includes(trimmedSearch) ||
+        (entry.reference || '').toLowerCase().includes(trimmedSearch) ||
+        (entry.type_label || '').toLowerCase().includes(trimmedSearch) ||
+        (entry.payment_method || '').toLowerCase().includes(trimmedSearch)
+      );
+    }
+    return true;
+  });
+}
+
+function extractPersonalOutCategories(entries = []) {
+  const seen = new Set();
+  const categories = [];
+  for (const entry of entries) {
+    if (entry.source === 'BANK_TX' && entry.debit != null) {
+      const cat = String(entry.category || '').trim();
+      if (cat && !seen.has(cat.toLowerCase())) {
+        seen.add(cat.toLowerCase());
+        categories.push(cat);
+      }
+    }
+  }
+  return categories;
+}
+
+function paginateBankBookResult({ entries, summary }, { source = 'ALL', search = '', pagination = null } = {}) {
+  // Running balances are computed chronologically (ASC); present newest-first (DESC) for the software UI
+  const descEntries = [...entries].reverse();
+  const filtered = filterBankBookEntries(descEntries, { source, search });
+
+  if (!pagination) {
+    return { entries: filtered, summary };
+  }
+
+  const personalOutCategories = extractPersonalOutCategories(descEntries);
+  const { items, pagination: pageMeta } = paginateArray(filtered, pagination);
+
+  return {
+    entries: items,
+    summary,
+    personalOutCategories,
+    pagination: pageMeta
+  };
+}
+
 module.exports = {
   isBankPaymentMethod,
-  getBankBookEntries
+  getBankBookEntries,
+  filterBankBookEntries,
+  extractPersonalOutCategories,
+  paginateBankBookResult
 };

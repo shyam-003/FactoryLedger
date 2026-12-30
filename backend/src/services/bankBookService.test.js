@@ -1,4 +1,10 @@
-const { isBankPaymentMethod, getBankBookEntries } = require('./bankBookService');
+const {
+  isBankPaymentMethod,
+  getBankBookEntries,
+  filterBankBookEntries,
+  extractPersonalOutCategories,
+  paginateBankBookResult
+} = require('./bankBookService');
 
 describe('bankBookService', () => {
   test('isBankPaymentMethod excludes cash and includes bank/UPI/cheque methods', () => {
@@ -304,5 +310,45 @@ describe('bankBookService', () => {
     );
     expect(result.entries).toHaveLength(1);
     expect(result.entries[0].date).toBe('2026-11-15');
+  });
+
+  test('paginateBankBookResult returns newest-first pages, applies source/search filters, and preserves personalOutCategories across pages', () => {
+    const ascEntries = [
+      { id: '1', source: 'BANK_TX', category: 'Custom EMI', debit: 1000, credit: null, party: 'Custom EMI', description: 'Car EMI', reference: 'BNK-1', type_label: 'Custom EMI', payment_method: 'NEFT', balance: 9000 },
+      { id: '2', source: 'CLIENT_PAYMENT', category: 'Client Receipt', debit: null, credit: 5000, party: 'Alpha', description: 'Payment', reference: 'UTR-2', type_label: 'Client Receipt', payment_method: 'UPI', balance: 14000 },
+      { id: '3', source: 'CLIENT_REFUND', category: 'Client Refund', debit: 500, credit: null, party: 'Alpha', description: 'Refund', reference: 'CRFD-3', type_label: 'Client Refund', payment_method: 'NEFT', balance: 13500 }
+    ];
+    const summary = { openingBalance: 10000, closingBalance: 13500, count: 3 };
+
+    expect(extractPersonalOutCategories(ascEntries)).toEqual(['Custom EMI']);
+    expect(filterBankBookEntries(ascEntries, { source: 'REFUNDS' }).map((e) => e.id)).toEqual(['3']);
+    expect(filterBankBookEntries(ascEntries, { search: 'utr-2' }).map((e) => e.id)).toEqual(['2']);
+
+    const unpaginated = paginateBankBookResult({ entries: ascEntries, summary });
+    expect(unpaginated.entries.map((e) => e.id)).toEqual(['3', '2', '1']);
+    expect(unpaginated).not.toHaveProperty('pagination');
+
+    const page1 = paginateBankBookResult(
+      { entries: ascEntries, summary },
+      { pagination: { page: 1, pageSize: 2 } }
+    );
+    expect(page1.entries.map((e) => e.id)).toEqual(['3', '2']);
+    expect(page1.personalOutCategories).toEqual(['Custom EMI']);
+    expect(page1.pagination).toEqual({
+      page: 1,
+      pageSize: 2,
+      totalCount: 3,
+      totalPages: 2,
+      hasPrevPage: false,
+      hasNextPage: true
+    });
+
+    const filteredPage = paginateBankBookResult(
+      { entries: ascEntries, summary },
+      { source: 'REFUNDS', search: 'alpha', pagination: { page: 5, pageSize: 10 } }
+    );
+    expect(filteredPage.entries.map((e) => e.id)).toEqual(['3']);
+    expect(filteredPage.pagination.page).toBe(1);
+    expect(filteredPage.pagination.totalCount).toBe(1);
   });
 });

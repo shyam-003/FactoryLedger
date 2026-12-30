@@ -1,10 +1,11 @@
 import { format } from 'date-fns';
-import { Banknote, Clock, FileText, Hash, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Banknote, Clock, FileText, Hash, Pencil, Plus, Printer, Search, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useConfirm } from '../../components/ConfirmDialog';
 import DateRangeFilter, { DEFAULT_DATE_FILTER } from '../../components/DateRangeFilter';
 import ExportStatementDialog from '../../components/ExportStatementDialog';
+import Pagination from '../../components/Pagination';
 import SummaryCard from '../../components/SummaryCard';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader } from '../../components/ui/Card';
@@ -17,13 +18,26 @@ import { formatINR, isValidDecimalInput } from '../../utils/amount';
 import { getIndiaTodayIso } from '../../utils/date';
 import { buildTaxPayload, DEFAULT_TAX_FIELDS, extractTaxFieldsFromRecord } from '../../utils/tax';
 
+const DEFAULT_PAGE_SIZE = 50;
+
 export default function SalesList() {
   const confirm = useConfirm();
   const [sales, setSales] = useState([]);
   const [summary, setSummary] = useState({ totalSales: 0, totalReceived: 0, totalPending: 0, count: 0 });
+  const [pagination, setPagination] = useState({
+    page: 1,
+    pageSize: DEFAULT_PAGE_SIZE,
+    totalCount: 0,
+    totalPages: 1
+  });
+  const [page, setPage] = useState(1);
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [fetchingPage, setFetchingPage] = useState(false);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const prevDebouncedSearchRef = useRef('');
+  const requestIdRef = useRef(0);
   const [filter, setFilter] = useState(DEFAULT_DATE_FILTER);
   const [isExportOpen, setIsExportOpen] = useState(false);
 
@@ -67,27 +81,85 @@ export default function SalesList() {
     notes: ''
   });
 
-  const fetchData = async () => {
-    setLoading(true);
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (trimmed === prevDebouncedSearchRef.current) return;
+    const t = setTimeout(() => {
+      prevDebouncedSearchRef.current = trimmed;
+      setDebouncedSearch(trimmed);
+      setPage(1);
+    }, 200);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const fetchClients = useCallback(async () => {
     try {
-      const query = new URLSearchParams(filter).toString();
-      const [salesRes, clientsRes] = await Promise.all([
-        api.get(`/sales?${query}`),
-        api.get('/clients')
-      ]);
-      setSales(salesRes.data.sales || []);
-      setSummary(salesRes.data.summary || { totalSales: 0, totalReceived: 0, totalPending: 0, count: 0 });
-      setClients(clientsRes.data);
+      const clientsRes = await api.get('/clients');
+      setClients(clientsRes.data || []);
     } catch (error) {
-      console.error('Failed to fetch data', error);
-    } finally {
-      setLoading(false);
+      console.error('Failed to fetch clients', error);
     }
-  };
+  }, []);
+
+  const fetchSales = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
+    setFetchingPage(true);
+    try {
+      const params = new URLSearchParams();
+      if (filter.start) params.set('start', filter.start);
+      if (filter.end) params.set('end', filter.end);
+      if (debouncedSearch) params.set('search', debouncedSearch);
+      params.set('page', String(page));
+      params.set('pageSize', String(DEFAULT_PAGE_SIZE));
+
+      const salesRes = await api.get(`/sales?${params.toString()}`);
+      if (reqId !== requestIdRef.current) return;
+
+      const pageRows = salesRes.data.sales || [];
+      const nextSummary = salesRes.data.summary || { totalSales: 0, totalReceived: 0, totalPending: 0, count: 0 };
+      const nextPagination = salesRes.data.pagination || {
+        page: 1,
+        pageSize: DEFAULT_PAGE_SIZE,
+        totalCount: nextSummary.count ?? pageRows.length,
+        totalPages: 1
+      };
+      setSales(pageRows);
+      setSummary(nextSummary);
+      setPagination(nextPagination);
+      if (nextPagination.page && nextPagination.page !== page) {
+        setPage(nextPagination.page);
+      }
+    } catch (error) {
+      if (reqId !== requestIdRef.current) return;
+      console.error('Failed to fetch sales', error);
+      toast.error(error.response?.data?.error || 'Failed to load sales');
+    } finally {
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+        setFetchingPage(false);
+      }
+    }
+  }, [filter, debouncedSearch, page]);
 
   useEffect(() => {
-    fetchData();
-  }, [filter]);
+    fetchClients();
+  }, [fetchClients]);
+
+  useEffect(() => {
+    fetchSales();
+  }, [fetchSales]);
+
+  const handleDateFilterChange = (nextFilter) => {
+    setFilter((prev) => (prev.start === nextFilter.start && prev.end === nextFilter.end ? prev : nextFilter));
+    setPage(1);
+  };
+
+  const clearSearch = () => {
+    prevDebouncedSearchRef.current = '';
+    setSearch('');
+    setDebouncedSearch('');
+    setPage(1);
+  };
 
   const submitSaleForClient = async (clientId, createdClientName = '') => {
     setIsSaleSubmitting(true);
@@ -124,7 +196,10 @@ export default function SalesList() {
         received_amount: '0',
         notes: ''
       });
-      fetchData();
+      fetchSales();
+      if (createdClientName) {
+        fetchClients();
+      }
     } catch (error) {
       console.error('[FRONTEND] Failed to add sale:', error);
       const errMsg = error.response?.data?.error || error.message || 'Unknown error';
@@ -170,6 +245,7 @@ export default function SalesList() {
       } catch (clientErr) {
         if (clientErr.response?.status === 409) {
           const refreshed = await api.get('/clients');
+          setClients(refreshed.data || []);
           const existing = (refreshed.data || []).find(
             c => c.name.trim().toLowerCase() === pendingNewClientName.toLowerCase()
           );
@@ -197,7 +273,7 @@ export default function SalesList() {
       await api.post(`/sales/${selectedSale.id}/payments`, paymentForm);
       setIsPaymentModalOpen(false);
       setPaymentForm({ ...paymentForm, amount: '', notes: '' });
-      fetchData();
+      fetchSales();
     } catch (error) {
       console.error('Failed to add payment', error);
       toast.error(error.response?.data?.error || 'Failed to record payment');
@@ -238,7 +314,7 @@ export default function SalesList() {
       await api.put(`/sales/${editingSale.id}`, payload);
       toast.success('Sale entry updated successfully');
       setIsEditModalOpen(false);
-      fetchData();
+      fetchSales();
     } catch (error) {
       console.error('Failed to edit sale:', error);
       toast.error(error.response?.data?.error || 'Failed to update sale entry');
@@ -255,22 +331,16 @@ export default function SalesList() {
     try {
       await api.delete(`/sales/${id}`);
       toast.success('Sale entry deleted successfully');
-      fetchData();
+      if (sales.length <= 1 && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        fetchSales();
+      }
     } catch (error) {
       console.error('Failed to delete sale:', error);
       toast.error(error.response?.data?.error || 'Failed to delete sale entry');
     }
   };
-
-  const filteredSales = sales.filter(s => {
-    const clientName = s.client?.name || '';
-    const desc = s.work_description || '';
-    const inv = s.invoice_number || '';
-    const q = search.toLowerCase();
-    return clientName.toLowerCase().includes(q) ||
-      desc.toLowerCase().includes(q) ||
-      inv.toLowerCase().includes(q);
-  });
 
   return (
     <div className="space-y-6">
@@ -286,7 +356,7 @@ export default function SalesList() {
         </div>
       </div>
 
-      <DateRangeFilter onFilterChange={setFilter} />
+      <DateRangeFilter onFilterChange={handleDateFilterChange} />
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <SummaryCard
@@ -306,22 +376,33 @@ export default function SalesList() {
         />
         <SummaryCard
           title="Number of Entries"
-          value={summary.count}
+          value={(summary.count || 0).toLocaleString('en-IN')}
           icon={Hash}
         />
       </div>
 
       <Card>
         <CardHeader className="pb-3">
-          <div className="relative w-full max-w-sm">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              type="search"
-              placeholder="Search by client or description..."
-              className="pl-9"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full max-w-md">
+            <div className="relative flex-1">
+              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                type="search"
+                placeholder="Search by client, invoice #, or description..."
+                className="pl-9"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            {search.trim() && (
+              <button
+                type="button"
+                onClick={clearSearch}
+                className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline px-2 py-1 self-start sm:self-center"
+              >
+                <X size={13} /> Reset
+              </button>
+            )}
           </div>
         </CardHeader>
         <CardContent>
@@ -339,13 +420,13 @@ export default function SalesList() {
                   <th className="px-6 py-3 font-medium text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border">
+              <tbody className={`divide-y divide-border ${fetchingPage && !loading ? 'opacity-60 transition-opacity' : ''}`}>
                 {loading ? (
                   <tr><td colSpan="8" className="px-6 py-8 text-center text-muted-foreground">Loading...</td></tr>
-                ) : filteredSales.length === 0 ? (
+                ) : sales.length === 0 ? (
                   <tr><td colSpan="8" className="px-6 py-8 text-center text-muted-foreground">No entries found</td></tr>
                 ) : (
-                  filteredSales.map(sale => {
+                  sales.map(sale => {
                     const isCN = sale.document_type === 'CREDIT_NOTE';
                     const gstTotal = (sale.cgst_amount || 0) + (sale.sgst_amount || 0) + (sale.igst_amount || 0);
                     const hasBreakdown = gstTotal > 0 || (sale.transport_amount || 0) > 0 || (sale.round_off || 0) !== 0;
@@ -409,6 +490,17 @@ export default function SalesList() {
               </tbody>
             </table>
           </div>
+
+          <Pagination
+            page={pagination.page}
+            pageSize={pagination.pageSize}
+            totalCount={pagination.totalCount}
+            totalPages={pagination.totalPages}
+            onPageChange={setPage}
+            disabled={fetchingPage}
+            singularLabel="sale"
+            pluralLabel="sales"
+          />
         </CardContent>
       </Card>
 

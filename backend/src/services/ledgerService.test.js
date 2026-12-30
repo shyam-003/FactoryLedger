@@ -1,4 +1,10 @@
-const { createIncomeEntry, createOutgoingEntry, getUnifiedDaybookEntries } = require('./ledgerService');
+const {
+  createIncomeEntry,
+  createOutgoingEntry,
+  getUnifiedDaybookEntries,
+  filterDaybookEntries,
+  paginateDaybookResult
+} = require('./ledgerService');
 
 function makeMockTx() {
   return {
@@ -257,6 +263,46 @@ describe('ledgerService', () => {
       ['CLIENT_REFUND', 3000, null, 2500],
       ['VENDOR_REFUND', null, 1500, 4000]
     ]);
+  });
+
+  test('paginateDaybookResult filters by type/search, computes pageOpeningBalance, and preserves full-list mode when unpaginated', () => {
+    const entries = [
+      { id: '1', type: 'SALE', type_label: 'Sales Invoice', party: 'Alpha', reference: 'INV-1', description: 'Machining', balance: 1000 },
+      { id: '2', type: 'PAYMENT_IN', type_label: 'Payment Received', party: 'Alpha', reference: 'RCPT-1', description: 'NEFT', balance: 3500 },
+      { id: '3', type: 'EXPENSE', type_label: 'Direct Expense', party: 'Rent', reference: 'EXP-1', description: 'Factory rent', balance: 2500 },
+      { id: '4', type: 'CLIENT_REFUND', type_label: 'Client Refund', party: 'Alpha', reference: 'CRFD-1', description: 'Advance return', balance: 2000 }
+    ];
+    const summary = { openingBalance: 1000, closingBalance: 2000, count: 4 };
+
+    expect(filterDaybookEntries(entries, { type: 'REFUNDS' }).map((e) => e.id)).toEqual(['4']);
+    expect(filterDaybookEntries(entries, { type: 'PAYMENTS', search: 'rent' }).map((e) => e.id)).toEqual(['3']);
+
+    const unpaginated = paginateDaybookResult({ entries, summary });
+    expect(unpaginated).toEqual({ entries, summary });
+
+    const page1 = paginateDaybookResult({ entries, summary }, { pagination: { page: 1, pageSize: 2 } });
+    expect(page1.entries.map((e) => e.id)).toEqual(['1', '2']);
+    expect(page1.pagination).toEqual({
+      page: 1,
+      pageSize: 2,
+      totalCount: 4,
+      totalPages: 2,
+      hasPrevPage: false,
+      hasNextPage: true,
+      pageOpeningBalance: 1000
+    });
+
+    const page2 = paginateDaybookResult({ entries, summary }, { pagination: { page: 2, pageSize: 2 } });
+    expect(page2.entries.map((e) => e.id)).toEqual(['3', '4']);
+    expect(page2.pagination.pageOpeningBalance).toBe(3500);
+
+    const filteredPaginated = paginateDaybookResult(
+      { entries, summary },
+      { type: 'PAYMENTS', pagination: { page: 1, pageSize: 1 } }
+    );
+    expect(filteredPaginated.entries.map((e) => e.id)).toEqual(['3']);
+    expect(filteredPaginated.pagination.totalCount).toBe(2);
+    expect(filteredPaginated.pagination.pageOpeningBalance).toBeNull();
   });
 });
 
